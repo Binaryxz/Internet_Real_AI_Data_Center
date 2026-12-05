@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from binary_ai_os.caio import FORWARD, Budget, Idea, Stage, TransitionError
+from binary_ai_os.polimata import FORWARD, Budget, Idea, Stage, TransitionError
 from binary_ai_os.crypto import Signer
 from binary_ai_os.evidence import Cost
 from helpers import bundle_for
@@ -145,7 +145,7 @@ def test_requester_cannot_self_approve(env):
     p = env.orch.create(Idea(text="x"), actor="h")
     drive_to(env, p.id, Stage.APPROVAL)
     with pytest.raises(TransitionError, match="próprio pedido"):
-        env.orch.decide(p.id, True, actor="caio")
+        env.orch.decide(p.id, True, actor="polimata")
 
 
 def test_approval_from_other_pipeline_not_accepted(env):
@@ -231,7 +231,7 @@ def test_global_kill_blocks_everything_and_persists(env):
     with pytest.raises(TransitionError, match="kill switch global"):
         env.orch.create(Idea(text="3"), actor="h")
     # nova instância sobre o mesmo store lembra o estado
-    from binary_ai_os.caio import Orchestrator
+    from binary_ai_os.polimata import Orchestrator
     assert Orchestrator(env.store, env.artifacts, env.keyring).global_killed
     env.orch.reset_global_kill("admin")
     assert not Orchestrator(env.store, env.artifacts, env.keyring).global_killed

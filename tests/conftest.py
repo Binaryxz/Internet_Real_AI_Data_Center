@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 
 from binary_ai_os.artifacts import ArtifactStore  # noqa: E402
-from binary_ai_os.caio import Orchestrator  # noqa: E402
+from binary_ai_os.polimata import Orchestrator  # noqa: E402
 from binary_ai_os.crypto import KeyRing, Signer  # noqa: E402
 from binary_ai_os.store import Store  # noqa: E402
 

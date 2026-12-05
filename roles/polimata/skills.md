@@ -1,4 +1,4 @@
-# Skills — Chief AI Officer (v0.1.0)
+# Skills — Polimata (orquestrador) (v0.1.0)
 
 > Arquivo otimizado por GEPA na Fase 5; toda promoção exige vitória no holdout e aprovação humana.
 

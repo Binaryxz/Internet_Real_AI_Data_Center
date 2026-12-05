@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from binary_ai_os.api import Settings, create_app, parse_api_keys
-from binary_ai_os.caio import Stage
+from binary_ai_os.polimata import Stage
 from helpers import bundle_for
 
 ADMIN, OPER, VIEW, OPER2 = "admin-key-0123456789", "oper-key-0123456789", "view-key-0123456789", "oper2-key-012345678"
@@ -154,7 +154,7 @@ def test_not_found(client):
 
 def test_registries_and_fork(client, app):
     roles = client.get("/os/roles", headers=h(VIEW)).json()
-    assert len(roles) == 8 and {r["label"] for r in roles} >= {"Chief AI Officer", "QA e segurança"}
+    assert len(roles) == 8 and {r["label"] for r in roles} >= {"Polimata (orquestrador)", "QA e segurança"}
     assert "Skills" in client.get("/os/roles/mlops/skills", headers=h(VIEW)).json()["skills"]
     bps = client.get("/os/blueprints", headers=h(VIEW)).json()
     assert len(bps) == 12 and bps[0]["label"] == "Vídeo com avatar" and bps[-1]["label"] == "LLM local"
@@ -233,7 +233,7 @@ def wait_stage(client, pid, stages, timeout=120):
 def test_factory_run_over_api(client):
     info = client.get("/os/factory", headers=h(VIEW)).json()
     assert set(info["buildable"]) == {"llm_gateway", "ai_observability", "conversational_analytics"}
-    assert info["network_isolation"] is True and set(info["agents"]) == {"caio", "llm_engineer", "mlops", "qa_safety"}
+    assert info["network_isolation"] is True and set(info["agents"]) == {"polimata", "llm_engineer", "mlops", "qa_safety"}
     roles = {r["id"]: r for r in client.get("/os/roles", headers=h(VIEW)).json()}
     assert roles["mlops"]["executor"] and not roles["data_scientist"]["executor"]
 

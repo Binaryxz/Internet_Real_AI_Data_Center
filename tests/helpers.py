@@ -1,11 +1,11 @@
-"""Construção de evidências de teste para cada portão do CAIO."""
+"""Construção de evidências de teste para cada portão do Polimata."""
 
 from __future__ import annotations
 
 import json
 
 from binary_ai_os.artifacts import ArtifactStore
-from binary_ai_os.caio import FORWARD, REQUIRED_ARTIFACTS, Stage
+from binary_ai_os.polimata import FORWARD, REQUIRED_ARTIFACTS, Stage
 from binary_ai_os.crypto import Signer
 from binary_ai_os.evidence import Cost, EvidenceBundle, Report
 

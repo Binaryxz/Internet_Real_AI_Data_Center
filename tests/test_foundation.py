@@ -80,7 +80,7 @@ def test_store_documents():
 def test_repo_registry_is_valid():
     r = Registry(ROOT / "roles", ROOT / "blueprints")
     assert r.problems == []
-    assert set(r.roles) == {"caio", "ml_engineer", "data_scientist", "llm_engineer", "data_engineer",
+    assert set(r.roles) == {"polimata", "ml_engineer", "data_scientist", "llm_engineer", "data_engineer",
                             "mlops", "product_designer", "qa_safety"}
     assert len(r.blueprints) == 12
     assert "Skills" in r.skills(ROOT / "roles", "qa_safety")

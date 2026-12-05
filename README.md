@@ -6,7 +6,7 @@ Um time de IA de elite em um só sistema → aplicações prontas, testadas e no
 
 ## O que existe hoje (Fases 1 e 2)
 
-- **CAIO** (`binary_ai_os/caio.py`): orquestrador determinístico em máquina de estados.
+- **Polimata** (`binary_ai_os/polimata.py`): orquestrador determinístico em máquina de estados.
   - Estados: `IDEA → SPEC → BLUEPRINT → PLAN → BUILD → EVALS → APPROVAL → LIVE → MONITOR`, mais os terminais `FAILED`, `ROLLED_BACK` e `KILLED`.
   - Cada transição exige um **EvidenceBundle** assinado (Ed25519), com artefatos verificados por sha256.
   - Inclui orçamento com pausa automática, fila de aprovação humana e kill switch global e por pipeline.
@@ -15,7 +15,7 @@ Um time de IA de elite em um só sistema → aplicações prontas, testadas e no
 - **API** FastAPI com RBAC (admin/operator/viewer) e stream WebSocket (`api.py`).
 - **Design system Binary Tech Operations** (`binary_ai_os/ui/ds/`): tokens, componentes `bx-*` e guia vivo em `/ui/ds.html`. Ver `docs/design-system.md`.
 - **Console de operação** (`/`): visão geral, pipelines, aprovações, time, apps, motor e auditoria, com uma gaveta "Nova ideia".
-- **Fábrica** (`factory.py`): executores por papel (`caio`, `llm_engineer`, `mlops`, `qa_safety`), cada um com sua chave.
+- **Fábrica** (`factory.py`): executores por papel (`polimata`, `llm_engineer`, `mlops`, `qa_safety`), cada um com sua chave.
   - Executa pytest e evals num sandbox sem rede (`unshare -rn`). Se o isolamento não estiver disponível, a execução é recusada.
   - Para em APPROVAL até um humano aprovar.
   - Depois faz deploy local com canário e rollback automático.

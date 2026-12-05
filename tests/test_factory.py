@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from binary_ai_os.artifacts import ArtifactStore
-from binary_ai_os.caio import Idea, Orchestrator, Stage
+from binary_ai_os.polimata import Idea, Orchestrator, Stage
 from binary_ai_os.crypto import KeyRing, Signer
 from binary_ai_os.deploy import LocalDeployer
 from binary_ai_os.factory import EXECUTOR_ROLES, Factory
@@ -125,7 +125,7 @@ def test_end_to_end_to_monitor(fenv, text, blueprint):
 
     ev = fenv.store.list_evidence(p.id)
     signers = [e["signer"] for e in ev]
-    assert signers == ["agent:llm_engineer", "agent:caio", "agent:llm_engineer", "agent:mlops",
+    assert signers == ["agent:llm_engineer", "agent:polimata", "agent:llm_engineer", "agent:mlops",
                        "agent:llm_engineer", "agent:qa_safety"]
     build = ev[4]["test_reports"][0]
     assert build["passed"] and build["metrics"]["passed"] > 0 and build["metrics"]["network_isolated"] == 1.0

@@ -300,7 +300,7 @@ VIEWS.pipeline = async (pid) => {
         h("div", { class: "bx-panel__aside" },
           h("div", { class: "bx-small bx-muted" }, "Evidências assinadas"),
           h("div", { class: "bx-metric__value" }, String(ev.length)),
-          h("div", { class: "bx-metric__caption" }, "pacotes aceitos pelo portão do CAIO"),
+          h("div", { class: "bx-metric__caption" }, "pacotes aceitos pelo portão do Polimata"),
           h("div", { class: "bx-grow" }),
           h("ul", { class: "bx-timeline" }, p.history.map((t) =>
             h("li", { class: TERMINAL.includes(t.to_stage) ? "bad" : "" }, `${STAGE_PT[t.from_stage]} → ${STAGE_PT[t.to_stage]}`,

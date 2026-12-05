@@ -1,6 +1,6 @@
-"""CAIO — orquestrador determinístico do Binary AI OS.
+"""Polimata — orquestrador determinístico do Binary AI OS.
 
-O CAIO é código, não um LLM: decide fluxo, orçamento e portões. Agentes (LLMs)
+O Polimata é código, não um LLM: decide fluxo, orçamento e portões. Agentes (LLMs)
 apenas produzem artefatos; nenhuma transição acontece sem um EvidenceBundle
 assinado, íntegro e que satisfaça o portão da etapa. Ações irreversíveis passam
 pela fila de aprovações humana; kill switch global e por pipeline.
@@ -122,7 +122,7 @@ class Approval(BaseModel):
     pipeline_id: str
     kind: str  # deploy_live | budget_override
     status: str = "pending"  # pending | approved | rejected
-    requested_by: str = "caio"
+    requested_by: str = "polimata"
     decided_by: str | None = None
     reason: str = ""
     details: dict[str, Any] = Field(default_factory=dict)
@@ -320,7 +320,7 @@ class Orchestrator:
         proposed = p.budget.model_dump()
         for f in exceeded:
             proposed[f] = max(proposed[f] * 2, getattr(p.usage, f) * 1.5)
-        self._save(p, "caio", "budget_paused", {"exceeded": exceeded})
+        self._save(p, "polimata", "budget_paused", {"exceeded": exceeded})
         self.request_approval(p.id, "budget_override", details={"exceeded": exceeded, "proposed_budget": proposed})
 
     def record_usage(self, pid: str, cost: Cost, actor: str) -> Pipeline:
@@ -335,7 +335,7 @@ class Orchestrator:
         return self.get(pid)
 
     # ------------------------------------------------------------- approvals
-    def request_approval(self, pid: str, kind: str, details: dict | None = None, actor: str = "caio") -> Approval:
+    def request_approval(self, pid: str, kind: str, details: dict | None = None, actor: str = "polimata") -> Approval:
         a = Approval(
             id=f"ap_{uuid.uuid4().hex[:12]}", pipeline_id=pid, kind=kind, requested_by=actor,
             details=details or {}, created_at=_now(),

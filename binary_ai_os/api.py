@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from . import NAME, __version__, catalog
 from .artifacts import ArtifactStore
-from .caio import Idea, Orchestrator, TransitionError
+from .polimata import Idea, Orchestrator, TransitionError
 from .crypto import KeyRing, Signer, canonical_json
 from .evidence import Cost, EvidenceBundle
 from .brain import Brain, brain_from_env
@@ -264,7 +264,7 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
             try:
                 await asyncio.to_thread(factory.run, pid, body.inject_fault)
             except FactoryError as e:
-                store.audit("caio", "factory_error", pid, {"error": str(e)})
+                store.audit("polimata", "factory_error", pid, {"error": str(e)})
 
         try:
             orch.spawn(pid, work())
@@ -444,7 +444,7 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
 
 
 def _owner(stage: str) -> str | None:
-    from .caio import Stage
+    from .polimata import Stage
     from .factory import STAGE_OWNER
 
     try:

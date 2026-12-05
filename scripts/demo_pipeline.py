@@ -1,7 +1,7 @@
 """Popula um diretório de dados com pipelines de DEMONSTRAÇÃO para ver o painel funcionando.
 
 ATENÇÃO: as evidências geradas aqui são sintéticas (rotuladas "DEMO" em notes).
-Servem só para exercitar o fluxo do CAIO e o painel; não representam testes,
+Servem só para exercitar o fluxo do Polimata e o painel; não representam testes,
 evals ou deploys reais. Nunca use este script contra um ambiente de produção.
 
 Uso:
@@ -19,7 +19,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from binary_ai_os.api import Settings, create_app
-from binary_ai_os.caio import FORWARD, REQUIRED_ARTIFACTS, Stage
+from binary_ai_os.polimata import FORWARD, REQUIRED_ARTIFACTS, Stage
 from binary_ai_os.evidence import Cost, EvidenceBundle, Report
 
 

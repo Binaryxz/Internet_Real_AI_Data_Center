@@ -1,4 +1,4 @@
-"""EvidenceBundle: a prova assinada exigida para cada transição do CAIO."""
+"""EvidenceBundle: a prova assinada exigida para cada transição do Polimata."""
 
 from __future__ import annotations
 

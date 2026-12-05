@@ -2,7 +2,7 @@
 
 Cada etapa é feita por um papel com chave própria (agent:<papel>) e produz um
 EvidenceBundle cujos relatórios vêm de comandos que rodaram de verdade no
-sandbox (saída bruta guardada como artefato, hash no relatório). O CAIO
+sandbox (saída bruta guardada como artefato, hash no relatório). O Polimata
 continua decidindo: a fábrica só submete bundles; quem aceita é o portão.
 
 Sem modelo-cérebro configurado, os passos de texto (spec, plano) usam os
@@ -21,19 +21,19 @@ from pathlib import Path
 
 from .artifacts import Artifact, ArtifactStore
 from .brain import Brain
-from .caio import FORWARD, Orchestrator, Pipeline, Stage, TransitionError
+from .polimata import FORWARD, Orchestrator, Pipeline, Stage, TransitionError
 from .crypto import Signer, canonical_json, sha256_bytes
 from .deploy import LocalDeployer, flux_spec
 from .evidence import Cost, EvidenceBundle, Report
 from .registry import Registry
 from .sandbox import RunResult, Sandbox
 
-EXECUTOR_ROLES = ("caio", "llm_engineer", "mlops", "qa_safety")
+EXECUTOR_ROLES = ("polimata", "llm_engineer", "mlops", "qa_safety")
 
 # Quem executa cada etapa (sair do estágio X).
 STAGE_OWNER = {
     Stage.IDEA: "llm_engineer",
-    Stage.SPEC: "caio",
+    Stage.SPEC: "polimata",
     Stage.BLUEPRINT: "llm_engineer",
     Stage.PLAN: "mlops",
     Stage.BUILD: "llm_engineer",
@@ -178,7 +178,7 @@ class Factory:
             raise FactoryError("nenhum app base com template disponível corresponde a esta ideia; "
                                f"disponíveis: {', '.join(sorted(self.buildable()))}")
         art = self._put(canonical_json(choice), "blueprint_choice.json", "blueprint_choice", "application/json")
-        return self._bundle(p, "caio", artifacts=[art], notes=f"escolhido {choice['blueprint']}")
+        return self._bundle(p, "polimata", artifacts=[art], notes=f"escolhido {choice['blueprint']}")
 
     def step_blueprint(self, p: Pipeline, ctx: Ctx) -> EvidenceBundle:
         spec_dir = self.blueprints_dir / p.blueprint / "template" / "spec"
@@ -301,7 +301,7 @@ class Factory:
                     self.orch.advance(pid, bundle, actor=f"agent:{role}")
                 except TransitionError as e:
                     if not self.orch.get(pid).terminal:
-                        self.orch.fail(pid, "portão recusou: " + "; ".join(e.problems), actor="caio")
+                        self.orch.fail(pid, "portão recusou: " + "; ".join(e.problems), actor="polimata")
                     if p.stage == Stage.APPROVAL:
                         self.deployer.stop(pid)
                     break

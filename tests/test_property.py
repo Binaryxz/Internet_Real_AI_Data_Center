@@ -1,4 +1,4 @@
-"""Testes de propriedade das transições do CAIO (Hypothesis).
+"""Testes de propriedade das transições do Polimata (Hypothesis).
 
 Para qualquer sequência de ações (avançar com evidência válida ou inválida,
 aprovar, rejeitar, falhar, matar, rollback), valem os invariantes:
@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from binary_ai_os.caio import FORWARD, TERMINAL, Idea, Stage, TransitionError
+from binary_ai_os.polimata import FORWARD, TERMINAL, Idea, Stage, TransitionError
 from conftest import Env
 from helpers import bundle_for
 
@@ -30,7 +30,7 @@ ACTIONS = st.sampled_from(
 def test_state_machine_invariants(actions):
     with TemporaryDirectory() as tmp:
         env = Env(Path(tmp))
-        from binary_ai_os.caio import Budget
+        from binary_ai_os.polimata import Budget
         from binary_ai_os.evidence import Cost
 
         pid = env.orch.create(Idea(text="prop"), actor="h", budget=Budget(tokens=50)).id

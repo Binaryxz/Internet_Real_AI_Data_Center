@@ -14,8 +14,8 @@ Consequência: o prompt mestre pressupunha uma Forja pronta, com pipeline de 12 
 | Capacidade da Forja pressuposta | Situação | Onde está agora |
 |---|---|---|
 | Audit log com hash encadeado | **Construído** (núcleo do OS) | `binary_ai_os/store.py` |
-| Fila de aprovações | **Construída** | `binary_ai_os/caio.py` (`request_approval`/`decide`) |
-| Kill switch global e por pipeline | **Construído** | `binary_ai_os/caio.py` (`kill`, `kill_all`, cancelamento de tarefas) |
+| Fila de aprovações | **Construída** | `binary_ai_os/polimata.py` (`request_approval`/`decide`) |
+| Kill switch global e por pipeline | **Construído** | `binary_ai_os/polimata.py` (`kill`, `kill_all`, cancelamento de tarefas) |
 | Artifact store com hash | **Construído** (endereçado por sha256) | `binary_ai_os/artifacts.py` |
 | Pipeline de treino validate→SFT→DPO→GRPO→…→register | **Não existe** | contrato em `binary_ai_os/forja.py` (`ForjaClient`) + `LocalForjaStub` |
 | Gateway OpenAI-compatível | **Não existe** | blueprint `llm_gateway` (Fase 2) |

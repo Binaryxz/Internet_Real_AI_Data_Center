@@ -1,5 +1,5 @@
-id: caio
-label: Chief AI Officer
+id: polimata
+label: Polimata (orquestrador)
 mission: Triar a ideia, escolher o app de referência, planejar, controlar orçamento
   e pedir aprovações. Não executa código.
 responsibilities:
@@ -16,4 +16,4 @@ budget:
   gpu_hours: 0
   wall_clock_s: 3600
   usd: 5
-eval_suite: evals/roles/caio
+eval_suite: evals/roles/polimata

@@ -25,7 +25,7 @@ ENGINE_INPUTS = ["texto", "imagem", "áudio", "vídeo"]
 ENGINE_OUTPUT_LABEL = "Especialista pronto"
 ENGINE_OUTPUTS = ["API", "Ferramentas", "Canais", "Agentes"]
 
-# Os 5 passos visíveis do pipeline e os estados internos do CAIO que cada um agrupa.
+# Os 5 passos visíveis do pipeline e os estados internos do Polimata que cada um agrupa.
 PIPELINE_STEPS = [
     {"n": 1, "label": "Ideia", "sub": "você descreve", "stages": ["IDEA", "SPEC"]},
     {"n": 2, "label": "App base", "sub": "escolhe a referência", "stages": ["BLUEPRINT"]},
