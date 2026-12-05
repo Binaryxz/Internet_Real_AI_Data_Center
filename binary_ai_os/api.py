@@ -21,10 +21,12 @@ from .artifacts import ArtifactStore
 from .polimata import Idea, Orchestrator, TransitionError
 from .crypto import KeyRing, Signer, canonical_json
 from .evidence import Cost, EvidenceBundle
-from .brain import Brain, brain_from_env
+from .brain import Brain, brain_from_env, catalog_path
+from .models import ModelCatalog, flux_estimate_usd, flux_inference_spec, ollama_pull
 from .deploy import LocalDeployer
 from .factory import EXECUTOR_ROLES, Factory, FactoryError
 from .forja import ForjaClient, LocalForjaStub
+from .mcp import McpGate, client_config, load_servers, matrix, role_mcp_problems, server_problems
 from .sandbox import Sandbox
 from .registry import Registry
 from .store import Store
@@ -50,6 +52,8 @@ class Settings:
     api_keys: str = field(default_factory=lambda: os.environ.get("BAIOS_API_KEYS", ""))
     # "nome=pubkey_b64,..." — assinantes extras (agentes) aceitos em EvidenceBundles
     trusted_signers: str = field(default_factory=lambda: os.environ.get("BAIOS_TRUSTED_SIGNERS", ""))
+    models_path: Path = field(default_factory=catalog_path)
+    mcp_path: Path = REPO_ROOT / "mcp" / "servers.yaml"
 
 
 def parse_api_keys(spec: str) -> dict[str, Principal]:
@@ -81,6 +85,23 @@ class RunIn(BaseModel):
     inject_fault: bool = False
 
 
+class ModelRefIn(BaseModel):
+    ref: str
+
+
+class McpCheckIn(BaseModel):
+    role: str
+    server: str
+    tool: str
+    pipeline_id: str | None = None
+    approval_id: str | None = None
+
+
+class FluxModelsIn(BaseModel):
+    models: list[str]
+    cpu: float = 8.0
+
+
 def create_app(settings: Settings | None = None, forja: ForjaClient | None = None,
                brain: Brain | None = None, sandbox: Sandbox | None = None,
                deployer: LocalDeployer | None = None) -> FastAPI:
@@ -98,6 +119,15 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     if registry.problems:
         raise RuntimeError("registro inválido: " + "; ".join(registry.problems))
     orch = Orchestrator(store, artifacts, keyring, blueprint_exists=lambda n: n in registry.blueprints)
+    models = ModelCatalog(s.models_path)
+    mcp_servers = load_servers(s.mcp_path)
+    mcp_problems = [p for sv in mcp_servers.values() for p in server_problems(sv)] + \
+        [p for r in registry.roles.values() for p in role_mcp_problems(r, mcp_servers)]
+    if mcp_problems:
+        raise RuntimeError("política MCP inválida: " + "; ".join(mcp_problems))
+    mcp_gate = McpGate(mcp_servers, registry.roles, audit=store.audit)
+    if models.problems:
+        raise RuntimeError("catálogo de modelos inválido: " + "; ".join(models.problems))
     agent_signers = {r: Signer.load_or_create(f"agent:{r}", s.data_dir / "keys") for r in EXECUTOR_ROLES}
     for sg in agent_signers.values():
         keyring.trust_signer(sg)
@@ -117,6 +147,8 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     app.state.factory = factory
     app.state.orchestrator = orch
     app.state.registry = registry
+    app.state.models = models
+    app.state.mcp_gate = mcp_gate
     app.state.os_signer = os_signer
     app.state.artifacts = artifacts
     app.state.store = store
@@ -312,8 +344,51 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     def factory_info(_: Principal = Depends(viewer)):
         return {"buildable": sorted(factory.buildable()), "running": sorted(factory.running),
                 "brain": factory.brain.name if factory.brain else None,
+                "brain_last_model": getattr(factory.brain, "last_model", None),
                 "network_isolation": factory.sandbox.can_isolate_network,
                 "agents": {r: sg.public_key_b64 for r, sg in agent_signers.items()}}
+
+    # ------------------------------------------------------------- modelos
+    def resolve_or_422(ref: str):
+        try:
+            return models.resolve(ref)
+        except KeyError as e:
+            raise HTTPException(422, str(e.args[0])) from None
+
+    @app.get("/os/models")
+    def list_models(_: Principal = Depends(viewer)):
+        return models.describe()
+
+    @app.post("/os/models/resolve")
+    def resolve_model(body: ModelRefIn, _: Principal = Depends(viewer)):
+        m = resolve_or_422(body.ref)
+        return {**m.model_dump(), "flux_fit": m.flux_fit(), "configured": models.configured(m),
+                "license_status": models.license_status(m), "problems": models.model_problems(m)}
+
+    @app.post("/os/models/flux-spec")
+    def models_flux_spec(body: FluxModelsIn, p: Principal = Depends(operator)):
+        chosen = [resolve_or_422(r) for r in body.models]
+        try:
+            spec = flux_inference_spec(chosen, cpu=body.cpu)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        store.audit(p.name, "flux_spec_draft", "models", {"models": body.models})
+        return {"spec": spec, "estimate": flux_estimate_usd(spec), "sent": False,
+                "note": "Rascunho. Nada foi enviado ao Flux; registrar exige cotação aprovada e chaves dedicadas."}
+
+    @app.post("/os/models/pull")
+    def pull_model(body: ModelRefIn, p: Principal = Depends(admin)):
+        m = resolve_or_422(body.ref)
+        ep = models.endpoints.get(m.endpoint)
+        if m.endpoint != "ollama" or not ep or not ep.configured(models.env):
+            raise HTTPException(409, "só modelos servidos pelo Ollama, com BAIOS_OLLAMA_URL definido")
+        store.audit(p.name, "model_pull", m.id, {"model": m.model, "abliterated": m.abliterated,
+                                                 "revision": m.hf_revision})
+        try:
+            out = ollama_pull(models.env["BAIOS_OLLAMA_URL"], m.model)
+        except Exception as e:  # noqa: BLE001 — erro do servidor remoto vira 502
+            raise HTTPException(502, f"Ollama: {type(e).__name__}") from None
+        return {"model": m.id, "status": out.get("status")}
 
     @app.post("/os/pipelines/{pid}/kill")
     def kill(pid: str, body: KillIn = KillIn(), p: Principal = Depends(operator)):
@@ -351,6 +426,29 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
                                if (pl := store.get_pipeline(pid)) and _owner(pl["stage"]) == r.id]
             out.append(d)
         return out
+
+    # ------------------------------------------------------------- MCP
+    @app.get("/os/mcp")
+    def mcp_overview(_: Principal = Depends(viewer)):
+        return {"servers": [sv.model_dump(exclude={"env"}) | {"env_names": sv.env} for sv in mcp_servers.values()],
+                "roles": matrix(registry.roles, mcp_servers)}
+
+    @app.get("/os/roles/{rid}/mcp-config")
+    def mcp_config(rid: str, _: Principal = Depends(operator)):
+        if rid not in registry.roles:
+            raise HTTPException(404, "papel não encontrado")
+        return client_config(registry.roles[rid], mcp_servers)
+
+    @app.post("/os/mcp/check")
+    def mcp_check(body: McpCheckIn, _: Principal = Depends(operator)):
+        approval = None
+        if body.approval_id:
+            approval = next((a for a in orch.approvals(body.pipeline_id) if a.id == body.approval_id
+                             and a.status == "approved"), None) if body.pipeline_id else None
+            if approval is None:
+                raise HTTPException(422, "aprovação inexistente ou não aprovada para esse pipeline")
+        d = mcp_gate.check(body.role, body.server, body.tool, approval.id if approval else None)
+        return {"allowed": d.allowed, "access": d.access, "reason": d.reason, "needs_approval": d.needs_approval}
 
     @app.get("/os/roles/{rid}/skills")
     def role_skills(rid: str, _: Principal = Depends(viewer)):

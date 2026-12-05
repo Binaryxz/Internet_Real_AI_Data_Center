@@ -92,11 +92,11 @@ function toast(msg, err) {
 
 async function load() {
   if (!KEY) return false;
-  const [pls, aps, roles, bps, fac, eng, deps] = await Promise.all([
+  const [pls, aps, roles, bps, fac, eng, deps, mcp] = await Promise.all([
     api("/os/pipelines"), api("/os/approvals"), api("/os/roles"), api("/os/blueprints"),
-    api("/os/factory"), api("/os/engine"), api("/os/deployments"),
+    api("/os/factory"), api("/os/engine"), api("/os/deployments"), api("/os/mcp"),
   ]);
-  Object.assign(S, { pipelines: pls, approvals: aps, roles, blueprints: bps, factory: fac, engine: eng, deployments: deps });
+  Object.assign(S, { pipelines: pls, approvals: aps, roles, blueprints: bps, factory: fac, engine: eng, deployments: deps, mcp });
   const n = $("#nav-approvals");
   n.hidden = !aps.length;
   n.textContent = aps.length;
@@ -154,11 +154,15 @@ function pipelineItem(p) {
       h("div", { class: "bx-item__sub" }, `${p.id} · ${p.idea.modality} · ${p.blueprint || "sem app base"}`)),
     miniSteps(p), stateTag(p), h("span", { class: "bx-small bx-muted" }, `${fmt(p.usage.wall_clock_s, 1)} s`));
 }
-function actionBtn(label, cls, fn) {
+function actionBtn(label, cls, fn, opts = {}) {
   const b = h("button", { class: `bx-btn bx-btn--sm ${cls || ""}`, type: "button" }, label);
   b.addEventListener("click", async () => {
     b.disabled = true;
-    try { await fn(); toast(`${label}: ok`); await refresh(); } catch (e) { toast(`${label}: ${e.message}`, true); b.disabled = false; }
+    try {
+      await fn();
+      if (opts.local) { b.disabled = false; return; } // resultado fica na própria tela, sem recarregar
+      toast(`${label}: ok`); await refresh();
+    } catch (e) { toast(`${label}: ${e.message}`, true); b.disabled = false; }
   });
   return b;
 }
@@ -322,6 +326,21 @@ VIEWS.approvals = () => section("bx-cream bx-section--tight",
       actionBtn("Rejeitar", "bx-btn--ghost", () => post(`/os/pipelines/${a.pipeline_id}/reject`, { approval_id: a.id, reason: "rejeitado no console" })))),
   S.approvals.length ? null : h("div", { class: "bx-empty" }, "Nada esperando decisão.")));
 
+const ACCESS_PT = { read: "lê", write: "escreve", untrusted_input: "lê conteúdo externo", spend: "gasta", deploy: "publica", admin: "admin" };
+const ACCESS_TAG = { write: "bx-tag--wait", untrusted_input: "bx-tag--bad", spend: "bx-tag--wait", deploy: "bx-tag--deep" };
+function mcpBlock(r) {
+  const row = (S.mcp && S.mcp.roles.find((x) => x.role === r.id)) || { tools: {}, servers: [] };
+  if (!row.servers.length) return null;
+  return h("div", { class: "bx-mt-4" },
+    h("div", { class: "bx-small bx-muted" }, `MCP · ${row.servers.length} servidores`),
+    h("div", { class: "bx-tags bx-mt-3" }, row.servers.map((sid) => {
+      const acc = [...new Set(Object.entries(row.tools).filter(([k]) => k.startsWith(`${sid}.`)).map(([, a]) => a))];
+      const worst = ["deploy", "untrusted_input", "spend", "write", "read"].find((a) => acc.includes(a)) || "read";
+      return h("span", { class: `bx-tag ${ACCESS_TAG[worst] || ""}`, title: Object.keys(row.tools).filter((k) => k.startsWith(`${sid}.`)).join(", ") },
+        `${sid} · ${acc.map((a) => ACCESS_PT[a]).join(", ")}`);
+    })));
+}
+
 VIEWS.team = () => {
   const max = Math.max(...S.roles.map((r) => r.budget.tokens));
   return section("bx-cream bx-section--tight",
@@ -339,6 +358,7 @@ VIEWS.team = () => {
         h("div", {},
           h("p", { class: "bx-prose", style: "margin:0" }, r.mission),
           h("div", { class: "bx-tags bx-mt-4" }, r.tools.map((t) => h("span", { class: "bx-tag" }, t))),
+          mcpBlock(r),
           h("div", { class: "bx-mt-4" }, h("button", { class: "bx-link bx-small", type: "button", onclick: async () => {
             if (box.childNodes.length) return box.replaceChildren();
             const s = await api(`/os/roles/${r.id}/skills`);
@@ -414,6 +434,62 @@ VIEWS.engine = () => {
   ];
 };
 
+const WHERE = { api: "API (pago por token)", self_hosted: "Ollama próprio" };
+VIEWS.models = async () => {
+  const cat = await api("/os/models");
+  const eps = Object.fromEntries(cat.endpoints.map((e) => [e.id, e]));
+  const fit = (m) => (m.flux_fit === null ? "via API" : m.flux_fit ? "cabe no Flux (CPU)" : "não cabe no Flux");
+  const sel = new Set(cat.models.filter((m) => m.flux_fit).slice(0, 2).map((m) => m.id));
+  const out = h("div", { class: "bx-mt-5" });
+  const card = (m) => h("div", { class: "bx-item bx-item--model" },
+    m.flux_fit ? h("input", { type: "checkbox", checked: sel.has(m.id), "aria-label": `incluir ${m.label} no Flux`,
+      onchange: (e) => (e.target.checked ? sel.add(m.id) : sel.delete(m.id)) }) : h("span", {}),
+    h("div", {},
+      h("div", { class: "bx-item__title" }, m.label, " ", m.abliterated ? h("span", { class: "bx-tag bx-tag--wait" }, "obliterado") : null),
+      h("div", { class: "bx-item__sub" }, [m.vendor, m.params, m.weights_gb ? `${fmt(m.weights_gb, 1)} GB` : null, `licença ${m.license} (${m.license_status})`].filter(Boolean).join(" · ")),
+      h("div", { class: "bx-item__sub bx-hash" }, `${eps[m.endpoint].label}: ${m.model}`),
+      m.notes ? h("div", { class: "bx-item__sub" }, m.notes) : null),
+    h("div", { class: "bx-small" }, fit(m), h("div", { class: "bx-muted" }, m.roles.length ? `usa: ${m.roles.join(", ")}` : "sem papel")),
+    h("span", { class: `bx-tag ${m.configured ? "bx-tag--ok" : ""}` }, m.configured ? "ligado" : "sem credencial"));
+  const ref = h("input", { class: "bx-input", placeholder: "hf:org/repo-GGUF:Q4_K_M · ollama:llama3.2:3b · hf-router:org/repo", "aria-label": "referência de modelo" });
+  const refOut = h("div", { class: "bx-small bx-mt-3" });
+  return [
+    section("bx-cream bx-section--tight",
+      pagehead("Modelos", "O cérebro de cada papel. A ordem é o fallback: o primeiro com credencial responde. Chaves ficam no ambiente do servidor, nunca aqui."),
+      h("div", { class: "bx-panel" },
+        h("div", { class: "bx-panel__main" },
+          h("div", { class: "bx-label" }, "Catálogo"),
+          h("div", { class: "bx-list bx-mt-4" }, cat.models.map(card))),
+        h("div", { class: "bx-panel__aside" },
+          h("div", { class: "bx-small bx-muted" }, "Provedores"),
+          cat.endpoints.map((e) => h("div", {}, h("div", { class: "bx-small" }, e.label),
+            h("div", { class: "bx-item__sub" }, `${WHERE[e.where]} · ${e.configured ? "configurado" : `defina ${[e.enabled_env, e.key_env].filter(Boolean).join(" + ")}`}`))),
+          h("div", { class: "bx-small bx-muted bx-mt-5" }, "Rotas por papel"),
+          Object.entries(cat.routing).map(([r, c]) => h("div", { class: "bx-item__sub" }, `${r}: ${c.join(" → ")}`))))),
+    section("bx-sage bx-section--tight",
+      h("div", { class: "bx-panel" },
+        h("div", { class: "bx-panel__main" },
+          h("div", { class: "bx-label" }, "Qualquer modelo do Hugging Face ou do Ollama"),
+          h("p", { class: "bx-prose bx-mt-3" }, "Referências dinâmicas entram sem revisão fixada e com licença não conferida. Nomes com abliterated/uncensored/heretic são marcados como obliterados."),
+          h("div", { class: "bx-hstack bx-mt-4" }, ref, actionBtn("Conferir", "bx-btn--ghost", async () => {
+            const m = await post("/os/models/resolve", { ref: ref.value.trim() });
+            refOut.replaceChildren(`${m.model} · ${eps[m.endpoint].label} · ${m.abliterated ? "obliterado · " : ""}${m.problems.length ? m.problems.join("; ") : "sem problemas de política"}`);
+          }, { local: true })), refOut),
+        h("div", { class: "bx-panel__aside" },
+          h("div", { class: "bx-small bx-muted" }, "Hospedar no Flux (CPU)"),
+          h("p", { class: "bx-small" }, `Até ${fmt(cat.flux_limits.ram_mb / 1000)} GB de RAM e ${cat.flux_limits.cpu} vCPU por componente. Kimi K3 e Ergo não cabem: ficam via API.`),
+          actionBtn("Gerar spec e estimativa", "", async () => {
+            const r = await post("/os/models/flux-spec", { models: [...sel] });
+            out.replaceChildren(
+              h("div", { class: "bx-metric__value", style: "white-space:nowrap;font-size:56px" }, `US$ ${fmt(r.estimate.usd_per_month, 2)}`),
+              h("div", { class: "bx-metric__caption" }, `por mês · ${r.estimate.instances} instância · ${r.estimate.source}`),
+              h("pre", { class: "bx-pre bx-mt-4" }, JSON.stringify(r.spec, null, 2)),
+              h("div", { class: "bx-small bx-mt-3" }, r.note));
+          }, { local: true }),
+          out))),
+  ];
+};
+
 VIEWS.audit = async () => {
   let v, entries;
   try {
@@ -445,7 +521,7 @@ VIEWS.audit = async () => {
 // ------------------------------------------------------------------ roteador
 const ROUTES = [
   [/^#?\/?$/, "overview", "#/"], [/^#\/pipelines\/(pl_[a-f0-9]+)$/, "pipeline", "#/pipelines"], [/^#\/pipelines$/, "pipelines", "#/pipelines"],
-  [/^#\/aprovacoes$/, "approvals", "#/aprovacoes"], [/^#\/time$/, "team", "#/time"], [/^#\/apps$/, "apps", "#/apps"],
+  [/^#\/aprovacoes$/, "approvals", "#/aprovacoes"], [/^#\/time$/, "team", "#/time"], [/^#\/apps$/, "apps", "#/apps"], [/^#\/modelos$/, "models", "#/modelos"],
   [/^#\/motor$/, "engine", "#/motor"], [/^#\/auditoria$/, "audit", "#/auditoria"],
 ];
 let renderSeq = 0;

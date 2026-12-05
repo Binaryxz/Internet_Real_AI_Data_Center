@@ -17,3 +17,6 @@ jobs:
         run: python -c "from pathlib import Path; from binary_ai_os.registry import Registry; r=Registry(Path('roles'),Path('blueprints')); print('\n'.join(r.problems)); assert not r.problems"
       - name: Testes (cobertura mínima 85%)
         run: pytest --cov --cov-report=term-missing
+      - name: Binary Abliterated API
+        working-directory: services/abliterated_api
+        run: pip install -r requirements.txt && pytest

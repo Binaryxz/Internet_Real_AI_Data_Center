@@ -17,3 +17,23 @@ budget:
   wall_clock_s: 10800
   usd: 10
 eval_suite: evals/roles/data_scientist
+mcp:
+  filesystem:
+  - read_text_file
+  - list_directory
+  - search_files
+  - get_file_info
+  - write_file
+  - edit_file
+  - create_directory
+  git:
+  - git_status
+  - git_diff
+  - git_log
+  - git_show
+  baios-models:
+  - list_models
+  - ask_model
+  baios-abliterated:
+  - balance
+  - abliterated_chat

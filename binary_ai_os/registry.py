@@ -42,6 +42,7 @@ class Role(BaseModel):
     skills_version: str = "0.1.0"
     can_deploy: bool = False
     reads_untrusted_web: bool = False
+    mcp: dict[str, list[str]] = Field(default_factory=dict, description="servidor MCP -> ferramentas permitidas")
 
 
 class Component(BaseModel):

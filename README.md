@@ -4,7 +4,7 @@
 
 Um time de IA de elite em um só sistema → aplicações prontas, testadas e no ar.
 
-## O que existe hoje (Fases 1 e 2)
+## O que existe hoje (Fases 1, 2 e 3)
 
 - **Polimata** (`binary_ai_os/polimata.py`): orquestrador determinístico em máquina de estados.
   - Estados: `IDEA → SPEC → BLUEPRINT → PLAN → BUILD → EVALS → APPROVAL → LIVE → MONITOR`, mais os terminais `FAILED`, `ROLLED_BACK` e `KILLED`.
@@ -21,6 +21,18 @@ Um time de IA de elite em um só sistema → aplicações prontas, testadas e no
   - Depois faz deploy local com canário e rollback automático.
 - **3 apps MVP com template executável:** `conversational_analytics`, `llm_gateway` e `ai_observability`.
 - **Spec Flux:** gerada a partir de `deploy/flux.json` e apenas mostrada; nada é enviado.
+- **Modelos** (`models/catalog.yaml`, tela "Modelos"):
+  - Kimi K3 e Amazon Ergo via Bedrock;
+  - Kimi K3 na CPU via kimi-k3-in-c;
+  - qualquer modelo do Hugging Face (`hf:`, `hf-router:`) e do Ollama (`ollama:`);
+  - obliterados da huihui-ai com revisão fixada.
+
+  Cada papel tem uma cadeia de fallback. Para os modelos que cabem, há spec e estimativa de custo no Flux.
+- **Binary Abliterated API** (`services/abliterated_api/`): API de modelos obliterados no estilo do abliteration.ai. Tem compatibilidade OpenAI e Anthropic, créditos, zero retenção, policy gateway e um piso fixo de segurança.
+- **MCP por agente** (`mcp/servers.yaml` + `mcp:` em cada `role.yaml`):
+  - um portão de política com auditoria;
+  - config de cliente por papel;
+  - 3 servidores MCP próprios: `python -m binary_ai_os.mcp_servers baios-os|baios-models|baios-abliterated`.
 - **Forja (motor):** só a interface `ForjaClient`, com um stub declarado. Ver `docs/os/00-forja-audit.md`.
 
 ## Rodar
@@ -32,7 +44,17 @@ python -m binary_ai_os          # http://127.0.0.1:8800
 pytest --cov                    # cobertura mínima 85%
 ```
 
-Cérebro opcional: um gateway compatível com OpenAI, configurado por `BAIOS_BRAIN_URL`, `BAIOS_BRAIN_MODEL` e `BAIOS_BRAIN_KEY`. Sem ele, os passos usam templates determinísticos.
+O cérebro dos agentes liga sozinho quando há credencial no ambiente:
+
+| Variável | Liga |
+|---|---|
+| `AWS_BEARER_TOKEN_BEDROCK` (+ `AWS_REGION`) | Kimi K3 e Ergo |
+| `HF_TOKEN` | Hugging Face |
+| `BAIOS_OLLAMA_URL` | Ollama local ou no Flux |
+| `BAIOS_K3C_BIN`, `BAIOS_K3C_MODEL`, `BAIOS_K3C_TRUNK` | kimi-k3-in-c |
+| `BAIOS_BRAIN_URL` | Gateway fixo; tem prioridade sobre os outros |
+
+Sem nenhuma delas, os passos usam templates determinísticos.
 
 Dados de demonstração, com evidências sintéticas rotuladas DEMO:
 
@@ -42,7 +64,7 @@ python scripts/demo_pipeline.py data-demo && BAIOS_DATA_DIR=data-demo python -m 
 
 ## API
 
-`POST /os/ideas` · `POST /os/pipelines/{id}/run` (fábrica) · `GET /os/approvals` · `GET /os/factory` · `GET /os/audit` · `GET /os/pipelines[/{id}]` · `POST /os/pipelines/{id}/advance|approve|reject|rollback|kill|usage` ·
+`POST /os/ideas` · `POST /os/pipelines/{id}/run` (fábrica) · `GET /os/approvals` · `GET /os/factory` · `GET /os/audit` · `GET /os/models` · `POST /os/models/resolve|flux-spec|pull` · `GET /os/mcp` · `GET /os/roles/{id}/mcp-config` · `POST /os/mcp/check` · `GET /os/pipelines[/{id}]` · `POST /os/pipelines/{id}/advance|approve|reject|rollback|kill|usage` ·
 `POST|DELETE /os/kill` · `GET /os/blueprints` · `POST /os/blueprints/{name}/fork` · `GET /os/roles` ·
 `GET /os/evidence/{id}` · `GET /os/audit/verify` · `POST /os/artifacts` · `GET /os/engine` · `WS /os/stream/{id|*}`
 

@@ -18,3 +18,25 @@ budget:
   wall_clock_s: 21600
   usd: 40
 eval_suite: evals/roles/ml_engineer
+mcp:
+  filesystem:
+  - read_text_file
+  - list_directory
+  - search_files
+  - get_file_info
+  - write_file
+  - edit_file
+  - create_directory
+  git:
+  - git_status
+  - git_diff
+  - git_log
+  - git_show
+  - git_add
+  - git_commit
+  - git_create_branch
+  baios-models:
+  - list_models
+  - resolve_model
+  - flux_inference_spec
+  - ask_model

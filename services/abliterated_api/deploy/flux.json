@@ -1,0 +1,40 @@
+{
+  "version": 8,
+  "name": "baiosablit",
+  "description": "Binary Abliterated API: gateway publico + Ollama CPU sem porta publica",
+  "instances": 1,
+  "compose": [
+    {
+      "name": "api",
+      "description": "gateway OpenAI/Anthropic compativel, creditos, politicas",
+      "repotag": "ghcr.io/binaryxz/baios-abliterated-api:REPLACE_WITH_SIGNED_DIGEST",
+      "ports": [38080],
+      "containerPorts": [8080],
+      "domains": [""],
+      "environmentParameters": [
+        "ABLIT_UPSTREAM_URL=http://fluxollama_baiosablit:11434/v1",
+        "ABLIT_ADMIN_KEY_SHA256=REPLACE_WITH_SHA256_OF_ADMIN_KEY"
+      ],
+      "commands": [],
+      "containerData": "g:/appdata",
+      "cpu": 1.0,
+      "ram": 1000,
+      "hdd": 5
+    },
+    {
+      "name": "ollama",
+      "description": "Ollama CPU com os modelos obliterados",
+      "repotag": "ollama/ollama:0.40.21",
+      "ports": [],
+      "containerPorts": [],
+      "domains": [],
+      "environmentParameters": ["OLLAMA_HOST=0.0.0.0:11434", "OLLAMA_MAX_LOADED_MODELS=1",
+                                "OLLAMA_KEEP_ALIVE=30m", "OLLAMA_NUM_PARALLEL=2"],
+      "commands": [],
+      "containerData": "/root/.ollama",
+      "cpu": 8.0,
+      "ram": 28100,
+      "hdd": 46
+    }
+  ]
+}

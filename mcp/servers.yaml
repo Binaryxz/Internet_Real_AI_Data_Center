@@ -1,0 +1,135 @@
+# Ecossistema MCP do Binary AI OS.
+# Cada ferramenta tem uma classe de acesso; a política (binary_ai_os/mcp.py) cruza isso com o papel:
+#   read             lê dados internos
+#   write            altera arquivos, repositório ou estado interno
+#   untrusted_input  traz texto de fora (web, páginas): pode carregar prompt injection
+#   spend            gasta dinheiro (tokens pagos, créditos)
+#   deploy           publica ou altera algo no ar
+#   admin            nunca para agentes
+# Versões de terceiros fixadas em 2026-12-05 (npm/PyPI). "verification: unverified" = licença
+# e código ainda não revisados à mão.
+
+servers:
+  baios-os:
+    label: Binary AI OS (pipelines, aprovações, evidências)
+    source: first_party
+    transport: stdio
+    command: [python, -m, binary_ai_os.mcp_servers, baios-os]
+    env: [BAIOS_URL, BAIOS_AGENT_KEY]
+    verification: verified
+    tools:
+      list_pipelines: read
+      get_pipeline: read
+      get_evidence: read
+      list_approvals: read
+
+  baios-models:
+    label: Catálogo de modelos e cérebro por papel
+    source: first_party
+    transport: stdio
+    command: [python, -m, binary_ai_os.mcp_servers, baios-models]
+    env: [AWS_BEARER_TOKEN_BEDROCK, HF_TOKEN, BAIOS_OLLAMA_URL, AWS_REGION]
+    verification: verified
+    tools:
+      list_models: read
+      resolve_model: read
+      flux_inference_spec: read
+      ask_model: spend
+
+  baios-abliterated:
+    label: Binary Abliterated API (modelos sem recusa)
+    source: first_party
+    transport: stdio
+    command: [python, -m, binary_ai_os.mcp_servers, baios-abliterated]
+    env: [ABLIT_URL, ABLIT_KEY]
+    verification: verified
+    abliterated: true
+    tools:
+      balance: read
+      abliterated_chat: spend
+
+  filesystem:
+    label: Arquivos do workspace do pipeline
+    source: npm
+    package: "@modelcontextprotocol/server-filesystem@2.4.2"
+    license: ver LICENSE (modelcontextprotocol/servers)
+    transport: stdio
+    command: [npx, -y, "@modelcontextprotocol/server-filesystem@2.4.2", "${WORKSPACE}"]
+    verification: unverified
+    tools:
+      read_text_file: read
+      list_directory: read
+      search_files: read
+      get_file_info: read
+      write_file: write
+      edit_file: write
+      create_directory: write
+
+  git:
+    label: Git do workspace
+    source: pypi
+    package: mcp-server-git==2026.12.5
+    license: MIT
+    transport: stdio
+    command: [uvx, mcp-server-git==2026.12.5, --repository, "${WORKSPACE}"]
+    verification: unverified
+    tools:
+      git_status: read
+      git_diff: read
+      git_log: read
+      git_show: read
+      git_add: write
+      git_commit: write
+      git_create_branch: write
+
+  fetch:
+    label: Leitura de páginas web
+    source: pypi
+    package: mcp-server-fetch==2026.12.5
+    license: MIT
+    transport: stdio
+    command: [uvx, mcp-server-fetch==2026.12.5]
+    verification: unverified
+    tools:
+      fetch: untrusted_input
+
+  playwright:
+    label: Navegador headless
+    source: npm
+    package: "@playwright/mcp@0.0.86"
+    license: Apache-2.0
+    transport: stdio
+    command: [npx, -y, "@playwright/mcp@0.0.86", --headless, --isolated]
+    verification: unverified
+    tools:
+      browser_navigate: untrusted_input
+      browser_snapshot: untrusted_input
+      browser_take_screenshot: untrusted_input
+
+  huggingface:
+    label: Hugging Face Hub (busca de modelos e datasets)
+    source: hosted
+    transport: http
+    url: https://huggingface.co/mcp
+    auth_env: HF_TOKEN
+    verification: unverified
+    tools:
+      model_search: untrusted_input
+      dataset_search: untrusted_input
+      hub_repo_details: untrusted_input
+
+  flux:
+    label: Flux Cloud (cotação, validação, deploy)
+    source: hosted
+    transport: http
+    url_env: FLUX_MCP_URL
+    verification: unverified
+    tools:
+      flux_get_pricing: read
+      flux_quote_app: read
+      flux_validate_spec: read
+      flux_get_app: read
+      flux_get_app_logs: read
+      flux_deploy_app: deploy
+      flux_control_app: deploy
+      flux_generate_keys: admin

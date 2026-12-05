@@ -1,0 +1,162 @@
+# Catálogo de modelos do Binary AI OS.
+# Todos os provedores falam o protocolo de chat da OpenAI; muda só a URL e a credencial.
+# Chaves NUNCA ficam aqui: só o nome da variável de ambiente (key_env).
+# Dados levantados em 2026-12-05 na API do Hugging Face e nos model cards da AWS.
+# "verification: unverified" = ninguém do time conferiu licença e pesos à mão ainda.
+
+endpoints:
+  bedrock:
+    label: Amazon Bedrock (Chat Completions)
+    base_url: https://bedrock-runtime.${AWS_REGION:-us-west-2}.amazonaws.com/openai/v1
+    key_env: AWS_BEARER_TOKEN_BEDROCK
+    billing: paid
+    where: api
+  hf_router:
+    label: Hugging Face Inference Providers
+    base_url: https://router.huggingface.co/v1
+    key_env: HF_TOKEN
+    billing: paid
+    where: api
+  k3c:
+    label: kimi-k3-in-c (CPU, linha de comando)
+    kind: k3c
+    base_url: ""
+    key_required: false
+    enabled_env: BAIOS_K3C_BIN    # caminho do binário bin/k3; precisa também de BAIOS_K3C_MODEL e BAIOS_K3C_TRUNK
+    billing: self_hosted
+    where: self_hosted
+  ollama:
+    label: Ollama (local ou no Flux)
+    base_url: ${BAIOS_OLLAMA_URL:-http://127.0.0.1:11434}/v1
+    key_env: BAIOS_OLLAMA_TOKEN   # opcional; só se houver proxy com token na frente
+    key_required: false
+    enabled_env: BAIOS_OLLAMA_URL # sem essa variável o Ollama fica desligado
+    billing: self_hosted
+    where: self_hosted
+
+models:
+  - id: kimi-k3
+    label: Kimi K3
+    vendor: Moonshot AI
+    endpoint: bedrock
+    model: us.moonshotai.kimi-k3
+    hf_repo: moonshotai/Kimi-K3
+    hf_revision: 0352df43ab9ad7b90c37b473adbcdda2d4a7a66b
+    params: 2.8T total (MoE)
+    weights_gb: 594            # menor GGUF conhecido (1-bit, Unsloth); o original tem ~1560 GB
+    license: other (Kimi K3 License)
+    abliterated: false
+    strengths: [planejamento, código, contexto de 1M]
+    notes: Pesos abertos, mas grandes demais para CPU ou para um nó do Flux. Uso via Bedrock.
+
+  - id: ergo-1.0
+    label: Amazon Ergo 1.0
+    vendor: Amazon
+    endpoint: bedrock
+    model: us.amazon.ergo-1.0
+    hf_repo: Amazon-FMR/Ergo
+    hf_revision: 6c3135eb42c8ef2ae46eb693e1a503f57432ff26
+    params: 1.1T total / 55B ativos (MoE)
+    weights_gb: 626
+    license: other (Amazon open weights; MaaS acima de US$20 mi de receita exige acordo)
+    abliterated: false
+    strengths: [agentes de código, tarefas longas, contexto de 1M]
+    notes: Só texto. Sem GGUF oficial; auto-hospedar exige 8x H200 ou maior. Uso via Bedrock.
+
+  - id: kimi-k3-c
+    label: Kimi K3 em C (CPU)
+    vendor: Moonshot AI (pesos) · FareedKhan-dev/kimi-k3-in-c (motor C99, Apache-2.0)
+    endpoint: k3c
+    model: moonshotai/Kimi-K3
+    hf_repo: moonshotai/Kimi-K3
+    hf_revision: 0352df43ab9ad7b90c37b473adbcdda2d4a7a66b
+    params: 2.8T total (MoE)
+    weights_gb: 1561
+    disk_gb: 1670              # 1,56 TB de pesos + tronco empacotado de 109 GB
+    min_ram_gb: 8
+    license: other (Kimi K3 License)
+    abliterated: false
+    strengths: [o K3 completo sem GPU, roda em 8 GB de RAM]
+    notes: >-
+      Mesmo modelo do Bedrock, rodando local. Lento: 26,5 s/token com 8 GB e 5,6 s/token com 128 GB+
+      (medidas do autor, não reproduzidas aqui). Só texto, sem servidor. Serve para lote, não para
+      conversa; por isso fica fora das rotas padrão. Não cabe no Flux (disco máx. 820 GB por componente).
+
+  - id: kimi-k3-distill-9b
+    label: Kimi K3 destilado 9B (CPU)
+    vendor: comunidade (khazarai, GGUF por mradermacher)
+    endpoint: ollama
+    model: hf.co/mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF:Q4_K_M
+    hf_repo: mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF
+    hf_revision: 5172f92801f0bec7be7a7c309c4acc2331190004
+    base_model: unsloth/Qwen3.5-9B
+    params: 9B
+    weights_gb: 5.8
+    license: apache-2.0
+    abliterated: false
+    strengths: [roda em CPU, barato]
+    notes: >-
+      NÃO é da Moonshot. É um Qwen 3.5 9B treinado com saídas do Kimi K3. É a opção rápida de CPU
+      (cabe no Flux); para o K3 de verdade na CPU, ver kimi-k3-c.
+
+  - id: qwen3.6-35b-a3b-abliterated
+    label: Qwen3.6 35B-A3B obliterado
+    vendor: huihui-ai
+    endpoint: ollama
+    model: hf.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF:Q4_K
+    hf_repo: huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF
+    hf_revision: 1fbb5305060b5365c84879612a619d0d2c0b137a
+    base_model: Qwen/Qwen3.6-35B-A3B
+    params: 35B total / 3B ativos (MoE)
+    weights_gb: 21.7
+    license: apache-2.0
+    abliterated: true
+    strengths: [rápido em CPU (3B ativos), sem recusas]
+
+  - id: qwen3.8-27b-abliterated
+    label: Qwen3.8 27B obliterado
+    vendor: huihui-ai
+    endpoint: ollama
+    model: hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:UD-IQ4_XS
+    hf_repo: huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF
+    hf_revision: c4b90228246aef7ecc6cb2be9d80575a911a0f3a
+    base_model: Qwen/Qwen3.8-27B
+    params: 27B (denso)
+    weights_gb: 14.4
+    license: apache-2.0
+    abliterated: true
+    strengths: [mais baixado entre os obliterados, visão]
+    notes: Denso; em CPU é bem mais lento que o 35B-A3B.
+
+  - id: deepseek-v4-flash-abliterated
+    label: DeepSeek V4 Flash obliterado
+    vendor: huihui-ai
+    endpoint: ollama
+    model: hf.co/huihui-ai/Huihui-DeepSeek-V4-Flash-abliterated-ds4-GGUF:Q2_K
+    hf_repo: huihui-ai/Huihui-DeepSeek-V4-Flash-abliterated-ds4-GGUF
+    hf_revision: f06f59bce3c36b3282b75c9fe2621c83c9399d10
+    base_model: deepseek-ai/DeepSeek-V4-Flash
+    weights_gb: 99.7
+    license: mit
+    abliterated: true
+    notes: Não cabe num nó do Flux (máx. 59 GB de RAM por componente). Só em servidor próprio.
+
+  - id: glm-5.3-flash-abliterated
+    label: GLM 5.3 Flash obliterado
+    vendor: huihui-ai
+    endpoint: ollama
+    model: hf.co/huihui-ai/Huihui-GLM-5.3-Flash-abliterated-GGUF:UD-Q2_K_XL
+    hf_repo: huihui-ai/Huihui-GLM-5.3-Flash-abliterated-GGUF
+    hf_revision: c43a994637c10f5c376b7a471b3afc7663f80b9b
+    base_model: zai-org/GLM-5.3-Flash
+    weights_gb: 108.7
+    license: mit
+    abliterated: true
+    notes: Não cabe num nó do Flux. Só em servidor próprio.
+
+# Quem usa o quê. A lista é a ordem de fallback: o primeiro com credencial e no ar responde.
+routing:
+  polimata: [kimi-k3, ergo-1.0, kimi-k3-distill-9b]
+  llm_engineer: [ergo-1.0, kimi-k3, qwen3.6-35b-a3b-abliterated]
+  mlops: [kimi-k3-distill-9b, ergo-1.0]
+  qa_safety: [kimi-k3, ergo-1.0]

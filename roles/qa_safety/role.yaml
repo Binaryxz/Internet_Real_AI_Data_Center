@@ -19,3 +19,21 @@ budget:
   wall_clock_s: 10800
   usd: 15
 eval_suite: evals/roles/qa_safety
+reads_untrusted_web: true
+mcp:
+  baios-os:
+  - get_pipeline
+  - get_evidence
+  baios-models:
+  - list_models
+  - ask_model
+  fetch:
+  - fetch
+  playwright:
+  - browser_navigate
+  - browser_snapshot
+  - browser_take_screenshot
+  huggingface:
+  - model_search
+  - dataset_search
+  - hub_repo_details

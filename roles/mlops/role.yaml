@@ -22,3 +22,28 @@ budget:
   wall_clock_s: 7200
   usd: 10
 eval_suite: evals/roles/mlops
+mcp:
+  baios-os:
+  - get_pipeline
+  - get_evidence
+  - list_approvals
+  filesystem:
+  - read_text_file
+  - list_directory
+  - search_files
+  - get_file_info
+  git:
+  - git_status
+  - git_diff
+  - git_log
+  - git_show
+  baios-models:
+  - flux_inference_spec
+  flux:
+  - flux_get_pricing
+  - flux_quote_app
+  - flux_validate_spec
+  - flux_get_app
+  - flux_get_app_logs
+  - flux_deploy_app
+  - flux_control_app

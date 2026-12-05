@@ -17,3 +17,13 @@ budget:
   wall_clock_s: 3600
   usd: 5
 eval_suite: evals/roles/polimata
+mcp:
+  baios-os:
+  - list_pipelines
+  - get_pipeline
+  - get_evidence
+  - list_approvals
+  baios-models:
+  - list_models
+  - resolve_model
+  - ask_model

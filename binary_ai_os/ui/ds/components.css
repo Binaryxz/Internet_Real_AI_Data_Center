@@ -249,3 +249,8 @@ pre.bx-pre { background: var(--bx-deep-900); color: var(--bx-on-deep); padding: 
 /* gaveta é superfície escura: herda as cores de .bx-deep e não estica itens inline */
 .bx-drawer .bx-prose, .bx-drawer .bx-muted, .bx-drawer .bx-eyebrow, .bx-drawer .bx-field label { color: var(--bx-on-deep-soft); }
 .bx-drawer .bx-badge, .bx-drawer .bx-file { align-self: flex-start; }
+
+/* item de catálogo: caixa de seleção, texto que quebra, status estreito, etiqueta */
+.bx-item--model { grid-template-columns: 1.25rem minmax(0, 1fr) 8.5rem auto; align-items: start; }
+.bx-item--model .bx-item__sub, .bx-item--model .bx-item__title { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.bx-item--model > :nth-child(3) { line-height: 1.35; }
