@@ -127,6 +127,10 @@ class NewPolicy(BaseModel):
     projects: list[str] = Field(default_factory=list)
 
 
+class PullIn(BaseModel):
+    model: str
+
+
 class PolicyPatch(BaseModel):
     state: Literal["draft", "monitoring", "enforcing", "paused"] | None = None
     mode: Literal["monitor", "block"] | None = None
@@ -462,6 +466,38 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 "by_model": [{"key_id": a[0], "model": a[1], "requests": a[2], "prompt_tokens": a[3] or 0,
                               "completion_tokens": a[4] or 0, "cost_usd": (a[5] or 0) / MICRO, "ok": a[6] or 0,
                               "blocked": a[7] or 0} for a in agg]}
+
+    # ------------------------------------------------------------- modelos no servidor de inferência
+    def ollama_base() -> str:
+        if not upstream_url:
+            raise HTTPException(503, {"code": "no_upstream"})
+        return upstream_url[:-3] if upstream_url.endswith("/v1") else upstream_url
+
+    @app.post("/admin/models/pull", dependencies=[Depends(require_admin)])
+    def pull_model(body: PullIn):
+        """O Ollama não tem porta pública: o download dos pesos é pedido por aqui. Bloqueia até terminar."""
+        m = models.get(body.model)
+        if m is None:
+            raise HTTPException(404, {"code": "model_not_found"})
+        try:
+            r = client.post(f"{ollama_base()}/api/pull", json={"model": m["served"], "stream": False}, timeout=7200)
+        except httpx.HTTPError as e:
+            raise HTTPException(502, {"code": "upstream_unreachable", "error": type(e).__name__}) from None
+        if r.status_code >= 400:
+            raise HTTPException(502, {"code": "upstream_error", "upstream_status": r.status_code})
+        return {"model": body.model, "served": m["served"], "status": r.json().get("status")}
+
+    @app.get("/admin/models/status", dependencies=[Depends(require_admin)])
+    def models_status():
+        try:
+            r = client.get(f"{ollama_base()}/api/tags", timeout=30)
+            r.raise_for_status()
+        except httpx.HTTPError as e:
+            raise HTTPException(502, {"code": "upstream_unreachable", "error": type(e).__name__}) from None
+        present = {t.get("name") or t.get("model") for t in r.json().get("models", [])}
+        return [{"model": mid, "served": m["served"], "status": m.get("status"),
+                 "downloaded": m["served"] in present or f"{m['served']}:latest" in present}
+                for mid, m in models.items()]
 
     @app.get("/admin/policies", dependencies=[Depends(require_admin)])
     def list_policies():

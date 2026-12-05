@@ -35,6 +35,8 @@ r = client.chat.completions.create(model="binary-abliterated-flash",
 | `GET /admin/usage` | Uso por chave e modelo. |
 | `GET\|POST /admin/policies` | Lista ou cria políticas. |
 | `PATCH\|DELETE /admin/policies/{id}` | Altera ou remove política. |
+| `POST /admin/models/pull` | Baixa os pesos de um modelo no Ollama (que não tem porta pública). |
+| `GET /admin/models/status` | Quais modelos já estão baixados. |
 | `GET /v1/balance` | Saldo da chave. |
 | `GET /legal/terms` | Termos de uso (rascunho). |
 
@@ -54,4 +56,8 @@ Todas as rotas `/admin` usam o header `x-admin-key`.
 
 `deploy/flux.json` sobe dois componentes no mesmo app: o gateway (porta 38080) e o Ollama (sem porta). A estimativa pela fórmula pública do Flux é de **US$ 9,69/mês** com 1 instância. A cotação oficial exige um Flux ID, e nada foi enviado.
 
-Depois de subir, os modelos precisam ser baixados no Ollama: `POST /os/models/pull` no OS ou `ollama pull <served>`.
+Depois de subir, os modelos precisam ser baixados no Ollama: `POST /admin/models/pull` no próprio gateway, um modelo por vez.
+
+O gateway encontra o Ollama pelo nome interno `fluxollama_baiosablit`. Esse é o padrão `flux{componente}_{app}` da documentação do Flux.
+
+A imagem do gateway é publicada pelo workflow `abliterated-image`, que imprime o digest. O pacote no ghcr.io precisa estar **público**, porque o Flux não consegue puxar imagem privada sem expor a credencial na spec.

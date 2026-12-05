@@ -257,3 +257,30 @@ def test_health_and_terms(tmp_path, up):
     assert h["ok"] and h["models"] == ["binary-abliterated", "binary-abliterated-flash"]
     assert "menores" in c.get("/legal/terms").text
     assert MICRO == 1_000_000
+
+
+def test_admin_pull_and_status(tmp_path):
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, str(request.url), request.content))
+        if request.url.path == "/api/pull":
+            return httpx.Response(200, json={"status": "success"})
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [
+                {"name": "hf.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF:Q4_K"}]})
+        return httpx.Response(404)
+
+    c = make(tmp_path, handler)
+    r = c.post("/admin/models/pull", json={"model": "binary-abliterated-flash"}, headers=A)
+    assert r.json()["status"] == "success"
+    assert seen[0][1] == "http://ollama:11434/api/pull" and b'"stream":false' in seen[0][2].replace(b" ", b"")
+    st = {m["model"]: m["downloaded"] for m in c.get("/admin/models/status", headers=A).json()}
+    assert st["binary-abliterated-flash"] is True and st["binary-abliterated"] is False
+    assert c.post("/admin/models/pull", json={"model": "nada"}, headers=A).status_code == 404
+    assert c.post("/admin/models/pull", json={"model": "binary-abliterated"}).status_code == 401
+    down = make(tmp_path / "d", lambda r: httpx.Response(500))
+    assert down.post("/admin/models/pull", json={"model": "binary-abliterated"}, headers=A).status_code == 502
+    assert down.get("/admin/models/status", headers=A).status_code == 502
+    none = make(tmp_path / "n", handler, upstream_url="")
+    assert none.get("/admin/models/status", headers=A).status_code == 503
