@@ -1,0 +1,26 @@
+id: llm_gateway
+label: Gateway de LLMs
+icon: route
+description: Gateway OpenAI-compatível com chaves virtuais, orçamentos, cache e roteamento.
+modalities:
+- texto
+hardware: cpu
+phase: 2
+specialist: Roteador (classificador barato de complexidade)
+components:
+- id: bifrost
+  name: Bifrost
+  url: https://github.com/maximhq/bifrost
+  code_license: Apache-2.0
+  verification: unverified
+- id: litellm
+  name: LiteLLM
+  url: https://github.com/BerriAI/litellm
+  code_license: MIT
+  verification: unverified
+  notes: audit/RBAC completos são enterprise
+- id: agentgateway
+  name: agentgateway
+  url: https://github.com/agentgateway/agentgateway
+  code_license: Apache-2.0
+  verification: unverified

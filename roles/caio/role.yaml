@@ -1,0 +1,19 @@
+id: caio
+label: Chief AI Officer
+mission: Triar a ideia, escolher o app de referência, planejar, controlar orçamento
+  e pedir aprovações. Não executa código.
+responsibilities:
+- triagem da ideia e spec.md
+- escolha do blueprint
+- plano e orçamento
+- pedidos de aprovação
+tools:
+- registry_read
+- ledger_read
+- spec_write
+budget:
+  tokens: 300000
+  gpu_hours: 0
+  wall_clock_s: 3600
+  usd: 5
+eval_suite: evals/roles/caio

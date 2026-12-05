@@ -1,0 +1,27 @@
+id: model_infrastructure
+label: Infra de modelos
+icon: stack
+description: Servir modelos em CPU e GPU com autoscaling por fila.
+modalities:
+- texto
+- imagem
+- áudio
+hardware: cpu+gpu
+phase: 4
+specialist: — (é o próprio motor)
+components:
+- id: llama-cpp
+  name: llama.cpp
+  url: https://github.com/ggml-org/llama.cpp
+  code_license: MIT
+  verification: unverified
+- id: vllm
+  name: vLLM
+  url: https://github.com/vllm-project/vllm
+  code_license: Apache-2.0
+  verification: unverified
+- id: keda
+  name: KEDA
+  url: https://github.com/kedacore/keda
+  code_license: Apache-2.0
+  verification: unverified

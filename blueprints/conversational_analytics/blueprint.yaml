@@ -1,0 +1,36 @@
+id: conversational_analytics
+label: Analytics por conversa
+icon: bars
+description: Perguntas em linguagem natural viram SQL executado sobre os dados do
+  cliente.
+modalities:
+- texto
+- áudio
+hardware: cpu+gpu
+phase: 2
+specialist: Text-to-SQL por schema do cliente (SFT+GRPO com recompensa por execução,
+  gabarito próprio)
+components:
+- id: wrenai
+  name: WrenAI
+  url: https://github.com/Canner/WrenAI
+  code_license: AGPL-3.0
+  isolated_service: true
+  verification: unverified
+  notes: 'núcleo Apache, partes AGPL: rodar como serviço isolado'
+- id: sqlglot
+  name: SQLGlot
+  url: https://github.com/tobymao/sqlglot
+  code_license: MIT
+  verification: unverified
+- id: duckdb
+  name: DuckDB
+  url: https://github.com/duckdb/duckdb
+  code_license: MIT
+  verification: unverified
+- id: omnisql
+  name: OmniSQL-7B
+  url: https://huggingface.co/seeklhy/OmniSQL-7B
+  code_license: Apache-2.0
+  weights_license: Apache-2.0
+  verification: unverified

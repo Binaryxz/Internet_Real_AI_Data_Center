@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "binary-ai-os"
+version = "0.1.0"
+description = "Binary AI OS (Binary XZ) — um time de IA de elite em um só sistema → aplicações prontas, testadas e no ar"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "pydantic>=2.7",
+  "pyyaml>=6.0",
+  "cryptography>=42",
+  "python-multipart>=0.0.9",
+  "websockets>=12",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-cov>=5", "hypothesis>=6.100", "httpx2>=2.0"]
+
+[tool.setuptools.packages.find]
+include = ["binary_ai_os*"]
+
+[tool.setuptools.package-data]
+binary_ai_os = ["ui/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["binary_ai_os"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true

@@ -1,0 +1,21 @@
+id: qa_safety
+label: QA e segurança
+mission: Testes E2E, red-team, injeção de prompt, consentimento e LGPD.
+responsibilities:
+- testes E2E
+- red-team
+- injeção de prompt
+- consentimento e marca d'água
+- LGPD
+tools:
+- playwright
+- python
+- read
+- red_team_scanner
+- c2pa_verify
+budget:
+  tokens: 800000
+  gpu_hours: 0.5
+  wall_clock_s: 10800
+  usd: 15
+eval_suite: evals/roles/qa_safety

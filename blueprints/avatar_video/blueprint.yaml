@@ -1,0 +1,53 @@
+id: avatar_video
+label: Vídeo com avatar
+icon: play
+description: Vídeo de avatar falante a partir de roteiro e voz licenciada.
+modalities:
+- texto
+- áudio
+- vídeo
+hardware: gpu
+phase: 4
+specialist: LoRA de roteiro/estilo de fala (nunca treinar rosto sem consentimento)
+components:
+- id: musetalk
+  name: MuseTalk
+  url: https://github.com/TMElyralab/MuseTalk
+  code_license: MIT
+  verification: unverified
+  notes: confirmar licença dos pesos
+- id: liveportrait
+  name: LivePortrait
+  url: https://github.com/KwaiVGI/LivePortrait
+  code_license: MIT
+  verification: unverified
+- id: infinitetalk
+  name: InfiniteTalk
+  url: https://github.com/MeiGen-AI/InfiniteTalk
+  code_license: Apache-2.0
+  verification: unverified
+- id: talking-avatar
+  name: talking-avatar (3D no navegador)
+  url: https://github.com/met4citizen/TalkingHead
+  code_license: MIT
+  verification: unverified
+- id: audioseal
+  name: AudioSeal
+  url: https://github.com/facebookresearch/audioseal
+  code_license: MIT
+  verification: unverified
+- id: videoseal
+  name: VideoSeal
+  url: https://github.com/facebookresearch/videoseal
+  code_license: MIT
+  verification: unverified
+- id: trustmark
+  name: TrustMark
+  url: https://github.com/adobe/trustmark
+  code_license: MIT
+  verification: unverified
+risk_flags:
+- deepfake
+- biometria
+- consentimento_obrigatorio
+- c2pa_obrigatorio

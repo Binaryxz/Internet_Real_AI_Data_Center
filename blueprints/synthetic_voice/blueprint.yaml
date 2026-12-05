@@ -1,0 +1,38 @@
+id: synthetic_voice
+label: Voz sintética
+icon: wave
+description: TTS em PT-BR com vozes licenciadas; clonagem só com consentimento.
+modalities:
+- texto
+- áudio
+hardware: cpu+gpu
+phase: 3
+specialist: Fine-tune de TTS PT-BR com vozes licenciadas
+components:
+- id: kokoro
+  name: Kokoro-82M
+  url: https://huggingface.co/hexgrad/Kokoro-82M
+  code_license: Apache-2.0
+  weights_license: Apache-2.0
+  verification: unverified
+- id: chatterbox
+  name: Chatterbox
+  url: https://github.com/resemble-ai/chatterbox
+  code_license: MIT
+  weights_license: MIT
+  verification: unverified
+- id: qwen3-tts
+  name: Qwen3-TTS
+  url: https://github.com/QwenLM/Qwen3-TTS
+  code_license: Apache-2.0
+  weights_license: Apache-2.0
+  verification: unverified
+- id: audioseal
+  name: AudioSeal
+  url: https://github.com/facebookresearch/audioseal
+  code_license: MIT
+  verification: unverified
+risk_flags:
+- biometria
+- consentimento_obrigatorio
+- c2pa_obrigatorio

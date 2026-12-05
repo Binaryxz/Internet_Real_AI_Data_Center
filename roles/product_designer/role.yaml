@@ -1,0 +1,20 @@
+id: product_designer
+label: Designer de produto
+mission: Telas, design tokens, acessibilidade e UX multimodal.
+responsibilities:
+- telas
+- design tokens por blueprint
+- acessibilidade
+- UX multimodal
+tools:
+- read
+- write
+- edit
+- playwright_screenshot
+- view_image
+budget:
+  tokens: 600000
+  gpu_hours: 0
+  wall_clock_s: 10800
+  usd: 10
+eval_suite: evals/roles/product_designer

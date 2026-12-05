@@ -1,0 +1,20 @@
+id: ml_engineer
+label: Engenheiro de ML
+mission: Treinar e avaliar o especialista de cada app via recipes da Forja.
+responsibilities:
+- recipes SFT/DPO/GRPO
+- ablações
+- model_check
+- comparação com baseline
+tools:
+- forja_jobs
+- python
+- read
+- write
+- edit
+budget:
+  tokens: 1000000
+  gpu_hours: 8
+  wall_clock_s: 21600
+  usd: 40
+eval_suite: evals/roles/ml_engineer

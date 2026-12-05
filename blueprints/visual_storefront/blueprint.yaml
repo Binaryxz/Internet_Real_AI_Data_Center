@@ -1,0 +1,35 @@
+id: visual_storefront
+label: Vitrine visual
+icon: tag
+description: Loja com busca visual e fotos de produto geradas.
+modalities:
+- texto
+- imagem
+hardware: cpu+gpu
+phase: 4
+specialist: Embeddings do catálogo + gerador de descrição
+components:
+- id: medusa
+  name: Medusa
+  url: https://github.com/medusajs/medusa
+  code_license: MIT
+  verification: unverified
+- id: siglip
+  name: SigLIP
+  url: https://github.com/google-research/big_vision
+  code_license: Apache-2.0
+  weights_license: Apache-2.0
+  verification: unverified
+- id: qwen-image
+  name: Qwen-Image
+  url: https://huggingface.co/Qwen/Qwen-Image
+  code_license: Apache-2.0
+  weights_license: Apache-2.0
+  verification: unverified
+- id: trustmark
+  name: TrustMark
+  url: https://github.com/adobe/trustmark
+  code_license: MIT
+  verification: unverified
+risk_flags:
+- c2pa_obrigatorio

@@ -1,0 +1,19 @@
+id: data_scientist
+label: Cientista de dados
+mission: Análise exploratória, métricas e experimentos com gabarito.
+responsibilities:
+- EDA
+- definição de métricas
+- experimentos
+- dashboards
+tools:
+- python
+- duckdb
+- read
+- write
+budget:
+  tokens: 500000
+  gpu_hours: 0
+  wall_clock_s: 10800
+  usd: 10
+eval_suite: evals/roles/data_scientist

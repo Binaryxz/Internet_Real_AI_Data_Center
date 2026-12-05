@@ -1,0 +1,44 @@
+id: image_editing
+label: Edição de imagem
+icon: image
+description: Edição de imagem por instrução com LoRA de marca.
+modalities:
+- texto
+- imagem
+hardware: gpu
+phase: 4
+specialist: LoRA de estilo/marca
+components:
+- id: qwen-image-edit-2511
+  name: Qwen-Image-Edit-2511
+  url: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+  code_license: Apache-2.0
+  weights_license: Apache-2.0
+  verification: unverified
+- id: step1x-edit
+  name: Step1X-Edit
+  url: https://github.com/stepfun-ai/Step1X-Edit
+  code_license: Apache-2.0
+  weights_license: Apache-2.0
+  verification: unverified
+- id: flux2-klein-4b
+  name: FLUX.2 klein 4B
+  url: https://huggingface.co/black-forest-labs
+  code_license: Apache-2.0
+  weights_license: Apache-2.0
+  verification: unverified
+  notes: só a variante klein 4B; [dev] é bloqueada
+- id: diffusion-pipe
+  name: diffusion-pipe
+  url: https://github.com/tdrussell/diffusion-pipe
+  code_license: GPL-3.0
+  isolated_service: true
+  verification: unverified
+  notes: ferramenta de treino separada
+- id: trustmark
+  name: TrustMark
+  url: https://github.com/adobe/trustmark
+  code_license: MIT
+  verification: unverified
+risk_flags:
+- c2pa_obrigatorio

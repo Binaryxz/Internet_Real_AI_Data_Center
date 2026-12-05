@@ -1,0 +1,22 @@
+id: ai_observability
+label: Observabilidade de IA
+icon: eye
+description: Traces, custos e qualidade de apps de IA.
+modalities:
+- texto
+hardware: cpu
+phase: 2
+specialist: Juiz de qualidade pequeno (LLM-as-judge)
+components:
+- id: langfuse
+  name: Langfuse
+  url: https://github.com/langfuse/langfuse
+  code_license: MIT
+  verification: unverified
+  notes: pastas ee/ fora do escopo
+- id: otel-genai
+  name: OpenTelemetry GenAI semconv
+  url: https://github.com/open-telemetry/semantic-conventions-genai
+  code_license: Apache-2.0
+  verification: unverified
+  notes: 'status Development: fixar commit'

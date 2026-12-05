@@ -1,0 +1,21 @@
+id: local_llm
+label: LLM local
+icon: llm
+description: Especialista 1–4B quantizado rodando offline no desktop.
+modalities:
+- texto
+hardware: cpu
+phase: 3
+specialist: Especialista destilado de modelos abertos próprios
+components:
+- id: llama-cpp
+  name: llama.cpp
+  url: https://github.com/ggml-org/llama.cpp
+  code_license: MIT
+  verification: unverified
+- id: qwen3-4b
+  name: Qwen3-4B
+  url: https://huggingface.co/Qwen/Qwen3-4B
+  code_license: Apache-2.0
+  weights_license: Apache-2.0
+  verification: unverified

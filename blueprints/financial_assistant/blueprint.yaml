@@ -1,0 +1,26 @@
+id: financial_assistant
+label: Assistente financeiro
+icon: chat
+description: Assistente sobre extratos (Open Finance) com calculadoras determinísticas.
+modalities:
+- texto
+- áudio
+hardware: cpu+gpu
+phase: 3
+specialist: LLM 4–8B com tool-calling e política de recusa
+components:
+- id: qwen3-4b
+  name: Qwen3-4B
+  url: https://huggingface.co/Qwen/Qwen3-4B
+  code_license: Apache-2.0
+  weights_license: Apache-2.0
+  verification: unverified
+- id: duckdb
+  name: DuckDB
+  url: https://github.com/duckdb/duckdb
+  code_license: MIT
+  verification: unverified
+risk_flags:
+- dados_financeiros
+- lgpd_art20_revisao_humana
+- calculo_deterministico_obrigatorio

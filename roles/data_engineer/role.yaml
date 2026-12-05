@@ -1,0 +1,21 @@
+id: data_engineer
+label: Engenheiro de dados
+mission: Ingestão, ETL, PII e datasets versionados.
+responsibilities:
+- ingestão
+- ETL
+- redação de PII
+- checagem de contaminação
+- versionamento
+tools:
+- python
+- duckdb
+- dbt
+- read
+- write
+budget:
+  tokens: 400000
+  gpu_hours: 0
+  wall_clock_s: 10800
+  usd: 8
+eval_suite: evals/roles/data_engineer

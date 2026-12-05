@@ -1,0 +1,37 @@
+id: autonomous_accounting
+label: Contabilidade autônoma
+icon: doc
+description: NF-e (IBS/CBS 2026), recibos e conciliação Pix com cálculo determinístico.
+modalities:
+- texto
+- imagem
+hardware: cpu+gpu
+phase: 3
+specialist: Extrator NF-e/recibos + classificador contábil + conciliador Pix (cálculo
+  fiscal em código)
+components:
+- id: nfelib
+  name: nfelib
+  url: https://github.com/akretion/nfelib
+  code_license: MIT
+  verification: unverified
+- id: erpbrasil-edoc
+  name: erpbrasil.edoc
+  url: https://github.com/erpbrasil/erpbrasil.edoc
+  code_license: MIT
+  verification: unverified
+- id: pynfe
+  name: PyNFe
+  url: https://github.com/TadaSoftware/PyNFe
+  code_license: LGPL-3.0
+  isolated_service: true
+  verification: unverified
+- id: docling
+  name: Docling
+  url: https://github.com/docling-project/docling
+  code_license: MIT
+  verification: unverified
+risk_flags:
+- dados_financeiros
+- calculo_deterministico_obrigatorio
+- lgpd

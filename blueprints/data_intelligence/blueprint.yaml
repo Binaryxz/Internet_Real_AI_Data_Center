@@ -1,0 +1,31 @@
+id: data_intelligence
+label: Inteligência de dados
+icon: graph
+description: Extração estruturada de documentos e modelagem de dados.
+modalities:
+- texto
+- imagem
+hardware: cpu+gpu
+phase: 3
+specialist: Extrator de entidades para JSON-schema
+components:
+- id: duckdb
+  name: DuckDB
+  url: https://github.com/duckdb/duckdb
+  code_license: MIT
+  verification: unverified
+- id: dbt-core
+  name: dbt-core
+  url: https://github.com/dbt-labs/dbt-core
+  code_license: Apache-2.0
+  verification: unverified
+- id: docling
+  name: Docling
+  url: https://github.com/docling-project/docling
+  code_license: MIT
+  verification: unverified
+- id: superset
+  name: Apache Superset
+  url: https://github.com/apache/superset
+  code_license: Apache-2.0
+  verification: unverified

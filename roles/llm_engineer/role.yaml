@@ -1,0 +1,22 @@
+id: llm_engineer
+label: Engenheiro de LLM
+mission: Prompts, RAG, tool-calling e política de recusa dos apps.
+responsibilities:
+- prompts e skills
+- RAG
+- tool-calling
+- GEPA
+- política de recusa via DPO
+tools:
+- gateway
+- python
+- read
+- write
+- edit
+- vector_db
+budget:
+  tokens: 1500000
+  gpu_hours: 1
+  wall_clock_s: 14400
+  usd: 25
+eval_suite: evals/roles/llm_engineer

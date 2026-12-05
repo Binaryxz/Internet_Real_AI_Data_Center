@@ -1,0 +1,24 @@
+id: mlops
+label: MLOps / DevOps
+mission: Imagens, deploy na Flux, GPU externa, canário e rollback.
+responsibilities:
+- imagens OCI assinadas
+- deploy Flux
+- worker GPU externo
+- canário
+- rollback
+tools:
+- bash
+- docker
+- flux_deploy
+- akash_sdl
+- read
+- write
+- edit
+can_deploy: true
+budget:
+  tokens: 300000
+  gpu_hours: 0
+  wall_clock_s: 7200
+  usd: 10
+eval_suite: evals/roles/mlops
