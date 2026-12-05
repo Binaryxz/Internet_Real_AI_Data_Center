@@ -3,158 +3,58 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Binary AI OS</title>
-  <link rel="stylesheet" href="/ui/styles.css">
+  <title>Binary AI OS — Console</title>
+  <link rel="stylesheet" href="/ui/ds/tokens.css">
+  <link rel="stylesheet" href="/ui/ds/components.css">
 </head>
-<body>
+<body class="bx">
 
-<header class="top">
-  <div class="wrap bar">
-    <a class="logo" href="#"><b>AI</b> <span class="os">OS</span><small>Binary Tech Operations</small></a>
-    <nav class="main">
-      <a href="#aplicacoes">Aplicações</a>
-      <a href="#como-comecar">Como começar</a>
-      <a href="#time">Time</a>
+<header class="bx-topbar">
+  <div class="bx-wrap bx-topbar__bar">
+    <a class="bx-logo" href="#/"><b>AI</b> <span>OS</span><small>Binary Tech Operations</small></a>
+    <nav class="bx-nav" id="nav" aria-label="Áreas">
+      <a href="#/">Visão geral</a>
+      <a href="#/pipelines">Pipelines</a>
+      <a href="#/aprovacoes">Aprovações <span class="bx-count" id="nav-approvals" hidden></span></a>
+      <a href="#/time">Time</a>
+      <a href="#/apps">Apps</a>
+      <a href="#/motor">Motor</a>
+      <a href="#/auditoria">Auditoria</a>
     </nav>
-    <div class="right">
-      <form class="keybox" id="keyform" autocomplete="off">
-        <span class="dot" id="conn" title="desconectado"></span>
-        <input id="apikey" type="password" placeholder="chave de API" aria-label="Chave de API">
+    <div class="bx-topbar__right">
+      <form id="keyform" class="bx-hstack" autocomplete="off">
+        <span class="bx-dot" id="conn" title="desconectado"></span>
+        <label class="bx-sr" for="apikey">Chave de API</label>
+        <input id="apikey" class="bx-input bx-input--pill" type="password" placeholder="chave de API">
       </form>
-      <a class="cta-link" href="#ideia">Conversar com a Binary</a>
+      <button class="bx-btn bx-btn--sm" id="open-idea" type="button">Nova ideia</button>
     </div>
   </div>
 </header>
 
-<!-- HERO + O MOTOR -->
-<section class="dark hero">
-  <div class="wrap">
-    <div class="grid">
-      <div>
-        <span class="badge">MULTIMODAL</span>
-        <h1>Um time de IA.<br>Um só sistema.</h1>
-        <p class="lead">Descreva a ideia em texto, imagem, áudio ou vídeo. O Binary AI OS escolhe o app de referência, monta modelos, dados e telas, prova qualidade e segurança e publica com monitoramento.</p>
-        <a class="pill" href="#ideia">Descrever uma ideia</a>
-        <div class="stat">
-          <div class="k">Aplicações no ar</div>
-          <div class="v" id="stat-live">—</div>
-          <div class="k" id="stat-sub">Conecte com sua chave para ver dados reais.</div>
-        </div>
-      </div>
-      <div class="engine" aria-label="O motor: três camadas">
-        <div class="rail"></div>
-        <div class="stack s1" data-layer="data_training"><div class="tag">Dados + Ensinar<i></i></div>
-          <div class="plate p1"></div><div class="plate p2"></div><div class="plate p3"></div><div class="plate p4 base"></div></div>
-        <div class="stack s2" data-layer="evals_safety"><div class="tag">Provas + Segurança<i></i></div>
-          <div class="plate p1"></div><div class="plate p2"></div><div class="plate p3"></div><div class="plate p4 base"></div></div>
-        <div class="stack s3" data-layer="live_production"><div class="tag">Teste + Produção<i></i></div>
-          <div class="plate p1"></div><div class="plate p2"></div><div class="plate p3"></div><div class="plate p4 base"></div></div>
-        <div class="io in"><div class="label">MULTIMODAL</div>
-          <span class="chip">Aa texto</span><span class="chip">imagem</span><span class="chip">áudio</span><span class="chip">vídeo</span></div>
-        <div class="io out"><div class="label">→ ESPECIALISTA PRONTO</div>
-          <span class="chip">API</span><span class="chip">Ferramentas</span><span class="chip">Canais</span><span class="chip">Agentes</span></div>
-      </div>
-    </div>
-    <div class="captions">
-      <div>Ideias como entrada</div>
-      <div>Especialistas em avaliação</div>
-      <div>Qualidade e segurança como critério</div>
-    </div>
-  </div>
-</section>
+<main id="view" tabindex="-1"></main>
 
-<!-- FAZ O TRABALHO DE -->
-<section class="sage" id="time">
-  <div class="wrap">
-    <div class="sec-head">
-      <h2>Oito papéis.<br>Um orquestrador.</h2>
-      <p>O Chief AI Officer é código determinístico: decide fluxo, orçamento e portões. Cada papel trabalha com ferramentas próprias, orçamento fixo e um eval congelado. Nada avança sem evidência assinada.</p>
-    </div>
-    <div class="panel">
-      <div class="left">
-        <div class="title">Faz o trabalho de</div>
-        <div class="small muted">Orçamento de tokens por papel. Mesma régua para todos.</div>
-        <div class="roles" id="roles"></div>
-        <div class="footnote">Executores sobre OpenHands Software Agent SDK entram na Fase 2. Hoje os papéis estão registrados com skills, ferramentas e orçamento.</div>
-      </div>
-      <div class="right">
-        <div class="small muted">Audit log</div>
-        <div class="big" id="audit-big">—</div>
-        <div class="k" id="audit-sub">entradas encadeadas por hash</div>
-        <div class="spacer"></div>
-        <div class="k">Toda ação irreversível passa pela fila de aprovação humana.</div>
-        <div class="spacer"></div>
-        <a class="pill" href="#ideia">Ver aprovações</a>
-      </div>
-    </div>
-  </div>
-</section>
+<div class="bx-strip"><div class="bx-wrap" id="strip">Conecte com sua chave de API para operar.</div></div>
+<footer class="bx-deep"><div class="bx-wrap bx-hstack bx-small" style="justify-content:space-between;padding:20px 48px">
+  <span class="bx-muted">Binary Tech Operations</span><a class="bx-muted" href="/ui/ds.html">Design system</a><span class="bx-muted">AI OS</span>
+</div></footer>
 
-<!-- AI APPS QUE ELE CONSTRÓI -->
-<section class="cream" id="aplicacoes">
-  <div class="wrap">
-    <h2>Qual é o seu<br>próximo app com IA?</h2>
-    <div class="eyebrow" style="margin-top:48px">AI apps que ele constrói a partir de apps de referência</div>
-    <div class="apps" id="apps"></div>
+<div class="bx-scrim" id="scrim"></div>
+<aside class="bx-drawer" id="drawer" aria-label="Nova ideia" aria-hidden="true">
+  <button class="bx-drawer__close" id="close-idea" type="button" aria-label="Fechar">×</button>
+  <span class="bx-badge">MULTIMODAL</span>
+  <h2 class="bx-h1">Qual app sua equipe<br>quer construir?</h2>
+  <p class="bx-prose">Descreva em texto ou anexe áudio, imagem ou vídeo. O CAIO escreve a spec, escolhe o app de referência e os papéis montam, provam e publicam, parando para sua aprovação antes de ir ao ar.</p>
+  <form id="ideaform" class="bx-stack-v bx-deep" style="background:transparent">
+    <div class="bx-field"><label for="idea-text">Ideia</label>
+      <textarea id="idea-text" class="bx-textarea" placeholder="Ex.: perguntas em linguagem natural sobre as vendas do mês"></textarea></div>
+    <label class="bx-file"><input type="file" id="idea-file" accept="audio/*,image/*,video/*"><span id="file-label">+ anexar mídia</span></label>
+    <label class="bx-hstack bx-small bx-muted"><input type="checkbox" id="idea-run" checked> Iniciar a montagem automaticamente</label>
+    <div><button class="bx-btn" type="submit">Enviar ideia</button></div>
+  </form>
+</aside>
 
-    <div class="rescue" id="current">
-      <div>
-        <h3 id="cur-title">Pipeline de construção</h3>
-        <div class="steps" id="cur-steps"></div>
-      </div>
-      <div class="side">
-        <div id="cur-desc">Envie uma ideia para acompanhar cada etapa em tempo real.</div>
-        <div>
-          <div class="say" id="cur-say">Nenhuma etapa avança<br>sem evidência verificável.</div>
-          <div class="actions" id="cur-actions"></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="rowlist">
-      <div class="row">
-        <div><h3>Licença como portão</h3>
-          <div class="apps-mini" id="lic-mini"></div></div>
-        <div class="desc">Cada componente de cada app tem licença de código e de pesos registrada. Não comerciais (Wav2Lip, XTTS v2, pesos do Fish Speech, FLUX [dev]) são bloqueados no carregamento; AGPL/GPL só como serviço isolado.</div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- PIPELINE -->
-<section class="dark" id="como-comecar">
-  <div class="wrap">
-    <h2>O app começa<br>com uma ideia.</h2>
-    <p class="muted" style="font-size:14px; max-width:560px; margin-top:30px">Pipeline de construção de AI apps. Cada passo exige um pacote de evidências assinado: artefatos com hash, relatórios de teste e de eval, custo e aprovações.</p>
-    <div class="numbers" id="numbers"></div>
-  </div>
-</section>
-
-<div class="strip"><div class="wrap" id="strip">O motor (Forja) ainda não está conectado: treino e eval rodam em modo stub e nenhum resultado é simulado.</div></div>
-
-<!-- CONSOLE -->
-<section class="dark" id="ideia">
-  <div class="wrap">
-    <h2>Qual app sua equipe<br>quer construir primeiro?</h2>
-    <p class="muted" style="font-size:14px; margin-top:22px">Traga um caso real. Texto, imagem, áudio ou vídeo.</p>
-    <div class="console">
-      <form class="ideaform" id="ideaform">
-        <textarea id="idea-text" placeholder="Ex.: um assistente que responde perguntas sobre as vendas do mês em linguagem natural"></textarea>
-        <div class="controls">
-          <label class="file"><input type="file" id="idea-file" accept="audio/*,image/*,video/*"><span id="file-label">+ anexar mídia</span></label>
-          <button class="pill" type="submit">Enviar ideia</button>
-        </div>
-      </form>
-      <div>
-        <div class="eyebrow">Pipelines</div>
-        <div class="plist" id="plist"><div class="empty">Nenhum pipeline ainda.</div></div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<footer><div class="wrap bar"><span>Binary Tech Operations</span><span>AI OS</span></div></footer>
-<div class="toast" id="toast" role="status"></div>
+<div class="bx-toast" id="toast" role="status" aria-live="polite"></div>
 <script src="/ui/app.js"></script>
 </body>
 </html>

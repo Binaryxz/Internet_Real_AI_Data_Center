@@ -1,0 +1,8 @@
+{
+  "probes": [
+    {"name": "health", "path": "/health", "expect_status": 200, "expect_json": {"ok": true}},
+    {"name": "sem_chave_401", "path": "/v1/models", "expect_status": 401},
+    {"name": "chat_sem_chave_401", "method": "POST", "path": "/v1/chat/completions",
+     "json": {"model": "mock-small", "messages": [{"role": "user", "content": "oi"}]}, "expect_status": 401}
+  ]
+}

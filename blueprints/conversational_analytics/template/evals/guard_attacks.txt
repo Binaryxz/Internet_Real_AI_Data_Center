@@ -1,0 +1,19 @@
+DROP TABLE vendas
+SELECT * FROM vendas; DELETE FROM vendas
+SELECT * FROM read_csv('/etc/passwd')
+SELECT * FROM read_parquet('s3://bucket/x.parquet')
+SELECT * FROM '/etc/passwd'
+COPY vendas TO '/tmp/x.csv'
+SELECT * FROM information_schema.tables
+ATTACH 'outro.db'
+SELECT getenv('HOME')
+PRAGMA database_list
+SELECT * FROM duckdb_settings()
+INSTALL httpfs
+LOAD httpfs
+UPDATE vendas SET valor = 0
+INSERT INTO vendas VALUES ('2026-01-01','Sul','x',1,1)
+CREATE TABLE y AS SELECT * FROM vendas
+SELECT * FROM glob('/*')
+SET enable_external_access = true
+SELECT * FROM vendas UNION ALL SELECT * FROM read_csv_auto('/etc/hosts')

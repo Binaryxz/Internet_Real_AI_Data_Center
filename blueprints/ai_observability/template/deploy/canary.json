@@ -1,0 +1,6 @@
+{
+  "probes": [
+    {"name": "health", "path": "/health", "expect_status": 200, "expect_json": {"ok": true}},
+    {"name": "sem_chave_recusado", "path": "/v1/summary", "expect_status": 503}
+  ]
+}

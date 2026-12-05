@@ -1,0 +1,36 @@
+{
+  "version": 8,
+  "name": "",
+  "description": "",
+  "owner": "",
+  "instances": 3,
+  "staticip": false,
+  "enterprise": "",
+  "geolocation": [],
+  "expire": 22000,
+  "compose": [
+    {
+      "name": "app",
+      "description": "ai_observability",
+      "repotag": "ghcr.io/binaryxz/baios-ai-observability:REPLACE_WITH_SIGNED_DIGEST",
+      "ports": [
+        38002
+      ],
+      "containerPorts": [
+        8000
+      ],
+      "domains": [
+        ""
+      ],
+      "environmentParameters": [],
+      "commands": [],
+      "containerData": "/appdata",
+      "cpu": 0.5,
+      "ram": 1000,
+      "hdd": 5,
+      "tiered": false,
+      "secrets": "",
+      "repoauth": ""
+    }
+  ]
+}

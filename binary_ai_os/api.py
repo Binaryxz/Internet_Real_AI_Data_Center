@@ -21,7 +21,11 @@ from .artifacts import ArtifactStore
 from .caio import Idea, Orchestrator, TransitionError
 from .crypto import KeyRing, Signer, canonical_json
 from .evidence import Cost, EvidenceBundle
+from .brain import Brain, brain_from_env
+from .deploy import LocalDeployer
+from .factory import EXECUTOR_ROLES, Factory, FactoryError
 from .forja import ForjaClient, LocalForjaStub
+from .sandbox import Sandbox
 from .registry import Registry
 from .store import Store
 
@@ -73,7 +77,13 @@ class ForkIn(BaseModel):
     pipeline_id: str
 
 
-def create_app(settings: Settings | None = None, forja: ForjaClient | None = None) -> FastAPI:
+class RunIn(BaseModel):
+    inject_fault: bool = False
+
+
+def create_app(settings: Settings | None = None, forja: ForjaClient | None = None,
+               brain: Brain | None = None, sandbox: Sandbox | None = None,
+               deployer: LocalDeployer | None = None) -> FastAPI:
     s = settings or Settings()
     s.data_dir.mkdir(parents=True, exist_ok=True)
     store = Store(s.data_dir / "os.sqlite3")
@@ -88,10 +98,23 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     if registry.problems:
         raise RuntimeError("registro inválido: " + "; ".join(registry.problems))
     orch = Orchestrator(store, artifacts, keyring, blueprint_exists=lambda n: n in registry.blueprints)
+    agent_signers = {r: Signer.load_or_create(f"agent:{r}", s.data_dir / "keys") for r in EXECUTOR_ROLES}
+    for sg in agent_signers.values():
+        keyring.trust_signer(sg)
+    factory = Factory(orch, registry, artifacts, s.blueprints_dir, s.data_dir, agent_signers,
+                      sandbox=sandbox, deployer=deployer, brain=brain if brain is not None else brain_from_env())
     api_keys = parse_api_keys(s.api_keys)
     forja = forja or LocalForjaStub()
 
-    app = FastAPI(title=NAME, version=__version__)
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        yield
+        factory.deployer.stop_all()
+
+    app = FastAPI(title=NAME, version=__version__, lifespan=lifespan)
+    app.state.factory = factory
     app.state.orchestrator = orch
     app.state.registry = registry
     app.state.os_signer = os_signer
@@ -136,6 +159,10 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     @app.get("/os/health")
     def health():
         return {"ok": True, "name": NAME, "version": __version__}
+
+    @app.get("/os/whoami")
+    def whoami(p: Principal = Depends(viewer)):
+        return {"name": p.name, "role": p.role}
 
     @app.get("/os/meta")
     def meta(_: Principal = Depends(viewer)):
@@ -217,9 +244,76 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     def rollback(pid: str, body: KillIn, p: Principal = Depends(operator)):
         get_pipeline(pid)
         try:
-            return view(orch.rollback(pid, body.reason, actor=p.name))
+            out = view(orch.rollback(pid, body.reason, actor=p.name))
         except TransitionError as e:
             raise conflict(e) from None
+        factory.deployer.stop(pid)
+        return out
+
+    @app.post("/os/pipelines/{pid}/run", status_code=202)
+    async def run(pid: str, body: RunIn = RunIn(), p: Principal = Depends(operator)):
+        pl = get_pipeline(pid)
+        if pl.terminal:
+            raise HTTPException(409, {"problems": [f"pipeline em {pl.stage.value}"]})
+        if pid in factory.running:
+            raise HTTPException(409, {"problems": ["já em execução"]})
+        if body.inject_fault and ROLE_RANK[p.role] < ROLE_RANK["admin"]:
+            raise HTTPException(403, "injeção de falha requer admin")
+
+        async def work():
+            try:
+                await asyncio.to_thread(factory.run, pid, body.inject_fault)
+            except FactoryError as e:
+                store.audit("caio", "factory_error", pid, {"error": str(e)})
+
+        try:
+            orch.spawn(pid, work())
+        except TransitionError as e:
+            raise conflict(e) from None
+        store.audit(p.name, "factory_run", pid, {"inject_fault": body.inject_fault})
+        return {"accepted": True, "pipeline_id": pid}
+
+    @app.get("/os/approvals")
+    def approvals(status: str = "pending", _: Principal = Depends(viewer)):
+        out = []
+        for a in orch.approvals():
+            if status == "all" or a.status == status:
+                d = a.model_dump(mode="json")
+                pl = store.get_pipeline(a.pipeline_id) or {}
+                d["pipeline_title"] = pl.get("title")
+                d["pipeline_stage"] = pl.get("stage")
+                out.append(d)
+        return sorted(out, key=lambda d: d["created_at"], reverse=True)
+
+    @app.get("/os/audit")
+    def audit_list(limit: int = 100, target: str | None = None, _: Principal = Depends(admin)):
+        entries = store.audit_entries(target)
+        return entries[-max(1, min(limit, 1000)):][::-1]
+
+    @app.get("/os/artifacts/{sha}")
+    def artifact(sha: str, _: Principal = Depends(viewer)):
+        from fastapi.responses import Response
+
+        if len(sha) != 64 or any(ch not in "0123456789abcdef" for ch in sha):
+            raise HTTPException(400, "sha256 inválido")
+        try:
+            data = artifacts.get(sha)
+        except FileNotFoundError:
+            raise HTTPException(404, "artefato não encontrado") from None
+        return Response(data, media_type="text/plain; charset=utf-8",
+                        headers={"x-content-type-options": "nosniff", "content-disposition": "inline"})
+
+    @app.get("/os/deployments")
+    def deployments(_: Principal = Depends(viewer)):
+        return [{"pipeline_id": d.pipeline_id, "url": d.url, "pid": d.pid, "alive": factory.deployer.alive(k),
+                 "started_at": d.started_at} for k, d in factory.deployer.deployments.items()]
+
+    @app.get("/os/factory")
+    def factory_info(_: Principal = Depends(viewer)):
+        return {"buildable": sorted(factory.buildable()), "running": sorted(factory.running),
+                "brain": factory.brain.name if factory.brain else None,
+                "network_isolation": factory.sandbox.can_isolate_network,
+                "agents": {r: sg.public_key_b64 for r, sg in agent_signers.items()}}
 
     @app.post("/os/pipelines/{pid}/kill")
     def kill(pid: str, body: KillIn = KillIn(), p: Principal = Depends(operator)):
@@ -251,7 +345,10 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
         out = []
         for r in registry.roles.values():
             d = r.model_dump()
-            d["status"] = "registrado"  # executores OpenHands entram na Fase 2
+            d["executor"] = r.id in EXECUTOR_ROLES
+            d["status"] = "executor ativo" if d["executor"] else "registrado"
+            d["working_on"] = [pid for pid in factory.running
+                               if (pl := store.get_pipeline(pid)) and _owner(pl["stage"]) == r.id]
             out.append(d)
         return out
 
@@ -344,6 +441,16 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
             return FileResponse(UI_DIR / "index.html")
 
     return app
+
+
+def _owner(stage: str) -> str | None:
+    from .caio import Stage
+    from .factory import STAGE_OWNER
+
+    try:
+        return STAGE_OWNER.get(Stage(stage))
+    except ValueError:
+        return None
 
 
 def main() -> None:  # pragma: no cover

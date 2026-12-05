@@ -149,6 +149,15 @@ class Orchestrator:
         self.global_killed = bool(self._global_kill_state())
         self._subscribers: dict[str, list[tuple[asyncio.AbstractEventLoop, asyncio.Queue]]] = {}
         self._tasks: dict[str, set[asyncio.Task]] = {}
+        self._kill_hooks: list[Callable[[str | None], None]] = []
+
+    def on_kill(self, hook: Callable[[str | None], None]) -> None:
+        """Gancho chamado no kill: pid do pipeline, ou None no kill global."""
+        self._kill_hooks.append(hook)
+
+    def _run_kill_hooks(self, pid: str | None) -> None:
+        for hook in self._kill_hooks:
+            hook(pid)
 
     # ------------------------------------------------------------------ util
     def _global_kill_state(self) -> bool:
@@ -390,6 +399,7 @@ class Orchestrator:
     def kill(self, pid: str, actor: str, reason: str = "kill switch") -> Pipeline:
         p = self.get(pid)
         self._cancel_tasks(pid)
+        self._run_kill_hooks(pid)
         if not p.terminal:
             self._move(p, Stage.KILLED, actor, reason=reason)
         return p
@@ -404,6 +414,7 @@ class Orchestrator:
                 killed.append(p.id)
         for pid in list(self._tasks):
             self._cancel_tasks(pid)
+        self._run_kill_hooks(None)
         return killed
 
     def reset_global_kill(self, actor: str) -> None:

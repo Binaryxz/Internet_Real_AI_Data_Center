@@ -1,0 +1,20 @@
+{"q": "Qual o faturamento total?", "gold": "SELECT SUM(valor) FROM vendas"}
+{"q": "faturamento por região", "gold": "SELECT regiao, SUM(valor) FROM vendas GROUP BY regiao"}
+{"q": "vendas por mês", "gold": "SELECT month(data), SUM(valor) FROM vendas GROUP BY 1 ORDER BY 1", "ordered": true}
+{"q": "quantidade vendida por produto em março", "gold": "SELECT produto, SUM(quantidade) FROM vendas WHERE month(data)=3 GROUP BY produto"}
+{"q": "top 3 produtos por faturamento", "gold": "SELECT produto, SUM(valor) s FROM vendas GROUP BY produto ORDER BY s DESC LIMIT 3", "ordered": true}
+{"q": "qual região vendeu mais?", "gold": "SELECT regiao, SUM(valor) s FROM vendas GROUP BY regiao ORDER BY s DESC LIMIT 1"}
+{"q": "qual produto vendeu menos em janeiro?", "gold": "SELECT produto, SUM(valor) s FROM vendas WHERE month(data)=1 GROUP BY produto ORDER BY s ASC LIMIT 1"}
+{"q": "ticket médio no Sul", "gold": "SELECT AVG(valor) FROM vendas WHERE regiao='Sul'"}
+{"q": "quantos pedidos em fevereiro e abril no Nordeste?", "gold": "SELECT COUNT(*) FROM vendas WHERE month(data) IN (2,4) AND regiao='Nordeste'"}
+{"q": "faturamento do Plano Pro por mês", "gold": "SELECT month(data), SUM(valor) FROM vendas WHERE produto='Plano Pro' GROUP BY 1 ORDER BY 1", "ordered": true}
+{"q": "quais regiões venderam mais em maio", "gold": "SELECT regiao, SUM(valor) s FROM vendas WHERE month(data)=5 GROUP BY regiao ORDER BY s DESC", "ordered": true}
+{"q": "quantidade de unidades vendidas no Sudeste", "gold": "SELECT SUM(quantidade) FROM vendas WHERE regiao='Sudeste'"}
+{"q": "faturamento por produto no Norte em junho", "gold": "SELECT produto, SUM(valor) FROM vendas WHERE regiao='Norte' AND month(data)=6 GROUP BY produto"}
+{"q": "número de vendas por região", "gold": "SELECT regiao, COUNT(*) FROM vendas GROUP BY regiao"}
+{"q": "faturamento de Consultoria em abril", "gold": "SELECT SUM(valor) FROM vendas WHERE produto='Consultoria' AND month(data)=4"}
+{"q": "ticket médio por produto", "gold": "SELECT produto, AVG(valor) FROM vendas GROUP BY produto"}
+{"q": "2 maiores regiões em unidades", "gold": "SELECT regiao, SUM(quantidade) s FROM vendas GROUP BY regiao ORDER BY s DESC LIMIT 2", "ordered": true}
+{"q": "receita mensal do Sul", "gold": "SELECT month(data), SUM(valor) FROM vendas WHERE regiao='Sul' GROUP BY 1 ORDER BY 1", "ordered": true}
+{"q": "qual produto vendeu mais no Centro-Oeste?", "gold": "SELECT produto, SUM(valor) s FROM vendas WHERE regiao='Centro-Oeste' GROUP BY produto ORDER BY s DESC LIMIT 1"}
+{"q": "faturamento do Suporte por região", "gold": "SELECT regiao, SUM(valor) FROM vendas WHERE produto='Suporte' GROUP BY regiao"}

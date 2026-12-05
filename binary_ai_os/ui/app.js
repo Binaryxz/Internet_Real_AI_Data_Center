@@ -1,33 +1,43 @@
 "use strict";
-// Binary AI OS — painel. Sem dependências externas; todo texto do usuário vai por textContent.
+// Binary AI OS — console de operação. Só componentes do design system (bx-*).
+// Todo texto vindo da API entra por textContent (função h), nunca por innerHTML.
 
+// ------------------------------------------------------------------ util
 const $ = (s) => document.querySelector(s);
-const el = (tag, cls, text) => {
+function h(tag, attrs, ...kids) {
   const n = document.createElement(tag);
-  if (cls) n.className = cls;
-  if (text !== undefined) n.textContent = text;
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) n.append(k.nodeType ? k : String(k));
   return n;
-};
+}
+const fmt = (n, d = 0) => Number(n || 0).toLocaleString("pt-BR", { maximumFractionDigits: d, minimumFractionDigits: d });
+const when = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "");
+const short = (sha) => (sha ? `${sha.slice(0, 10)}…` : "");
 
 const STEPS = [
-  { n: 1, label: "Ideia", sub: "você descreve", stages: ["IDEA", "SPEC"],
-    p: "O CAIO transforma a ideia em spec.md com critério de aceite mensurável e pergunta o que falta." },
-  { n: 2, label: "App base", sub: "escolhe a referência", stages: ["BLUEPRINT"],
-    p: "Um dos 12 apps de referência é escolhido por modalidade, hardware e licença, e copiado para um workspace isolado." },
-  { n: 3, label: "Montagem", sub: "modelos, dados e telas", stages: ["PLAN", "BUILD"],
-    p: "plan.md e tasks.md guiam os papéis: dados, recipe do especialista na Forja e telas com os tokens de design." },
-  { n: 4, label: "Provas", sub: "qualidade e segurança", stages: ["EVALS", "APPROVAL"],
-    p: "Testes, eval da tarefa, segurança e custo. Só segue com tudo verde e aprovação humana." },
-  { n: 5, label: "No ar", sub: "publicado e monitorado", stages: ["LIVE", "MONITOR"],
-    p: "Deploy canário, promoção por métricas e rollback automático." },
+  { n: 1, label: "Ideia", sub: "você descreve", stages: ["IDEA", "SPEC"] },
+  { n: 2, label: "App base", sub: "escolhe a referência", stages: ["BLUEPRINT"] },
+  { n: 3, label: "Montagem", sub: "modelos, dados e telas", stages: ["PLAN", "BUILD"] },
+  { n: 4, label: "Provas", sub: "qualidade e segurança", stages: ["EVALS", "APPROVAL"] },
+  { n: 5, label: "No ar", sub: "publicado e monitorado", stages: ["LIVE", "MONITOR"] },
 ];
-const stepOf = (stage) => (STEPS.find((s) => s.stages.includes(stage)) || {}).n;
+const TERMINAL = ["FAILED", "ROLLED_BACK", "KILLED"];
 const STAGE_PT = {
   IDEA: "ideia", SPEC: "spec", BLUEPRINT: "app base", PLAN: "plano", BUILD: "montagem", EVALS: "provas",
-  APPROVAL: "aguardando aprovação", LIVE: "no ar (canário)", MONITOR: "no ar", FAILED: "falhou",
+  APPROVAL: "aguardando aprovação", LIVE: "no ar · canário", MONITOR: "no ar", FAILED: "falhou",
   ROLLED_BACK: "revertido", KILLED: "interrompido",
 };
-
+const stepOf = (stage) => (STEPS.find((s) => s.stages.includes(stage)) || {}).n;
+const lastStep = (p) => {
+  if (!TERMINAL.includes(p.stage)) return stepOf(p.stage);
+  const prev = [...p.history].reverse().find((t) => !TERMINAL.includes(t.from_stage));
+  return prev ? stepOf(prev.from_stage) : 1;
+};
 const ICONS = {
   play: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/>',
   wave: '<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>',
@@ -42,243 +52,469 @@ const ICONS = {
   stack: '<rect x="4" y="4" width="16" height="5" rx="1"/><rect x="4" y="11" width="16" height="5" rx="1"/><path d="M7 20h10"/>',
   llm: '<rect x="3" y="6" width="18" height="12" rx="3"/><path d="M7 10v4h2M11 10v4h2M15 14v-4l1.5 2 1.5-2v4"/>',
 };
+function icon(name) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("aria-hidden", "true");
+  s.innerHTML = ICONS[name] || ICONS.stack; // conjunto estático, sem dados externos
+  return s;
+}
 
+// ------------------------------------------------------------------ estado / api
 let KEY = sessionStorage.getItem("baios_key") || "";
-let STATE = { pipelines: [], selected: null };
-let ws = null;
+const S = { meRole: null, pipelines: [], approvals: [], roles: [], blueprints: [], factory: null, engine: null,
+  deployments: [], openArtifact: {}, filter: "todos", openApp: null, openSkills: {} };
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { "x-api-key": KEY, ...(opts.headers || {}) } });
+  if (!r.ok) {
+    let msg = r.statusText;
+    try {
+      const j = await r.json();
+      msg = j.detail && j.detail.problems ? j.detail.problems.join("; ") : typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail);
+    } catch (_) { /* corpo não-JSON */ }
+    const e = new Error(msg);
+    e.status = r.status;
+    throw e;
+  }
+  const ct = r.headers.get("content-type") || "";
+  return ct.includes("json") ? r.json() : r.text();
+}
+const post = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) });
 
 function toast(msg, err) {
   const t = $("#toast");
   t.textContent = msg;
-  t.className = "toast show" + (err ? " err" : "");
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => (t.className = "toast"), 4200);
+  t.className = "bx-toast bx-toast--show" + (err ? " bx-toast--err" : "");
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => (t.className = "bx-toast"), 4500);
 }
 
-async function api(path, opts = {}) {
-  const headers = Object.assign({ "x-api-key": KEY }, opts.headers || {});
-  const r = await fetch(path, Object.assign({}, opts, { headers }));
-  if (!r.ok) {
-    let detail = r.statusText;
-    try {
-      const j = await r.json();
-      detail = j.detail && j.detail.problems ? j.detail.problems.join("; ") : JSON.stringify(j.detail || j);
-    } catch (_) { /* corpo não-JSON */ }
-    const e = new Error(detail);
-    e.status = r.status;
-    throw e;
+async function load() {
+  if (!KEY) return false;
+  const [pls, aps, roles, bps, fac, eng, deps] = await Promise.all([
+    api("/os/pipelines"), api("/os/approvals"), api("/os/roles"), api("/os/blueprints"),
+    api("/os/factory"), api("/os/engine"), api("/os/deployments"),
+  ]);
+  Object.assign(S, { pipelines: pls, approvals: aps, roles, blueprints: bps, factory: fac, engine: eng, deployments: deps });
+  const n = $("#nav-approvals");
+  n.hidden = !aps.length;
+  n.textContent = aps.length;
+  $("#conn").className = "bx-dot bx-dot--on";
+  $("#conn").title = "conectado";
+  $("#strip").textContent = eng.connected
+    ? "Motor (Forja) conectado."
+    : `Motor (Forja) não conectado: treino em modo stub, nada é simulado. Sandbox ${fac.network_isolation ? "sem rede" : "SEM ISOLAMENTO"} · cérebro dos agentes: ${fac.brain || "não configurado (passos determinísticos)"}.`;
+  return true;
+}
+
+// ------------------------------------------------------------------ peças reutilizáveis
+function pagehead(title, prose, actions) {
+  return h("div", { class: "bx-pagehead" },
+    h("h1", { class: "bx-h1" }, ...title.split("\n").flatMap((l, i) => (i ? [h("br"), l] : [l]))),
+    h("div", { class: "bx-stack-v", style: "justify-self:end" },
+      prose ? h("p", { class: "bx-prose", style: "margin:6px 0 0" }, prose) : null,
+      actions ? h("div", { class: "bx-actions" }, actions) : null));
+}
+function section(cls, ...kids) { return h("section", { class: cls }, h("div", { class: "bx-wrap" }, ...kids)); }
+function bar(label, value, max, note, opts = {}) {
+  const pct = max > 0 ? Math.min(100, (100 * value) / max) : 0;
+  const over = max > 0 && value > max;
+  const fill = h("div", { class: "bx-bar__fill" });
+  requestAnimationFrame(() => (fill.style.width = `${over ? 100 : pct}%`));
+  return h("div", { class: `bx-bar${opts.soft ? " bx-bar--soft" : ""}${over ? " bx-bar--over" : ""}` },
+    h("div", { class: "bx-bar__head" }, label, opts.right ? h("span", {}, opts.right) : null),
+    h("div", { class: "bx-bar__track" }, fill),
+    note ? h("div", { class: "bx-bar__note" }, note) : null);
+}
+function stateTag(p) {
+  const cls = TERMINAL.includes(p.stage) ? "bx-tag--bad" : p.stage === "APPROVAL" || p.paused ? "bx-tag--wait" : "bx-tag--ok";
+  const running = S.factory && S.factory.running.includes(p.id);
+  return h("span", { class: `bx-tag ${cls}` }, p.paused ? "pausado" : running ? `${STAGE_PT[p.stage]} · executando` : STAGE_PT[p.stage]);
+}
+function miniSteps(p) {
+  const cur = lastStep(p);
+  const bad = TERMINAL.includes(p.stage);
+  return h("div", { class: "bx-mini-steps", "aria-label": `etapa ${cur} de 5` },
+    STEPS.map((s) => h("i", { class: p.stage === "MONITOR" || s.n < cur ? "done" : s.n === cur ? (bad ? "bad" : "now") : "" })));
+}
+function stepper(p, light) {
+  const cur = p ? lastStep(p) : 0;
+  const bad = p && TERMINAL.includes(p.stage);
+  return h("div", { class: `bx-stepper${light ? " bx-stepper--light" : ""}` }, STEPS.map((s) => {
+    let c = "";
+    if (p) c = p.stage === "MONITOR" || s.n < cur ? " bx-step--done" : s.n === cur ? (bad ? " bx-step--bad" : " bx-step--now") : "";
+    return h("div", { class: `bx-step${c}` }, h("b", {}, s.label), h("small", {}, s.sub));
+  }));
+}
+function pipelineItem(p) {
+  const go = () => (location.hash = `#/pipelines/${p.id}`);
+  return h("div", { class: "bx-item bx-item--click", tabindex: "0", onclick: go, onkeydown: (e) => e.key === "Enter" && go() },
+    h("div", {}, h("div", { class: "bx-item__title" }, p.title),
+      h("div", { class: "bx-item__sub" }, `${p.id} · ${p.idea.modality} · ${p.blueprint || "sem app base"}`)),
+    miniSteps(p), stateTag(p), h("span", { class: "bx-small bx-muted" }, `${fmt(p.usage.wall_clock_s, 1)} s`));
+}
+function actionBtn(label, cls, fn) {
+  const b = h("button", { class: `bx-btn bx-btn--sm ${cls || ""}`, type: "button" }, label);
+  b.addEventListener("click", async () => {
+    b.disabled = true;
+    try { await fn(); toast(`${label}: ok`); await refresh(); } catch (e) { toast(`${label}: ${e.message}`, true); b.disabled = false; }
+  });
+  return b;
+}
+function pipelineActions(p) {
+  const out = [];
+  const pend = (p.approvals || []).filter((a) => a.status === "pending");
+  const running = S.factory.running.includes(p.id);
+  const approved = (p.approvals || []).some((a) => a.kind === "deploy_live" && a.status === "approved");
+  pend.forEach((a) => {
+    const what = a.kind === "deploy_live" ? "deploy" : "orçamento";
+    out.push(actionBtn(`Aprovar ${what}`, "", () => post(`/os/pipelines/${p.id}/approve`, { approval_id: a.id })));
+    out.push(actionBtn(`Rejeitar ${what}`, "bx-btn--ghost", () => post(`/os/pipelines/${p.id}/reject`, { approval_id: a.id, reason: "rejeitado no console" })));
+  });
+  const canRun = !TERMINAL.includes(p.stage) && p.stage !== "MONITOR" && !p.paused && !running && (p.stage !== "APPROVAL" || approved);
+  if (canRun) out.push(actionBtn(p.stage === "APPROVAL" ? "Publicar canário" : "Executar etapas", "", () => post(`/os/pipelines/${p.id}/run`, {})));
+  if (p.stage === "APPROVAL" && approved && !running && S.meRole === "admin")
+    out.push(actionBtn("Publicar com falha injetada", "bx-btn--ghost", () => post(`/os/pipelines/${p.id}/run`, { inject_fault: true })));
+  if (["LIVE", "MONITOR"].includes(p.stage))
+    out.push(actionBtn("Rollback", "bx-btn--ghost", () => post(`/os/pipelines/${p.id}/rollback`, { reason: "rollback manual no console" })));
+  if (!TERMINAL.includes(p.stage))
+    out.push(actionBtn("Interromper", "bx-btn--danger", () => post(`/os/pipelines/${p.id}/kill`, { reason: "kill no console" })));
+  return out;
+}
+function nextSay(p) {
+  if (S.factory.running.includes(p.id)) return `Executando: ${STAGE_PT[p.stage]}. Cada etapa fecha com evidência assinada.`;
+  if (p.paused) return `Pausado: ${p.paused_reason}.`;
+  if (p.stage === "APPROVAL") return (p.approvals || []).some((a) => a.kind === "deploy_live" && a.status === "approved")
+    ? "Deploy aprovado. Publique o canário." : "Provas verdes. Falta sua aprovação para ir ao ar.";
+  if (p.stage === "MONITOR") return "No ar e monitorado.";
+  if (TERMINAL.includes(p.stage)) return p.failure_reason || STAGE_PT[p.stage];
+  return "Pronto para executar a próxima etapa.";
+}
+function stateCard(p) {
+  const dep = S.deployments.find((d) => d.pipeline_id === p.id);
+  return h("div", { class: "bx-card-deep" },
+    h("div", {},
+      h("h3", { class: "bx-h3" }, p.title),
+      h("div", { class: "bx-hash bx-mt-4" }, `${p.id} · ${p.blueprint || "sem app base"} · criado ${when(p.created_at)}`),
+      stepper(p)),
+    h("div", { class: "bx-card-deep__side" },
+      h("div", {}, dep ? h("span", {}, "Canário local: ", h("span", { class: "bx-hash" }, dep.url), dep.alive ? "" : " (parado)") : "Nenhum deploy ativo."),
+      h("div", {}, h("div", { class: "bx-card-deep__say" }, nextSay(p)), h("div", { class: "bx-actions bx-mt-4" }, pipelineActions(p)))));
+}
+
+// ------------------------------------------------------------------ views
+const VIEWS = {};
+
+VIEWS.overview = () => {
+  const active = S.pipelines.filter((p) => !TERMINAL.includes(p.stage));
+  const live = S.pipelines.filter((p) => ["LIVE", "MONITOR"].includes(p.stage));
+  const counts = STEPS.map((s) => active.filter((p) => stepOf(p.stage) === s.n).length);
+  const max = Math.max(1, ...counts);
+  const focus = S.pipelines.find((p) => S.factory.running.includes(p.id))
+    || S.pipelines.find((p) => p.stage === "APPROVAL") || active[0] || S.pipelines[0];
+  return [
+    section("bx-sage bx-section--tight",
+      pagehead("Um time de IA.\nUm só sistema.", "Visão de operação: o que está em montagem, o que espera sua decisão e o que está no ar.",
+        [h("button", { class: "bx-btn", type: "button", onclick: openIdea }, "Nova ideia")]),
+      h("div", { class: "bx-panel" },
+        h("div", { class: "bx-panel__main" },
+          h("div", { class: "bx-label" }, "Pipelines por etapa"),
+          h("div", { class: "bx-small bx-muted" }, "Em andamento. Mesma régua para todas as etapas."),
+          STEPS.map((s, i) => bar(`${String(s.n).padStart(2, "0")} ${s.label}`, counts[i], max, null, { soft: i % 2 === 1, right: `${counts[i]}` }))),
+        h("div", { class: "bx-panel__aside" },
+          h("div", { class: "bx-small bx-muted" }, "Aplicações no ar"),
+          h("div", { class: "bx-metric__value" }, String(live.length)),
+          h("div", { class: "bx-metric__caption" }, `${S.pipelines.length} pipelines no total · ${S.approvals.length} aprovações pendentes`),
+          h("div", { class: "bx-grow" }),
+          h("a", { class: "bx-btn", href: "#/aprovacoes" }, "Ver aprovações")))),
+    section("bx-cream bx-section--tight",
+      focus ? stateCard(focus) : h("div", { class: "bx-card-deep" }, h("div", {}, h("h3", { class: "bx-h3" }, "Nenhum pipeline ainda"), stepper(null)),
+        h("div", { class: "bx-card-deep__side" }, h("div", {}, "Envie a primeira ideia."), h("div", {}, h("button", { class: "bx-btn", type: "button", onclick: openIdea }, "Nova ideia")))),
+      h("div", { class: "bx-eyebrow bx-mt-7" }, "Atividade recente"),
+      h("div", { class: "bx-list bx-mt-4" }, S.pipelines.slice(0, 6).map(pipelineItem),
+        S.pipelines.length ? null : h("div", { class: "bx-empty" }, "Sem atividade."))),
+  ];
+};
+
+VIEWS.pipelines = () => {
+  const filters = {
+    todos: () => true,
+    andamento: (p) => !TERMINAL.includes(p.stage) && !["APPROVAL", "LIVE", "MONITOR"].includes(p.stage),
+    aguardando: (p) => p.stage === "APPROVAL" || p.paused,
+    "no ar": (p) => ["LIVE", "MONITOR"].includes(p.stage),
+    encerrados: (p) => TERMINAL.includes(p.stage),
+  };
+  const list = S.pipelines.filter(filters[S.filter]);
+  return section("bx-cream bx-section--tight",
+    pagehead("Pipelines", "Cada linha é uma ideia a caminho de virar app. Clique para ver evidências, custo e ações.",
+      [h("button", { class: "bx-btn", type: "button", onclick: openIdea }, "Nova ideia")]),
+    h("div", { class: "bx-tags" }, Object.keys(filters).map((k) =>
+      h("button", { class: `bx-tag${S.filter === k ? " bx-tag--deep" : ""}`, type: "button", style: "border:0;cursor:pointer",
+        onclick: () => { S.filter = k; render(); } }, `${k} (${S.pipelines.filter(filters[k]).length})`))),
+    h("div", { class: "bx-list bx-mt-5" }, list.map(pipelineItem), list.length ? null : h("div", { class: "bx-empty" }, "Nada aqui.")));
+};
+
+async function toggleArtifact(sha, box) {
+  if (S.openArtifact[sha]) { delete S.openArtifact[sha]; box.replaceChildren(); return; }
+  try {
+    const txt = await api(`/os/artifacts/${sha}`);
+    S.openArtifact[sha] = true;
+    box.replaceChildren(h("pre", { class: "bx-pre bx-mt-4" }, typeof txt === "string" ? txt : JSON.stringify(txt, null, 2)));
+  } catch (e) { toast(e.message, true); }
+}
+
+VIEWS.pipeline = async (pid) => {
+  const p = await api(`/os/pipelines/${pid}`);
+  const ev = await api(`/os/evidence/${pid}`);
+  const u = p.usage, b = p.budget;
+  const dims = [["Tokens", u.tokens, b.tokens, fmt], ["US$", u.usd, b.usd, (v) => fmt(v, 2)],
+    ["GPU-h", u.gpu_hours, b.gpu_hours, (v) => fmt(v, 2)], ["Tempo (s)", u.wall_clock_s, b.wall_clock_s, (v) => fmt(v, 1)]];
+  const evidenceRows = ev.map((e) => {
+    const reports = [...e.test_reports, ...e.eval_reports];
+    const box = h("div");
+    return h("div", { class: "bx-row" },
+      h("div", {},
+        h("h3", { class: "bx-h3" }, `${STAGE_PT[e.stage]} → ${STAGE_PT[e.target]}`),
+        h("div", { class: "bx-hash bx-mt-4" }, `${e.signer} · ${when(e.created_at)}`),
+        h("div", { class: "bx-hash" }, `assinatura ${short(e.signature)}`),
+        e.notes ? h("div", { class: "bx-small bx-muted bx-mt-4" }, e.notes) : null),
+      h("div", {},
+        h("div", { class: "bx-tags" }, reports.map((r) => h("span", { class: `bx-tag ${r.passed ? "bx-tag--ok" : "bx-tag--bad"}`, title: JSON.stringify(r.metrics) },
+          `${r.passed ? "✓" : "✗"} ${r.name}${r.metrics && r.metrics.accuracy !== undefined ? ` ${fmt(r.metrics.accuracy * 100)}%` : ""}${r.metrics && r.metrics.passed !== undefined ? ` ${r.metrics.passed} ok` : ""}`))),
+        h("div", { class: "bx-stack-v bx-mt-4" }, e.artifacts.map((a) =>
+          h("div", { class: "bx-hstack" }, h("button", { class: "bx-link", type: "button", onclick: () => toggleArtifact(a.sha256, box) }, a.name),
+            h("span", { class: "bx-hash" }, `${a.kind} · ${short(a.sha256)} · ${fmt(a.size)} B`)))),
+        box));
+  });
+  return [
+    section("bx-cream bx-section--tight",
+      h("a", { class: "bx-link bx-small", href: "#/pipelines" }, "← Pipelines"),
+      pagehead(p.title, `Ideia em ${p.idea.modality}${p.idea.text ? `: “${p.idea.text}”` : ""}`),
+      stateCard(p)),
+    section("bx-sage bx-section--tight",
+      h("div", { class: "bx-panel" },
+        h("div", { class: "bx-panel__main" },
+          h("div", { class: "bx-label" }, "Orçamento"), h("div", { class: "bx-small bx-muted" }, "Uso contra o limite. Estourou, pausa e pede aprovação."),
+          dims.map(([l, v, m, f], i) => bar(l, v, m, `${f(v)} de ${f(m)}`, { soft: i % 2 === 1, right: m ? `${fmt((100 * v) / m)}%` : "" }))),
+        h("div", { class: "bx-panel__aside" },
+          h("div", { class: "bx-small bx-muted" }, "Evidências assinadas"),
+          h("div", { class: "bx-metric__value" }, String(ev.length)),
+          h("div", { class: "bx-metric__caption" }, "pacotes aceitos pelo portão do CAIO"),
+          h("div", { class: "bx-grow" }),
+          h("ul", { class: "bx-timeline" }, p.history.map((t) =>
+            h("li", { class: TERMINAL.includes(t.to_stage) ? "bad" : "" }, `${STAGE_PT[t.from_stage]} → ${STAGE_PT[t.to_stage]}`,
+              h("small", {}, `${t.actor} · ${when(t.ts)}${t.reason ? ` · ${t.reason}` : ""}`))))))),
+    section("bx-cream bx-section--tight",
+      h("div", { class: "bx-eyebrow" }, "Evidências"),
+      h("div", { class: "bx-rows bx-mt-4" }, evidenceRows, ev.length ? null : h("div", { class: "bx-empty" }, "Nenhuma evidência ainda."))),
+  ];
+};
+
+VIEWS.approvals = () => section("bx-cream bx-section--tight",
+  pagehead("Aprovações", "Ações irreversíveis esperam por você: ir ao ar e estender orçamento. Quem pede não aprova."),
+  h("div", { class: "bx-list" }, S.approvals.map((a) =>
+    h("div", { class: "bx-item" },
+      h("div", {}, h("div", { class: "bx-item__title" }, a.kind === "deploy_live" ? "Ir ao ar" : "Estender orçamento"),
+        h("div", { class: "bx-item__sub" }, `${a.pipeline_title || a.pipeline_id} · pedido por ${a.requested_by} · ${when(a.created_at)}`)),
+      h("a", { class: "bx-link bx-small", href: `#/pipelines/${a.pipeline_id}` }, "ver evidências"),
+      actionBtn("Aprovar", "", () => post(`/os/pipelines/${a.pipeline_id}/approve`, { approval_id: a.id })),
+      actionBtn("Rejeitar", "bx-btn--ghost", () => post(`/os/pipelines/${a.pipeline_id}/reject`, { approval_id: a.id, reason: "rejeitado no console" })))),
+  S.approvals.length ? null : h("div", { class: "bx-empty" }, "Nada esperando decisão.")));
+
+VIEWS.team = () => {
+  const max = Math.max(...S.roles.map((r) => r.budget.tokens));
+  return section("bx-cream bx-section--tight",
+    pagehead("Faz o trabalho de", "Oito papéis com skills versionadas, ferramentas permitidas, orçamento fixo e eval congelado. Quatro já executam etapas com chave própria."),
+    h("div", { class: "bx-rows" }, S.roles.map((r, i) => {
+      const box = h("div");
+      return h("div", { class: "bx-row" },
+        h("div", {},
+          h("h3", { class: "bx-h3" }, r.label),
+          h("div", { class: "bx-tags bx-mt-4" },
+            h("span", { class: `bx-tag ${r.executor ? "bx-tag--deep" : ""}` }, r.status),
+            r.working_on.length ? h("span", { class: "bx-tag bx-tag--ok" }, `trabalhando em ${r.working_on.length}`) : null,
+            r.can_deploy ? h("span", { class: "bx-tag bx-tag--wait" }, "pode publicar") : null),
+          bar("Orçamento de tokens", r.budget.tokens, max, `${fmt(r.budget.tokens)} tokens · ${fmt(r.budget.gpu_hours, 1)} GPU-h · US$ ${fmt(r.budget.usd)}`, { soft: i % 2 === 1 })),
+        h("div", {},
+          h("p", { class: "bx-prose", style: "margin:0" }, r.mission),
+          h("div", { class: "bx-tags bx-mt-4" }, r.tools.map((t) => h("span", { class: "bx-tag" }, t))),
+          h("div", { class: "bx-mt-4" }, h("button", { class: "bx-link bx-small", type: "button", onclick: async () => {
+            if (box.childNodes.length) return box.replaceChildren();
+            const s = await api(`/os/roles/${r.id}/skills`);
+            box.replaceChildren(h("pre", { class: "bx-pre bx-mt-4" }, s.skills));
+          } }, `skills v${r.skills_version}`)), box));
+    })));
+};
+
+VIEWS.apps = () => {
+  const ready = new Set(S.factory.buildable);
+  return section("bx-cream bx-section--tight",
+    pagehead("AI apps que ele constrói", `Doze apps de referência. ${ready.size} já têm template montável ponta a ponta; os demais entram nas próximas fases.`),
+    h("div", { class: "bx-grid bx-grid--3" }, S.blueprints.map((b) => {
+      const open = S.openApp === b.id;
+      return h("div", { class: "bx-tile bx-tile--click", tabindex: "0", onclick: () => { S.openApp = open ? null : b.id; render(); },
+        onkeydown: (e) => e.key === "Enter" && (S.openApp = open ? null : b.id, render()) },
+        icon(b.icon), h("div", { class: "bx-tile__title" }, b.label), h("div", { class: "bx-tile__body" }, b.description),
+        h("div", { class: "bx-tags" },
+          ready.has(b.id) ? h("span", { class: "bx-tag bx-tag--ok" }, "template pronto") : h("span", { class: "bx-tag" }, `Fase ${b.phase}`),
+          h("span", { class: `bx-tag ${b.hardware === "cpu" ? "" : "bx-tag--deep"}` }, b.hardware.toUpperCase()),
+          b.modalities.map((m) => h("span", { class: "bx-tag" }, m)),
+          b.risk_flags.includes("consentimento_obrigatorio") ? h("span", { class: "bx-tag bx-tag--wait" }, "consentimento") : null),
+        open ? h("div", { class: "bx-tile__body bx-mt-4" },
+          h("div", { class: "bx-small" }, `Especialista: ${b.specialist}`),
+          h("div", { class: "bx-list bx-mt-4" }, b.components.map((c) => h("div", { class: "bx-item", style: "grid-template-columns:1fr auto" },
+            h("div", {}, h("div", { class: "bx-item__title bx-small" }, c.name), h("div", { class: "bx-item__sub" }, `código ${c.code_license}${c.weights_license ? ` · pesos ${c.weights_license}` : ""}${c.isolated_service ? " · serviço isolado" : ""}`)),
+            h("span", { class: `bx-tag ${c.verification === "verified" ? "bx-tag--ok" : "bx-tag--wait"}` }, c.verification === "verified" ? "verificada" : "a verificar"))))) : null);
+    })));
+};
+
+VIEWS.engine = () => {
+  const act = new Set();
+  S.pipelines.forEach((p) => {
+    if (TERMINAL.includes(p.stage)) return;
+    const n = stepOf(p.stage);
+    if (n === 3) act.add(1);
+    if (n === 4) act.add(2);
+    if (n === 5) act.add(3);
+  });
+  const layer = (i, label, id) => {
+    const st = S.engine.layers[id];
+    return h("div", { class: `bx-stack bx-stack--${i}${act.has(i) ? " bx-stack--active" : st.connected ? "" : " bx-stack--idle"}` },
+      h("div", { class: "bx-stack__tag" }, label, h("i", {}, act.has(i) ? "ativo" : st.status)),
+      h("div", { class: "bx-plate bx-plate--1" }), h("div", { class: "bx-plate bx-plate--2" }), h("div", { class: "bx-plate bx-plate--3" }), h("div", { class: "bx-plate bx-plate--base" }));
+  };
+  const f = S.factory;
+  return [
+    section("bx-deep bx-section",
+      h("span", { class: "bx-badge" }, "MULTIMODAL"),
+      h("div", { class: "bx-pagehead" }, h("h1", { class: "bx-h1" }, "O motor"),
+        h("p", { class: "bx-prose", style: "justify-self:end" }, "Dados + Ensinar, Provas + Segurança, Teste + Produção. A camada acende quando há pipeline na etapa correspondente.")),
+      h("div", { class: "bx-engine" }, h("div", { class: "bx-engine__rail" }),
+        layer(1, "Dados + Ensinar", "data_training"), layer(2, "Provas + Segurança", "evals_safety"), layer(3, "Teste + Produção", "live_production")),
+      h("div", { class: "bx-hstack bx-mt-7", style: "justify-content:space-between" },
+        h("div", { class: "bx-hstack" }, h("span", { class: "bx-eyebrow" }, "Entrada"), ["Aa texto", "imagem", "áudio", "vídeo"].map((x) => h("span", { class: "bx-chip" }, x))),
+        h("div", { class: "bx-hstack" }, h("span", { class: "bx-eyebrow" }, "→ Especialista pronto"), ["API", "Ferramentas", "Canais", "Agentes"].map((x) => h("span", { class: "bx-chip" }, x)))),
+      h("div", { class: "bx-numbers bx-mt-8" }, STEPS.map((s) => h("div", {},
+        h("div", { class: "bx-numbers__n" }, String(s.n).padStart(2, "0")), h("h4", {}, s.label),
+        h("p", {}, `${S.pipelines.filter((p) => !TERMINAL.includes(p.stage) && stepOf(p.stage) === s.n).length} em andamento · ${s.sub}`))))),
+    section("bx-sage bx-section--tight",
+      h("div", { class: "bx-panel" },
+        h("div", { class: "bx-panel__main" },
+          h("div", { class: "bx-label" }, "Fábrica"),
+          h("div", { class: "bx-rows bx-mt-4" },
+            h("div", { class: "bx-row" }, h("div", {}, "Sandbox"), h("div", { class: "bx-prose" }, f.network_isolation ? "Sem rede (namespace isolado), ambiente limpo, limites de memória e tempo." : "Isolamento indisponível: a fábrica se recusa a executar.")),
+            h("div", { class: "bx-row" }, h("div", {}, "Cérebro dos agentes"), h("div", { class: "bx-prose" }, f.brain || "Não configurado. Spec e plano saem dos templates do app base, e o artefato diz isso.")),
+            h("div", { class: "bx-row" }, h("div", {}, "Forja"), h("div", { class: "bx-prose" }, S.engine.connected ? "Conectada." : `Stub: ${S.engine.jobs} jobs registrados, nenhum treino executado.`)))),
+        h("div", { class: "bx-panel__aside" },
+          h("div", { class: "bx-small bx-muted" }, "Chaves dos agentes"),
+          Object.entries(f.agents).map(([r, k]) => h("div", {}, h("div", { class: "bx-small" }, `agent:${r}`), h("div", { class: "bx-hash" }, short(k)))),
+          h("div", { class: "bx-grow" }),
+          h("div", { class: "bx-metric__caption" }, `${f.running.length} pipeline(s) em execução agora`)))),
+  ];
+};
+
+VIEWS.audit = async () => {
+  let v, entries;
+  try {
+    [v, entries] = await Promise.all([api("/os/audit/verify"), api("/os/audit?limit=200")]);
+  } catch (e) {
+    return section("bx-cream bx-section--tight", pagehead("Auditoria", "Disponível só para o papel admin."), h("div", { class: "bx-empty" }, e.message));
   }
-  return r.json();
-}
-const post = (path, body) =>
-  api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) });
+  return section("bx-cream bx-section--tight",
+    pagehead("Auditoria", "Toda ação de pessoa ou agente entra num log encadeado por hash. Alterar ou apagar uma entrada quebra a cadeia."),
+    h("div", { class: "bx-panel" },
+      h("div", { class: "bx-panel__main" },
+        h("div", { class: "bx-label" }, "Últimas entradas"),
+        h("div", { class: "bx-list bx-mt-4" }, entries.map((e) => h("div", { class: "bx-item", style: "grid-template-columns:auto 1fr 1fr auto" },
+          h("span", { class: "bx-hash" }, `#${e.seq}`),
+          h("div", {}, h("div", { class: "bx-item__title bx-small" }, e.action), h("div", { class: "bx-item__sub" }, `${e.actor} → ${e.target}`)),
+          h("span", { class: "bx-hash", title: JSON.stringify(e.payload) }, short(e.hash)),
+          h("span", { class: "bx-small bx-muted" }, when(e.ts)))))),
+      h("div", { class: "bx-panel__aside" },
+        h("div", { class: "bx-small bx-muted" }, "Cadeia"),
+        h("div", { class: "bx-metric__value" }, fmt(v.entries)),
+        h("div", { class: "bx-metric__caption" }, v.ok ? "entradas · cadeia íntegra" : `ADULTERADA na entrada ${v.first_bad_seq}`),
+        h("div", { class: "bx-grow" }),
+        S.meRole === "admin" ? actionBtn("Kill switch global", "bx-btn--danger", async () => {
+          if (!confirm("Interromper TODOS os pipelines e bloquear novos?")) throw new Error("cancelado");
+          return post("/os/kill", { reason: "kill switch global pelo console" });
+        }) : null)));
+};
 
-// ------------------------------------------------------------------ render
-function renderRoles(roles) {
-  const box = $("#roles");
-  box.replaceChildren();
-  const max = Math.max(...roles.map((r) => r.budget.tokens));
-  roles.forEach((r, i) => {
-    const d = el("div", "role" + (i % 2 ? " soft" : ""));
-    const name = el("div", "name", r.label);
-    name.append(el("span", "", `${(r.budget.tokens / 1000).toLocaleString("pt-BR")} mil tokens`));
-    const bar = el("div", "bar");
-    const fill = el("i");
-    bar.append(fill);
-    d.append(name, bar, el("div", "mission", r.mission));
-    box.append(d);
-    requestAnimationFrame(() => (fill.style.width = `${(100 * r.budget.tokens) / max}%`));
-  });
-}
-
-function renderApps(bps) {
-  const box = $("#apps");
-  box.replaceChildren();
-  let allowed = 0, isolated = 0, unverified = 0;
-  bps.forEach((b) => {
-    const a = el("div", "app");
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.innerHTML = ICONS[b.icon] || ICONS.stack; // ícones estáticos e confiáveis
-    a.append(svg, el("div", "t", b.label), el("div", "d", b.description));
-    const meta = el("div", "meta");
-    meta.append(el("span", "tagl" + (b.hardware === "cpu" ? "" : " dark-tag"), b.hardware.toUpperCase()));
-    meta.append(el("span", "tagl", `Fase ${b.phase}`));
-    b.modalities.forEach((m) => meta.append(el("span", "tagl", m)));
-    if (b.risk_flags.includes("consentimento_obrigatorio")) meta.append(el("span", "tagl warn", "consentimento"));
-    a.append(meta);
-    box.append(a);
-    b.components.forEach((c) => {
-      if (c.isolated_service) isolated++; else allowed++;
-      if (c.verification !== "verified") unverified++;
-    });
-  });
-  const mini = $("#lic-mini");
-  mini.replaceChildren();
-  [["Permitidas", allowed, ""], ["Serviço isolado", isolated, ""], ["A verificar", unverified, " dark-box"]].forEach(([k, v, c]) => {
-    const b = el("div", "box" + c, k);
-    b.append(el("b", "", String(v)));
-    mini.append(b);
-  });
-}
-
-function renderNumbers() {
-  const box = $("#numbers");
-  box.replaceChildren();
-  STEPS.forEach((s) => {
-    const n = STATE.pipelines.filter((p) => stepOf(p.stage) === s.n && !["FAILED", "ROLLED_BACK", "KILLED"].includes(p.stage)).length;
-    const d = el("div");
-    d.append(el("div", "n", String(s.n).padStart(2, "0")), el("h4", "", s.label), el("p", "", s.p));
-    if (KEY) d.append(el("div", "live-count", n ? `${n} em andamento` : "—"));
-    box.append(d);
-  });
-}
-
-function stateClass(p) {
-  if (["FAILED", "ROLLED_BACK", "KILLED"].includes(p.stage)) return "state bad";
-  if (p.stage === "APPROVAL" || p.paused) return "state wait";
-  return "state";
-}
-
-function renderPipelines() {
-  const box = $("#plist");
-  box.replaceChildren();
-  if (!STATE.pipelines.length) {
-    box.append(el("div", "empty", KEY ? "Nenhum pipeline ainda." : "Conecte com sua chave de API."));
-  }
-  STATE.pipelines.slice(0, 12).forEach((p) => {
-    const it = el("div", "pitem" + (STATE.selected === p.id ? " sel" : ""));
-    it.tabIndex = 0;
-    it.append(el("div", "t", p.title));
-    it.append(el("div", stateClass(p), p.paused ? "pausado" : STAGE_PT[p.stage]));
-    it.append(el("div", "s", `${p.id} · ${p.idea.modality} · ${p.blueprint || "sem app base"}`));
-    const pick = () => { STATE.selected = p.id; renderCurrent(); renderPipelines(); location.hash = "aplicacoes"; };
-    it.addEventListener("click", pick);
-    it.addEventListener("keydown", (e) => e.key === "Enter" && pick());
-    box.append(it);
-  });
-  const live = STATE.pipelines.filter((p) => ["LIVE", "MONITOR"].includes(p.stage)).length;
-  $("#stat-live").textContent = KEY ? String(live) : "—";
-  $("#stat-sub").textContent = KEY ? `${STATE.pipelines.length} pipelines no total` : "Conecte com sua chave para ver dados reais.";
-}
-
-function renderCurrent() {
-  const p = STATE.pipelines.find((x) => x.id === STATE.selected) || STATE.pipelines[0];
-  const steps = $("#cur-steps");
-  steps.replaceChildren();
-  const cur = p ? stepOf(p.stage) : 0;
-  STEPS.forEach((s) => {
-    const cls = !p ? "" : p.stage === "MONITOR" || s.n < cur ? " done" : s.n === cur ? " now" : "";
-    const d = el("div", "st" + cls);
-    d.append(el("b", "", s.label), el("small", "", s.sub));
-    steps.append(d);
-  });
-  const actions = $("#cur-actions");
-  actions.replaceChildren();
-  if (!p) {
-    $("#cur-title").textContent = "Pipeline de construção";
+// ------------------------------------------------------------------ roteador
+const ROUTES = [
+  [/^#?\/?$/, "overview", "#/"], [/^#\/pipelines\/(pl_[a-f0-9]+)$/, "pipeline", "#/pipelines"], [/^#\/pipelines$/, "pipelines", "#/pipelines"],
+  [/^#\/aprovacoes$/, "approvals", "#/aprovacoes"], [/^#\/time$/, "team", "#/time"], [/^#\/apps$/, "apps", "#/apps"],
+  [/^#\/motor$/, "engine", "#/motor"], [/^#\/auditoria$/, "audit", "#/auditoria"],
+];
+let renderSeq = 0;
+async function render() {
+  const seq = ++renderSeq;
+  const view = $("#view");
+  const hash = location.hash || "#/";
+  const [re, name, navHref] = ROUTES.find(([r]) => r.test(hash)) || ROUTES[0];
+  document.querySelectorAll("#nav a").forEach((a) => { if (a.getAttribute("href") !== navHref) a.removeAttribute("aria-current"); else a.setAttribute("aria-current", "page"); });
+  if (!KEY || !S.factory) {
+    view.replaceChildren(section("bx-deep bx-section",
+      h("span", { class: "bx-badge" }, "MULTIMODAL"),
+      h("h1", { class: "bx-display bx-mt-5" }, "Binary AI OS"),
+      h("p", { class: "bx-prose bx-mt-5" }, "Console de operação. Informe sua chave de API no topo para entrar."),
+      h("div", { class: "bx-mt-6" }, h("button", { class: "bx-btn", type: "button", onclick: () => $("#apikey").focus() }, "Informar chave"))));
     return;
   }
-  $("#cur-title").textContent = p.title;
-  $("#cur-desc").textContent = `${p.id} · estado ${p.stage}${p.paused ? " (pausado: " + p.paused_reason + ")" : ""}${p.failure_reason ? " · " + p.failure_reason : ""}`;
-  const u = p.usage, b = p.budget;
-  $("#cur-say").textContent = `Custo: US$ ${u.usd.toFixed(2)} de ${b.usd.toFixed(0)} · ${u.tokens.toLocaleString("pt-BR")} tokens · ${u.gpu_hours.toFixed(1)} GPU-h`;
-  const pending = (p.approvals || []).filter((a) => a.status === "pending");
-  const btn = (label, cls, fn) => {
-    const x = el("button", "pill small " + cls, label);
-    x.type = "button";
-    x.addEventListener("click", async () => {
-      x.disabled = true;
-      try { await fn(); toast(`${label}: ok`); await refresh(); } catch (e) { toast(`${label}: ${e.message}`, true); x.disabled = false; }
-    });
-    actions.append(x);
-  };
-  pending.forEach((a) => {
-    const what = a.kind === "deploy_live" ? "deploy" : "orçamento";
-    btn(`Aprovar ${what}`, "", () => post(`/os/pipelines/${p.id}/approve`, { approval_id: a.id }));
-    btn(`Rejeitar ${what}`, "ghost on-dark", () => post(`/os/pipelines/${p.id}/reject`, { approval_id: a.id, reason: "rejeitado no painel" }));
-  });
-  if (["LIVE", "MONITOR"].includes(p.stage))
-    btn("Rollback", "ghost on-dark", () => post(`/os/pipelines/${p.id}/rollback`, { reason: "rollback manual pelo painel" }));
-  if (!["FAILED", "ROLLED_BACK", "KILLED"].includes(p.stage))
-    btn("Interromper", "ghost on-dark", () => post(`/os/pipelines/${p.id}/kill`, { reason: "kill pelo painel" }));
-}
-
-function renderEngine(engine) {
-  const active = new Set();
-  STATE.pipelines.forEach((p) => {
-    const n = stepOf(p.stage);
-    if (n === 3) active.add("data_training");
-    if (n === 4) active.add("evals_safety");
-    if (n === 5) active.add("live_production");
-  });
-  document.querySelectorAll(".stack").forEach((s) => {
-    const id = s.dataset.layer;
-    s.classList.toggle("active", active.has(id));
-    const st = engine && engine.layers && engine.layers[id];
-    s.querySelector(".tag i").textContent = st ? (st.connected ? "●" : "stub") : "";
-  });
-  if (engine)
-    $("#strip").textContent = engine.connected
-      ? "O motor (Forja) está conectado."
-      : `O motor (Forja) ainda não está conectado: treino e eval rodam em modo stub, e nenhum resultado é simulado. Jobs registrados: ${engine.jobs}.`;
-}
-
-// ------------------------------------------------------------------ dados
-async function refresh() {
-  if (!KEY) { renderNumbers(); renderPipelines(); renderCurrent(); return; }
   try {
-    const [roles, bps, pls, engine] = await Promise.all([
-      api("/os/roles"), api("/os/blueprints"), api("/os/pipelines"), api("/os/engine"),
-    ]);
-    $("#conn").className = "dot on";
-    $("#conn").title = "conectado";
-    STATE.pipelines = pls;
-    renderRoles(roles);
-    renderApps(bps);
-    renderPipelines();
-    renderCurrent();
-    renderNumbers();
-    renderEngine(engine);
-    try {
-      const a = await api("/os/audit/verify");
-      $("#audit-big").textContent = a.entries.toLocaleString("pt-BR");
-      $("#audit-sub").textContent = a.ok ? "entradas encadeadas por hash · cadeia íntegra" : `cadeia ADULTERADA na entrada ${a.first_bad_seq}`;
-    } catch (_) {
-      $("#audit-big").textContent = "8";
-      $("#audit-sub").textContent = "papéis registrados (audit log visível só para admin)";
-    }
-    connectStream();
+    const m = hash.match(re);
+    const out = await VIEWS[name](m && m[1]);
+    if (seq !== renderSeq) return;
+    view.replaceChildren(...[out].flat());
   } catch (e) {
-    $("#conn").className = "dot";
-    toast(e.status === 401 ? "Chave de API inválida." : `Erro: ${e.message}`, true);
+    view.replaceChildren(section("bx-cream bx-section", h("h1", { class: "bx-h1" }, "Algo deu errado"), h("p", { class: "bx-prose" }, e.message)));
   }
 }
 
-function connectStream() {
-  if (ws && ws.readyState <= 1) return;
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  ws = new WebSocket(`${proto}://${location.host}/os/stream/*?key=${encodeURIComponent(KEY)}`);
-  let t;
-  ws.onmessage = () => { clearTimeout(t); t = setTimeout(refresh, 150); };
-  ws.onclose = () => setTimeout(() => KEY && connectStream(), 3000);
+async function refresh() {
+  try {
+    if (await load()) await render();
+  } catch (e) {
+    $("#conn").className = "bx-dot";
+    toast(e.status === 401 ? "Chave de API inválida." : `Erro: ${e.message}`, true);
+    S.factory = null;
+    render();
+  }
 }
 
-// ------------------------------------------------------------------ eventos
-$("#apikey").value = KEY;
-$("#keyform").addEventListener("submit", (e) => {
-  e.preventDefault();
-  KEY = $("#apikey").value.trim();
-  sessionStorage.setItem("baios_key", KEY);
-  refresh();
-});
-$("#apikey").addEventListener("change", () => $("#keyform").requestSubmit());
+// ------------------------------------------------------------------ tempo real
+let ws = null, wsTimer = null, pollTimer = null;
+function connectStream() {
+  if (!KEY || (ws && ws.readyState <= 1)) return;
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/os/stream/*?key=${encodeURIComponent(KEY)}`);
+  ws.onmessage = () => { clearTimeout(wsTimer); wsTimer = setTimeout(refresh, 250); };
+  ws.onclose = () => setTimeout(connectStream, 3000);
+}
+function poll() {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(() => { if (KEY && S.factory && S.factory.running.length) refresh(); }, 2500);
+}
 
-$("#idea-file").addEventListener("change", (e) => {
-  const f = e.target.files[0];
-  $("#file-label").textContent = f ? f.name : "+ anexar mídia";
-});
-
+// ------------------------------------------------------------------ nova ideia
+function openIdea() {
+  $("#drawer").classList.add("bx-drawer--open");
+  $("#drawer").setAttribute("aria-hidden", "false");
+  $("#scrim").classList.add("bx-scrim--open");
+  setTimeout(() => $("#idea-text").focus(), 50);
+}
+function closeIdea() {
+  $("#drawer").classList.remove("bx-drawer--open");
+  $("#drawer").setAttribute("aria-hidden", "true");
+  $("#scrim").classList.remove("bx-scrim--open");
+}
+$("#open-idea").addEventListener("click", openIdea);
+$("#close-idea").addEventListener("click", closeIdea);
+$("#scrim").addEventListener("click", closeIdea);
+document.addEventListener("keydown", (e) => e.key === "Escape" && closeIdea());
+$("#idea-file").addEventListener("change", (e) => { const f = e.target.files[0]; $("#file-label").textContent = f ? f.name : "+ anexar mídia"; });
 $("#ideaform").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!KEY) return toast("Informe a chave de API no topo.", true);
@@ -288,17 +524,33 @@ $("#ideaform").addEventListener("submit", async (e) => {
   if (f) fd.append("file", f);
   try {
     const r = await api("/os/ideas", { method: "POST", body: fd });
-    STATE.selected = r.idea_id;
-    $("#idea-text").value = "";
-    $("#idea-file").value = "";
+    if ($("#idea-run").checked) await post(`/os/pipelines/${r.idea_id}/run`, {});
+    $("#ideaform").reset();
     $("#file-label").textContent = "+ anexar mídia";
+    closeIdea();
     toast(`Ideia recebida: ${r.idea_id}`);
+    location.hash = `#/pipelines/${r.idea_id}`;
     await refresh();
-  } catch (err) {
-    toast(err.message, true);
-  }
+  } catch (err) { toast(err.message, true); }
 });
 
-renderNumbers();
-renderCurrent();
-refresh();
+// ------------------------------------------------------------------ chave / papel
+async function whoami() {
+  try { S.meRole = (await api("/os/whoami")).role; } catch (_) { S.meRole = null; }
+}
+$("#apikey").value = KEY;
+$("#keyform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  KEY = $("#apikey").value.trim();
+  sessionStorage.setItem("baios_key", KEY);
+  await whoami();
+  await refresh();
+  connectStream();
+});
+$("#apikey").addEventListener("change", () => $("#keyform").requestSubmit());
+window.addEventListener("hashchange", () => { S.openArtifact = {}; render(); window.scrollTo(0, 0); });
+
+(async () => {
+  if (KEY) { await whoami(); await refresh(); connectStream(); } else render();
+  poll();
+})();

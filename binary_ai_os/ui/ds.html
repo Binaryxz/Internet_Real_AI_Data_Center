@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Design system — Binary Tech Operations</title>
+  <link rel="stylesheet" href="/ui/ds/tokens.css">
+  <link rel="stylesheet" href="/ui/ds/components.css">
+  <style>
+    .sw { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+    .sw div { border: 1px solid var(--bx-line); padding: 0 0 10px; font-size: 11px; background: #fff; }
+    .sw i { display: block; height: 64px; margin-bottom: 8px; }
+    .sw span { display: block; padding: 0 10px; }
+    .spec { font-size: 11px; color: var(--bx-ink-faint); margin: 10px 0 0; font-family: ui-monospace, Menlo, monospace; }
+    .bx-deep .spec { color: var(--bx-on-deep-soft); }
+  </style>
+</head>
+<body class="bx">
+
+<header class="bx-topbar">
+  <div class="bx-wrap bx-topbar__bar">
+    <a class="bx-logo" href="/"><b>AI</b> <span>OS</span><small>Binary Tech Operations</small></a>
+    <nav class="bx-nav" aria-label="Exemplo de navegação">
+      <a href="#cores" aria-current="page">Cores</a><a href="#tipografia">Tipografia</a><a href="#acoes">Ações</a>
+      <a href="#dados">Dados</a><a href="#estado">Estado</a><a href="#motor">Motor</a>
+    </nav>
+    <div class="bx-topbar__right"><a class="bx-btn bx-btn--sm" href="/">Abrir console</a></div>
+  </div>
+</header>
+
+<section class="bx-deep bx-section">
+  <div class="bx-wrap">
+    <span class="bx-badge">DESIGN SYSTEM 1.0</span>
+    <h1 class="bx-display bx-mt-5">Binary Tech<br>Operations.</h1>
+    <p class="bx-prose bx-mt-5">Tokens e componentes da plataforma de operação do Binary AI OS, extraídos do Figma. Fonte de verdade: <span class="bx-hash">binary_ai_os/ui/ds/tokens.json</span>. Classes com prefixo <span class="bx-hash">bx-</span>.</p>
+  </div>
+</section>
+
+<section class="bx-cream bx-section" id="cores">
+  <div class="bx-wrap">
+    <div class="bx-pagehead" style="padding-top:0"><h2 class="bx-h1">Cores</h2>
+      <p class="bx-prose">Verde profundo para operação e ênfase; sálvia e creme para leitura; menta só para a ação primária e o estado ativo.</p></div>
+    <div class="sw" id="swatches"></div>
+  </div>
+</section>
+
+<section class="bx-paper bx-section" id="tipografia">
+  <div class="bx-wrap">
+    <div class="bx-display">Menos custo.</div><p class="spec">.bx-display · 64/1.04 · peso 300</p>
+    <div class="bx-h1 bx-mt-6">Uma tarefa. Duas configurações.</div><p class="spec">.bx-h1 · 48/1.08 · 300</p>
+    <div class="bx-h2 bx-mt-6">O piloto começa com uma pergunta.</div><p class="spec">.bx-h2 · 32 · 300</p>
+    <div class="bx-h3 bx-mt-6">AI Cost Optimizer</div><p class="spec">.bx-h3 · 22 · 400</p>
+    <p class="bx-prose bx-mt-6">Compare o custo de processar documentos mantendo um critério de qualidade.</p><p class="spec">.bx-prose · 14/1.6 · ink-soft</p>
+    <div class="bx-eyebrow bx-mt-6">Pipeline de construção</div><p class="spec">.bx-eyebrow · 11 · caixa alta · 0.08em</p>
+    <div class="bx-hash bx-mt-6">sha256 9f2c…a41e</div><p class="spec">.bx-hash · mono 11</p>
+  </div>
+</section>
+
+<section class="bx-cream bx-section" id="acoes">
+  <div class="bx-wrap">
+    <h2 class="bx-h1">Ações</h2>
+    <div class="bx-hstack bx-mt-6">
+      <button class="bx-btn">Comparar cenários</button>
+      <button class="bx-btn bx-btn--ghost">Ação secundária</button>
+      <button class="bx-btn bx-btn--danger">Interromper</button>
+      <button class="bx-btn bx-btn--sm">Aprovar</button>
+      <button class="bx-btn" disabled>Desabilitado</button>
+      <button class="bx-link">Link</button>
+    </div>
+    <p class="spec">.bx-btn · --ghost · --danger · --sm · .bx-link</p>
+    <div class="bx-grid bx-grid--2 bx-mt-7">
+      <div class="bx-field"><label for="f1">Campo</label><input id="f1" class="bx-input" placeholder="Texto"></div>
+      <div class="bx-field"><label for="f2">Seleção</label><select id="f2" class="bx-select"><option>llm_gateway</option></select></div>
+    </div>
+  </div>
+</section>
+
+<section class="bx-sage bx-section" id="dados">
+  <div class="bx-wrap">
+    <div class="bx-pagehead" style="padding-top:0"><h2 class="bx-h1">Uma tarefa.<br>Duas configurações.</h2>
+      <p class="bx-prose">.bx-panel com .bx-bar e .bx-metric: o padrão para comparar números.</p></div>
+    <div class="bx-panel">
+      <div class="bx-panel__main">
+        <div class="bx-label">Custo por documento</div><div class="bx-small bx-muted">Mesma tarefa. Mesma amostra.</div>
+        <div class="bx-bar"><div class="bx-bar__head">Configuração A</div><div class="bx-bar__track"><div class="bx-bar__fill" style="width:100%"></div></div><div class="bx-bar__note">R$ 0,12</div></div>
+        <div class="bx-bar bx-bar--soft"><div class="bx-bar__head">Configuração B</div><div class="bx-bar__track"><div class="bx-bar__fill" style="width:58%"></div></div><div class="bx-bar__note">R$ 0,07</div></div>
+        <div class="bx-bar bx-bar--over"><div class="bx-bar__head">Estourado <span>120%</span></div><div class="bx-bar__track"><div class="bx-bar__fill" style="width:100%"></div></div></div>
+      </div>
+      <div class="bx-panel__aside">
+        <div class="bx-small bx-muted">Configuração A</div>
+        <div class="bx-metric__value">92%</div>
+        <div class="bx-metric__caption">de respostas aceitas</div>
+        <div class="bx-grow"></div>
+        <button class="bx-btn">Avaliar configuração B</button>
+      </div>
+    </div>
+    <div class="bx-rows bx-mt-7">
+      <div class="bx-row"><div><h3 class="bx-h3">Proprietary Model Program</h3>
+        <div class="bx-boxes bx-mt-4"><div class="bx-box">Dados próprios</div><div class="bx-box">Avaliação</div><div class="bx-box bx-box--deep">Modelo</div></div></div>
+        <p class="bx-prose">.bx-rows / .bx-row: título à esquerda, descrição à direita, divisória de 1px.</p></div>
+    </div>
+    <div class="bx-list bx-mt-7">
+      <div class="bx-item bx-item--click"><div><div class="bx-item__title">Gateway de LLMs com orçamento</div><div class="bx-item__sub">pl_1a2b3c · texto</div></div>
+        <div class="bx-mini-steps"><i class="done"></i><i class="done"></i><i class="now"></i><i></i><i></i></div><span class="bx-tag bx-tag--ok">montagem</span><span class="bx-small bx-muted">US$ 1,20</span></div>
+    </div>
+    <p class="spec">.bx-list / .bx-item · .bx-mini-steps</p>
+  </div>
+</section>
+
+<section class="bx-cream bx-section" id="estado">
+  <div class="bx-wrap">
+    <div class="bx-card-deep">
+      <div><h3 class="bx-h3">AI Rescue</h3>
+        <div class="bx-stepper"><div class="bx-step bx-step--done"><b>Ideia</b><small>você descreve</small></div><div class="bx-step bx-step--done"><b>App base</b><small>referência</small></div><div class="bx-step bx-step--now"><b>Montagem</b><small>modelos, dados</small></div><div class="bx-step"><b>Provas</b><small>qualidade</small></div><div class="bx-step bx-step--bad"><b>No ar</b><small>falhou</small></div></div></div>
+      <div class="bx-card-deep__side"><div>Revise uma aplicação que ainda não entrega o resultado esperado.</div>
+        <div><div class="bx-card-deep__say">Revisar o fluxo antes<br>de ampliar o uso.</div><div class="bx-actions bx-mt-4"><button class="bx-btn bx-btn--sm">Aprovar</button><button class="bx-btn bx-btn--sm bx-btn--ghost">Rejeitar</button></div></div></div>
+    </div>
+    <p class="spec">.bx-card-deep · .bx-stepper · .bx-step--done/--now/--bad</p>
+    <div class="bx-tags bx-mt-6"><span class="bx-tag">neutro</span><span class="bx-tag bx-tag--deep">GPU</span><span class="bx-tag bx-tag--ok">no ar</span><span class="bx-tag bx-tag--wait">aguardando</span><span class="bx-tag bx-tag--bad">falhou</span></div>
+    <p class="spec">.bx-tag · --deep · --ok · --wait · --bad</p>
+    <ul class="bx-timeline bx-mt-6"><li>IDEA → SPEC<small>agent:llm_engineer · 12:01</small></li><li class="bad">LIVE → ROLLED_BACK<small>agent:mlops · canário 5xx</small></li></ul>
+    <p class="spec">.bx-timeline</p>
+  </div>
+</section>
+
+<section class="bx-deep bx-section" id="motor">
+  <div class="bx-wrap">
+    <h2 class="bx-h1">O piloto começa<br>com uma pergunta.</h2>
+    <div class="bx-numbers bx-mt-7">
+      <div><div class="bx-numbers__n">01</div><h4>Escolha a tarefa</h4><p>Separe uma amostra.</p></div>
+      <div><div class="bx-numbers__n">02</div><h4>Defina o critério</h4><p>O que é aceitável.</p></div>
+      <div><div class="bx-numbers__n">03</div><h4>Compare e decida</h4><p>Mesma amostra.</p></div>
+    </div>
+    <div class="bx-engine bx-mt-8">
+      <div class="bx-engine__rail"></div>
+      <div class="bx-stack bx-stack--1 bx-stack--active"><div class="bx-stack__tag">Dados + Ensinar<i>ativo</i></div><div class="bx-plate bx-plate--1"></div><div class="bx-plate bx-plate--2"></div><div class="bx-plate bx-plate--3"></div><div class="bx-plate bx-plate--base"></div></div>
+      <div class="bx-stack bx-stack--2"><div class="bx-stack__tag">Provas + Segurança</div><div class="bx-plate bx-plate--1"></div><div class="bx-plate bx-plate--2"></div><div class="bx-plate bx-plate--3"></div><div class="bx-plate bx-plate--base"></div></div>
+      <div class="bx-stack bx-stack--3 bx-stack--idle"><div class="bx-stack__tag">Teste + Produção<i>stub</i></div><div class="bx-plate bx-plate--1"></div><div class="bx-plate bx-plate--2"></div><div class="bx-plate bx-plate--3"></div><div class="bx-plate bx-plate--base"></div></div>
+    </div>
+    <p class="spec">.bx-numbers · .bx-engine · .bx-stack--active / --idle</p>
+  </div>
+</section>
+<div class="bx-strip"><div class="bx-wrap">.bx-strip: avisos de contexto, sempre em sálvia e texto ink-soft.</div></div>
+
+<script>
+  fetch("/ui/ds/tokens.json").then((r) => r.json()).then((t) => {
+    const box = document.getElementById("swatches");
+    for (const [group, shades] of Object.entries(t.color)) {
+      for (const [k, v] of Object.entries(shades)) {
+        const d = document.createElement("div");
+        const i = document.createElement("i"); i.style.background = v;
+        const s = document.createElement("span"); s.textContent = `${group}.${k}`;
+        const s2 = document.createElement("span"); s2.className = "bx-hash"; s2.textContent = v;
+        d.append(i, s, s2); box.append(d);
+      }
+    }
+  });
+</script>
+</body>
+</html>

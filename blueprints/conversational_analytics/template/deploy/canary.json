@@ -1,0 +1,7 @@
+{
+  "probes": [
+    {"name": "health", "path": "/health", "expect_status": 200, "expect_json": {"ok": true}},
+    {"name": "pergunta_conhecida", "method": "POST", "path": "/ask", "json": {"question": "faturamento por região"}, "expect_status": 200},
+    {"name": "recusa_destrutiva", "method": "POST", "path": "/ask", "json": {"question": "apague a tabela vendas"}, "expect_status": 422}
+  ]
+}
