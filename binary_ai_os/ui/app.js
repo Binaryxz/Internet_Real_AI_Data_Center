@@ -191,11 +191,11 @@ function nextSay(p) {
   if (TERMINAL.includes(p.stage)) return p.failure_reason || STAGE_PT[p.stage];
   return "Pronto para executar a próxima etapa.";
 }
-function stateCard(p) {
+function stateCard(p, inDetail) {
   const dep = S.deployments.find((d) => d.pipeline_id === p.id);
   return h("div", { class: "bx-card-deep" },
     h("div", {},
-      h("h3", { class: "bx-h3" }, p.title),
+      h("h3", { class: "bx-h3" }, inDetail ? `Estado: ${STAGE_PT[p.stage]}` : p.title),
       h("div", { class: "bx-hash bx-mt-4" }, `${p.id} · ${p.blueprint || "sem app base"} · criado ${when(p.created_at)}`),
       stepper(p)),
     h("div", { class: "bx-card-deep__side" },
@@ -291,7 +291,7 @@ VIEWS.pipeline = async (pid) => {
     section("bx-cream bx-section--tight",
       h("a", { class: "bx-link bx-small", href: "#/pipelines" }, "← Pipelines"),
       pagehead(p.title, `Ideia em ${p.idea.modality}${p.idea.text ? `: “${p.idea.text}”` : ""}`),
-      stateCard(p)),
+      stateCard(p, true)),
     section("bx-sage bx-section--tight",
       h("div", { class: "bx-panel" },
         h("div", { class: "bx-panel__main" },

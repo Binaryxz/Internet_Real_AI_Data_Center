@@ -8,3 +8,4 @@ htmlcov/
 *.egg-info/
 data/
 workspaces/
+blueprints/*/template/runtime/
