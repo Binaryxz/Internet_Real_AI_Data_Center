@@ -97,6 +97,19 @@ def test_router_falls_back_and_records_model():
     assert [a["ok"] for a in r.attempts] == [False, True]
 
 
+def test_router_turns_thinking_off_for_own_models():
+    seen = []
+
+    def post(url, headers, json, timeout):
+        seen.append((json, timeout))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]}, request=httpx.Request("POST", url))
+
+    RouterBrain(cat({"BAIOS_OLLAMA_URL": "http://o:11434"}), "polimata", post=post).complete("s", "p")
+    body, timeout = seen[0]
+    assert body["enable_thinking"] is False and body["chat_template_kwargs"] == {"enable_thinking": False}
+    assert timeout == 600
+
+
 def test_routing_uses_only_own_models():
     c = cat()
     for role, chain in c.routing.items():

@@ -38,15 +38,13 @@ Post = Callable[..., httpx.Response]
 
 
 def chat(base_url: str, model: str, system: str, prompt: str, max_tokens: int, api_key: str | None,
-         timeout: float, post: Post | None = None) -> tuple[str, int]:
+         timeout: float, post: Post | None = None, no_think: bool = False) -> tuple[str, int]:
     headers = {"authorization": f"Bearer {api_key}"} if api_key else {}
-    r = (post or httpx.post)(
-        f"{base_url.rstrip('/')}/chat/completions",
-        headers=headers,
-        json={"model": model, "max_tokens": max_tokens,
-              "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]},
-        timeout=timeout,
-    )
+    body = {"model": model, "max_tokens": max_tokens,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
+    if no_think:  # modelos próprios em CPU: sem raciocínio, a resposta vem direto (colibri e Ollama/vLLM)
+        body.update(enable_thinking=False, chat_template_kwargs={"enable_thinking": False})
+    r = (post or httpx.post)(f"{base_url.rstrip('/')}/chat/completions", headers=headers, json=body, timeout=timeout)
     r.raise_for_status()
     data = r.json()
     usage = data.get("usage") or {}
@@ -131,8 +129,10 @@ class RouterBrain:
                 if ep.kind == "k3c":
                     out = k3c_complete(self.env, system, prompt, max_tokens)
                 else:
+                    local = m.endpoint == "ollama"
                     out = chat(ep.url(self.env), m.model, system, prompt, max_tokens, ep.key(self.env),
-                               self.timeout, post=self.post)
+                               float(self.env.get("BAIOS_LOCAL_TIMEOUT", "600")) if local else self.timeout,
+                               post=self.post, no_think=local)
             except (httpx.HTTPError, KeyError, IndexError, ValueError, subprocess.SubprocessError, OSError) as e:
                 self.attempts.append({"model": m.id, "ok": False, "error": type(e).__name__})
                 continue
