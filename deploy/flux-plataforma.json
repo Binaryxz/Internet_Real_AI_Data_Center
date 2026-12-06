@@ -7,7 +7,7 @@
     {
       "name": "os",
       "description": "Binary AI OS: console de operacao e fabrica",
-      "repotag": "ghcr.io/binaryxz/binary-ai-os@sha256:REPLACE_WITH_OS_IMAGE_DIGEST",
+      "repotag": "ghcr.io/binaryxz/binary-ai-os@sha256:703bfe789134e0473471fe34bfac013e962b951d2f501fce70cdc607a3f5d140",
       "ports": [38800],
       "containerPorts": [8800],
       "domains": [""],
@@ -25,7 +25,7 @@
     {
       "name": "api",
       "description": "Binary Abliterated API: site, console, gateway OpenAI/Anthropic",
-      "repotag": "ghcr.io/binaryxz/baios-abliterated-api@sha256:86af91596ec4c911d67e9050e2b5bab63e5c2f70e4852da54609b2dbefdd75ca",
+      "repotag": "ghcr.io/binaryxz/baios-abliterated-api@sha256:8ada5cb6a99d13eb9493b3471293c2f5a851bd79475625b2dc91815c3d28d17d",
       "ports": [38080],
       "containerPorts": [8080],
       "domains": [""],
