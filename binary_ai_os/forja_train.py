@@ -66,7 +66,8 @@ def main(job: Path) -> int:
     def prompt_ids(q: str) -> list[int]:
         msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": q}]
         kw = {"enable_thinking": False} if "qwen3" in recipe["base"].lower() else {}
-        return tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=True, **kw)
+        text = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False, **kw)
+        return list(tok(text, add_special_tokens=False)["input_ids"])
 
     def generate(m, q: str) -> str:
         ids = torch.tensor([prompt_ids(q)])
@@ -102,7 +103,7 @@ def main(job: Path) -> int:
     batches = []
     for ex in train:
         p = prompt_ids(ex["prompt"])
-        a = tok(ex["response"] + (tok.eos_token or ""), add_special_tokens=False)["input_ids"]
+        a = list(tok(ex["response"] + (tok.eos_token or ""), add_special_tokens=False)["input_ids"])
         ids = (p + a)[:max_len]
         labels = ([-100] * len(p) + a)[:max_len]
         batches.append((torch.tensor([ids]), torch.tensor([labels])))
