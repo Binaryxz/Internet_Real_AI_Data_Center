@@ -1,11 +1,15 @@
 """Contas de cliente, console e painel do operador da Binary AI OS · Abliterated.
 
-- Conta: email + senha (scrypt). Sessão por cookie httpOnly, SameSite=Strict; rotas que mudam
+- Conta como no Mullvad: um número de 16 dígitos, sem email nem senha (`POST /account/create`).
+  O servidor guarda só um HMAC do número; quem perde o número perde a conta. Aberto por padrão
+  (`ABLIT_ANON_SIGNUP=0` fecha). Contas com email + senha (scrypt) continuam, criadas pelo operador.
+- Login: número da conta ou email + senha. Sessão por cookie httpOnly, SameSite=Strict; rotas que mudam
   estado exigem também o header `x-bx-csrf: 1` (navegador não manda header próprio entre sites
   sem preflight).
 - Modo privado por padrão: cadastro fechado (`ABLIT_SIGNUP_OPEN=0`); o operador cria as contas.
 - Carteira por conta: chaves criadas pelo cliente debitam o saldo da conta.
-- Pagamento: não há provedor ligado. Recarga vira pedido; o operador credita à mão.
+- Pagamento: cartão, Bitcoin e Monero (app/payments.py). Sem provedor configurado, a recarga vira
+  pedido e o operador credita à mão.
 - Playground: usa uma chave da própria conta; o texto não é gravado (mesma regra da API).
 """
 
@@ -55,8 +59,14 @@ class SignupIn(BaseModel):
 
 
 class LoginIn(BaseModel):
-    email: str = Field(max_length=254)
-    password: str = Field(max_length=256)
+    email: str | None = Field(default=None, max_length=254)
+    password: str | None = Field(default=None, max_length=256)
+    account: str | None = Field(default=None, max_length=40)
+
+
+class CreateAccountIn(BaseModel):
+    accept_terms: bool
+    over_18: bool
 
 
 class CustomerKeyIn(BaseModel):
@@ -89,7 +99,7 @@ class AmountIn(BaseModel):
 
 
 def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_key, policy_model, patch_model,
-          chat_model, env) -> None:
+          chat_model, env, data_dir: Path) -> None:
     store.db.executescript("""
         CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT UNIQUE, pw_hash TEXT, pw_salt TEXT,
           credits_micro INTEGER DEFAULT 0, active INTEGER DEFAULT 1, terms_version TEXT, over_18 INTEGER,
@@ -98,8 +108,20 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
         CREATE TABLE IF NOT EXISTS topups (id TEXT PRIMARY KEY, user_id TEXT, usd REAL, status TEXT, created REAL,
           decided REAL);
     """)
+    cols = {r[1] for r in store.db.execute("PRAGMA table_info(users)")}
+    for col in ("acct_hash", "acct_last4"):
+        if col not in cols:
+            store.db.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
+    store.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_acct ON users(acct_hash)")
     store.db.commit()
+    pepper_file = data_dir / "account_pepper"
+    if not pepper_file.exists():
+        pepper_file.write_bytes(secrets.token_bytes(32))
+        pepper_file.chmod(0o600)
+    pepper = pepper_file.read_bytes()
     signup_open = env.get("ABLIT_SIGNUP_OPEN", "0") == "1"
+    anon_signup = env.get("ABLIT_ANON_SIGNUP", "1") == "1"
+    created: dict[str, deque] = defaultdict(deque)
     secure_cookie = env.get("ABLIT_COOKIE_SECURE", "0") == "1"
     signup_credit = int(round(float(env.get("ABLIT_SIGNUP_CREDIT_USD", "0")) * MICRO))
     fails: dict[str, deque] = defaultdict(deque)
@@ -108,13 +130,13 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
     def current_user(bx_session: str | None = Cookie(default=None)) -> dict:
         if not bx_session:
             raise HTTPException(401, {"code": "not_logged_in"})
-        rows = store.q("SELECT u.id, u.email, u.credits_micro, u.active, u.created FROM sessions s "
+        rows = store.q("SELECT u.id, u.email, u.credits_micro, u.active, u.created, u.acct_last4 FROM sessions s "
                        "JOIN users u ON u.id = s.user_id WHERE s.token_sha256=? AND s.expires > ?",
                        (_sha(bx_session), time.time()))
         if not rows or not rows[0][3]:
             raise HTTPException(401, {"code": "not_logged_in"})
         r = rows[0]
-        return {"id": r[0], "email": r[1], "credits": r[2], "created": r[4]}
+        return {"id": r[0], "email": r[1], "credits": r[2], "created": r[4], "last4": r[5]}
 
     def csrf(x_bx_csrf: str | None = Header(default=None)):
         if x_bx_csrf != "1":
@@ -141,6 +163,13 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
             store.q("INSERT INTO ledger VALUES (?,?,?,?,?)", (time.time(), uid, "topup", credits, "abertura"))
         return uid
 
+    def acct_hash(number: str) -> str:
+        return hmac.new(pepper, number.encode(), hashlib.sha256).hexdigest()
+
+    def client_ip(request: Request) -> str:
+        fwd = request.headers.get("x-forwarded-for", "")
+        return fwd.split(",")[0].strip() or (request.client.host if request.client else "")
+
     def throttle(key: str) -> None:
         now = time.monotonic()
         w = fails[key]
@@ -152,7 +181,7 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
     # ------------------------------------------------------------- público
     @app.get("/public/info")
     def public_info():
-        return {"signup_open": signup_open, "terms_version": TERMS_VERSION}
+        return {"signup_open": signup_open, "anon_signup": anon_signup, "terms_version": TERMS_VERSION}
 
     @app.get("/public/models")
     def public_models():
@@ -170,13 +199,55 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
         start_session(response, uid)
         return {"id": uid}
 
+    @app.post("/account/create", dependencies=[Depends(csrf)], status_code=201)
+    def create_account(body: CreateAccountIn, request: Request, response: Response):
+        """Conta sem email: devolve o número uma única vez."""
+        if not anon_signup:
+            raise HTTPException(403, {"code": "signup_closed", "message": "cadastro fechado: peça acesso ao operador"})
+        if not (body.accept_terms and body.over_18):
+            raise HTTPException(422, {"code": "terms_required"})
+        now = time.monotonic()
+        for k, limit in ((client_ip(request), 10), ("*", 300)):  # por IP e no total, por hora
+            w = created[k]
+            while w and now - w[0] > 3600:
+                w.popleft()
+            if len(w) >= limit:
+                raise HTTPException(429, {"code": "too_many_accounts", "message": "muitas contas criadas; tente mais tarde"})
+        number = "".join(secrets.choice("0123456789") for _ in range(16))
+        uid = "usr_" + secrets.token_hex(6)
+        store.q("INSERT INTO users (id, email, credits_micro, terms_version, over_18, created, acct_hash, acct_last4) "
+                "VALUES (?,?,?,?,?,?,?,?)", (uid, None, signup_credit, TERMS_VERSION, 1, time.time(),
+                                             acct_hash(number), number[-4:]))
+        if signup_credit:
+            store.q("INSERT INTO ledger VALUES (?,?,?,?,?)", (time.time(), uid, "topup", signup_credit, "abertura"))
+        for k in (client_ip(request), "*"):
+            created[k].append(now)
+        start_session(response, uid)
+        return {"id": uid, "account": " ".join(number[i:i + 4] for i in range(0, 16, 4)),
+                "note": "anote o número: é a única forma de entrar e não dá para recuperar"}
+
     @app.post("/account/login", dependencies=[Depends(csrf)])
     def login(body: LoginIn, request: Request, response: Response):
+        if body.account is not None:
+            number = re.sub(r"\D", "", body.account)
+            tkey = f"acct|{client_ip(request)}"
+            throttle(tkey)
+            rows = store.q("SELECT id, active FROM users WHERE acct_hash=?", (acct_hash(number),)) \
+                if len(number) == 16 else []
+            if not rows or not rows[0][1]:
+                fails[tkey].append(time.monotonic())
+                raise HTTPException(401, {"code": "bad_account"})
+            fails.pop(tkey, None)
+            start_session(response, rows[0][0])
+            return {"id": rows[0][0]}
+        if not body.email or body.password is None:
+            raise HTTPException(422, {"code": "login_fields"})
         email = body.email.strip().lower()
-        tkey = f"{email}|{request.client.host if request.client else ''}"
+        tkey = f"{email}|{client_ip(request)}"
         throttle(tkey)
         rows = store.q("SELECT id, pw_hash, pw_salt, active FROM users WHERE email=?", (email,))
-        ok = bool(rows) and check_password(body.password, rows[0][1], rows[0][2]) and bool(rows[0][3])
+        ok = bool(rows) and bool(rows[0][1]) and check_password(body.password, rows[0][1], rows[0][2]) \
+            and bool(rows[0][3])
         if not ok:
             fails[tkey].append(time.monotonic())
             raise HTTPException(401, {"code": "bad_credentials"})
@@ -194,7 +265,7 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
     @app.get("/account/me")
     def me(user: dict = Depends(current_user)):
         return {"id": user["id"], "email": user["email"], "balance_usd": user["credits"] / MICRO,
-                "created": user["created"]}
+                "created": user["created"], "account_hint": f"•••• {user['last4']}" if user["last4"] else None}
 
     # ------------------------------------------------------------- chaves do cliente
     def own_key(user: dict, kid: str) -> None:
@@ -309,7 +380,7 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
                          (user["id"],))
         return {"requests": [{"id": r[0], "usd": r[1], "status": r[2], "created": r[3], "decided": r[4]} for r in rows],
                 "ledger": [{"ts": t, "kind": k, "usd": m / MICRO, "ref": ref} for t, k, m, ref in ledger],
-                "payment_provider": None}
+                "payment_provider": [m for m, on in pay.enabled().items() if on] or None}
 
     @app.post("/account/topups", dependencies=[Depends(csrf)], status_code=201)
     def request_topup(body: TopUpRequestIn, user: dict = Depends(current_user)):
@@ -330,7 +401,8 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
 
     @app.get("/admin/accounts", dependencies=adm)
     def admin_accounts():
-        rows = store.q("SELECT u.id, u.email, u.credits_micro, u.active, u.created, "
+        rows = store.q("SELECT u.id, COALESCE(u.email, '•••• ' || u.acct_last4), u.credits_micro, u.active, "
+                       "u.created, "
                        "(SELECT COUNT(*) FROM keys k WHERE k.owner_id=u.id AND k.active=1), "
                        "(SELECT COALESCE(SUM(cost_micro),0) FROM usage g WHERE g.owner_id=u.id) "
                        "FROM users u ORDER BY u.created DESC")
@@ -361,7 +433,7 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
 
     @app.get("/admin/topups", dependencies=adm)
     def admin_topups(status: Literal["pending", "credited", "rejected", "all"] = "pending"):
-        q = "SELECT t.id, t.user_id, u.email, t.usd, t.status, t.created, t.decided FROM topups t " \
+        q = "SELECT t.id, t.user_id, COALESCE(u.email, '•••• ' || u.acct_last4), t.usd, t.status, t.created, t.decided FROM topups t " \
             "JOIN users u ON u.id = t.user_id"
         rows = store.q(q + ("" if status == "all" else " WHERE t.status=?") + " ORDER BY t.created DESC",
                        () if status == "all" else (status,))
@@ -381,6 +453,10 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
         if decision == "credit":
             out["balance_usd"] = credit_user(rows[0][0], int(round(rows[0][1] * MICRO)), f"recarga {tid}")
         return out
+
+    from . import payments
+    pay = payments.mount(app, store=store, require_admin=require_admin, current_user=current_user, csrf=csrf,
+                         credit_user=credit_user, data_dir=data_dir, env=env)
 
     # ------------------------------------------------------------- site
     if WEB.is_dir():

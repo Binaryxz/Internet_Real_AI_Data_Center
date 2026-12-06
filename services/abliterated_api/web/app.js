@@ -57,7 +57,20 @@ const ERR = {
   floor_policy: "O piso não pode ser alterado.",
   already_decided: "Esse pedido já foi decidido.",
   csrf: "Pedido recusado (proteção CSRF).",
+  bad_account: "Número de conta não encontrado.",
+  too_many_accounts: "Muitas contas criadas agora. Tente de novo mais tarde.",
+  login_fields: "Informe o número da conta ou email e senha.",
+  method_disabled: "Essa forma de pagamento ainda não está ligada.",
+  price_unavailable: "Cotação indisponível agora. Tente em instantes.",
+  too_many_open_invoices: "Você já tem 5 faturas abertas. Pague ou espere vencerem.",
+  card_provider_error: "O provedor do cartão recusou criar o pagamento.",
+  invoice_not_found: "Fatura não encontrada.",
+  bad_xpub: "Chave pública Bitcoin inválida.",
+  bad_xmr_address: "Endereço Monero inválido.",
+  bad_view_key: "Chave de visualização inválida.",
 };
+const canSignup = () => S.info.anon_signup || S.info.signup_open;
+const who = (me) => me.email || `Conta ${me.account_hint || ""}`;
 
 let ADMIN = sessionStorage.getItem("ablit_admin") || "";
 async function api(path, { method = "GET", body, admin = false } = {}) {
@@ -181,6 +194,7 @@ const ROUTES = {
   admin: { area: "admin", nav: "admin", page: adminHome },
   "admin/contas": { area: "admin", nav: "admin/contas", page: adminAccounts },
   "admin/creditos": { area: "admin", nav: "admin/creditos", page: adminTopups },
+  "admin/pagamentos": { area: "admin", nav: "admin/pagamentos", page: adminPayments },
   "admin/chaves": { area: "admin", nav: "admin/chaves", page: adminKeys },
   "admin/politicas": { area: "admin", nav: "admin/politicas", page: adminPolicies },
   "admin/modelos": { area: "admin", nav: "admin/modelos", page: adminModels },
@@ -190,7 +204,7 @@ const NAV = {
   public: [["", "Início"], ["precos", "Modelos e preços"], ["docs", "Documentação"]],
   console: [["console", "Visão geral"], ["console/chaves", "Chaves"], ["console/uso", "Uso"], ["console/politicas", "Políticas"],
     ["console/playground", "Playground"], ["console/creditos", "Créditos"], ["docs", "Documentação"]],
-  admin: [["admin", "Visão geral"], ["admin/contas", "Contas"], ["admin/creditos", "Recargas"], ["admin/chaves", "Chaves diretas"],
+  admin: [["admin", "Visão geral"], ["admin/contas", "Contas"], ["admin/pagamentos", "Pagamentos"], ["admin/creditos", "Recargas"], ["admin/chaves", "Chaves diretas"],
     ["admin/politicas", "Políticas globais"], ["admin/modelos", "Modelos"], ["admin/uso", "Uso"]],
 };
 
@@ -238,11 +252,11 @@ function drawNav(area, current) {
   } else if (S.me) {
     const out = h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost bx-btn--plain", type: "button" }, "Sair");
     out.addEventListener("click", busy(out, async () => { await api("/account/logout", { method: "POST" }); S.me = null; location.hash = "#/"; }));
-    right.replaceChildren(h("span", { class: "st-who" }, `${S.me.email} · ${usd(S.me.balance_usd)}`),
+    right.replaceChildren(h("span", { class: "st-who" }, `${who(S.me)} · ${usd(S.me.balance_usd)}`),
       area === "public" ? h("a", { class: "bx-btn bx-btn--sm", href: "#/console" }, "Console") : out);
   } else {
     right.replaceChildren(h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost bx-btn--plain", href: "#/entrar" }, "Entrar"),
-      h("a", { class: "bx-btn bx-btn--sm", href: "#/criar-conta" }, S.info.signup_open ? "Criar conta" : "Pedir acesso"));
+      h("a", { class: "bx-btn bx-btn--sm", href: "#/criar-conta" }, canSignup() ? "Criar conta" : "Pedir acesso"));
   }
 }
 
@@ -265,7 +279,7 @@ const GIFS = [
 ];
 
 function pageHome() {
-  const open = S.info.signup_open;
+  const open = canSignup();
   return h("div", {},
     h("section", { class: "bx-deep st-hero" }, h("div", { class: "bx-wrap" },
       h("div", { class: "bx-hstack" }, h("span", { class: "bx-badge" }, "BINARY AI OS"), h("span", { class: "bx-badge" }, open ? "ACESSO ABERTO" : "ACESSO POR CONVITE")),
@@ -405,44 +419,77 @@ async function pageTerms() {
 
 function pageLogin() {
   if (S.me) { location.hash = "#/console"; return h("div"); }
-  const email = input({ type: "email", autocomplete: "username", required: true });
-  const pw = input({ type: "password", autocomplete: "current-password", required: true });
+  const after = () => { S.me = null; location.hash = "#/console"; };
+  const number = input({ inputmode: "numeric", autocomplete: "username", placeholder: "0000 0000 0000 0000", required: true, maxlength: 24 });
+  number.addEventListener("input", () => {
+    const d = number.value.replace(/\D/g, "").slice(0, 16);
+    number.value = d.replace(/(\d{4})(?=\d)/g, "$1 ");
+  });
   const go = h("button", { class: "bx-btn", type: "submit" }, "Entrar");
-  const form = h("form", { class: "st-form" }, field("Email", email), field("Senha", pw), h("div", {}, go));
+  const form = h("form", { class: "st-form" }, field("Número da conta", number), h("div", {}, go));
   form.addEventListener("submit", busy(go, async () => {
-    await api("/account/login", { method: "POST", body: { email: email.value, password: pw.value } });
-    S.me = null;
-    location.hash = "#/console";
+    await api("/account/login", { method: "POST", body: { account: number.value } });
+    after();
   }));
+  const email = input({ type: "email", autocomplete: "email", required: true });
+  const pw = input({ type: "password", autocomplete: "current-password", required: true });
+  const go2 = h("button", { class: "bx-btn bx-btn--ghost", type: "submit" }, "Entrar com email");
+  const form2 = h("form", { class: "st-form" }, field("Email", email), field("Senha", pw), h("div", {}, go2));
+  form2.addEventListener("submit", busy(go2, async () => {
+    await api("/account/login", { method: "POST", body: { email: email.value, password: pw.value } });
+    after();
+  }));
+  const other = h("details", { class: "bx-mt-6" }, h("summary", { class: "bx-small bx-link" }, "Tenho conta com email e senha"),
+    h("div", { class: "bx-mt-4" }, form2));
   return h("div", { class: "bx-wrap" }, h("div", { class: "st-auth st-card" },
     h("div", { class: "bx-eyebrow" }, "Console"), h("h1", { class: "bx-h2 bx-mt-4" }, "Entrar"),
-    h("div", { class: "bx-mt-6" }, form),
-    h("p", { class: "bx-small bx-muted bx-mt-5" }, "Sem conta? ", h("a", { class: "bx-link", href: "#/criar-conta" }, S.info.signup_open ? "Criar conta" : "Pedir acesso"))));
+    h("div", { class: "bx-mt-6" }, form), other,
+    h("p", { class: "bx-small bx-muted bx-mt-5" }, "Sem conta? ", h("a", { class: "bx-link", href: "#/criar-conta" }, canSignup() ? "Criar conta" : "Pedir acesso"))));
 }
 
 function pageSignup() {
-  if (S.me) { location.hash = "#/console"; return h("div"); }
-  if (!S.info.signup_open) {
+  if (S.me && !S.justCreated) { location.hash = "#/console"; return h("div"); }
+  if (S.justCreated) {
+    const n = S.justCreated;
+    const copy = btn("Copiar número", async () => { await navigator.clipboard.writeText(n.replace(/\s/g, "")); toast("Copiado."); }, "bx-btn--plain");
+    const done = h("a", { class: "bx-btn", href: "#/console", onclick: () => { S.justCreated = null; } }, "Anotei, abrir o console");
+    return h("div", { class: "bx-wrap" }, h("div", { class: "st-auth st-card" },
+      h("div", { class: "bx-eyebrow" }, "Conta criada"), h("h1", { class: "bx-h2 bx-mt-4" }, "Este é o seu número"),
+      h("div", { class: "st-account bx-mt-5" }, n),
+      h("div", { class: "st-banner bx-mt-5" }, "Anote ou guarde num gerenciador de senhas. É a única forma de entrar: não pedimos email, não guardamos o número e não dá para recuperar."),
+      h("div", { class: "st-ctas" }, copy, done)));
+  }
+  if (!canSignup()) {
     return h("div", { class: "bx-wrap" }, h("div", { class: "st-auth st-card" },
       h("div", { class: "bx-eyebrow" }, "Acesso por convite"), h("h1", { class: "bx-h2 bx-mt-4" }, "Cadastro fechado"),
       h("p", { class: "bx-prose bx-mt-5" }, "Nesta fase a API é privada. O operador cria a sua conta e envia o acesso. Se você já recebeu, é só entrar."),
       h("div", { class: "st-ctas" }, h("a", { class: "bx-btn", href: "#/entrar" }, "Entrar"))));
   }
-  const email = input({ type: "email", autocomplete: "username", required: true });
-  const pw = input({ type: "password", autocomplete: "new-password", minlength: 12, required: true });
   const terms = h("input", { type: "checkbox", id: "terms" });
   const adult = h("input", { type: "checkbox", id: "adult" });
-  const go = h("button", { class: "bx-btn", type: "submit" }, "Criar conta");
-  const form = h("form", { class: "st-form" }, field("Email", email), field("Senha (mínimo 12 caracteres)", pw),
-    h("label", { class: "st-check", for: "terms" }, terms, h("span", {}, "Li e aceito os ", h("a", { class: "bx-link", href: "#/termos" }, "termos de uso"), ".")),
-    h("label", { class: "st-check", for: "adult" }, adult, h("span", {}, "Tenho 18 anos ou mais.")), h("div", {}, go));
+  const checks = [h("label", { class: "st-check", for: "terms" }, terms, h("span", {}, "Li e aceito os ", h("a", { class: "bx-link", href: "#/termos" }, "termos de uso"), ".")),
+    h("label", { class: "st-check", for: "adult" }, adult, h("span", {}, "Tenho 18 anos ou mais."))];
+  const go = h("button", { class: "bx-btn", type: "submit" }, "Gerar número da conta");
+  const form = h("form", { class: "st-form" }, ...checks, h("div", {}, go));
   form.addEventListener("submit", busy(go, async () => {
+    if (S.info.anon_signup) {
+      const r = (await api("/account/create", { method: "POST", body: { accept_terms: terms.checked, over_18: adult.checked } })).data;
+      S.justCreated = r.account;
+      S.me = null;
+      render();
+      return;
+    }
     await api("/account/signup", { method: "POST", body: { email: email.value, password: pw.value, accept_terms: terms.checked, over_18: adult.checked } });
     S.me = null;
     location.hash = "#/console";
   }));
+  const email = input({ type: "email", autocomplete: "username", required: true });
+  const pw = input({ type: "password", autocomplete: "new-password", minlength: 12, required: true });
+  if (!S.info.anon_signup) form.prepend(field("Email", email), field("Senha (mínimo 12 caracteres)", pw));
   return h("div", { class: "bx-wrap" }, h("div", { class: "st-auth st-card" },
-    h("div", { class: "bx-eyebrow" }, "Nova conta"), h("h1", { class: "bx-h2 bx-mt-4" }, "Criar conta"), h("div", { class: "bx-mt-6" }, form)));
+    h("div", { class: "bx-eyebrow" }, "Nova conta"), h("h1", { class: "bx-h2 bx-mt-4" }, "Criar conta"),
+    S.info.anon_signup ? h("p", { class: "bx-prose bx-mt-4" }, "Sem email, sem senha, sem nome. Você recebe um número de 16 dígitos, que é a sua conta. Paga com cartão, Bitcoin ou Monero.") : null,
+    h("div", { class: "bx-mt-6" }, form)));
 }
 
 // ================================================================== console do cliente
@@ -687,33 +734,97 @@ async function pagePlayground() {
       h("div", { class: "st-card st-form" }, field("Chave", key), field("Modelo", model), field("Temperatura", temp), field("Máximo de tokens de saída", maxTok), field("Sistema", system))));
 }
 
+const INV_ST = { open: ["aguardando pagamento", "wait"], detected: ["recebido, confirmando", "wait"], paid: ["pago", "ok"],
+  partial: ["pago em parte", "wait"], expired: ["vencida", "bad"] };
+const METHOD_PT = { card: "Cartão", bitcoin: "Bitcoin", monero: "Monero" };
+
+function invoiceCard(inv) {
+  const copy = (label, v) => btn(label, async () => { await navigator.clipboard.writeText(v); toast("Copiado."); }, "bx-btn--plain");
+  const left = Math.max(0, Math.round((inv.expires - Date.now() / 1000) / 60));
+  const body = inv.method === "card"
+    ? [h("p", { class: "bx-prose" }, "Pagamento pelo Stripe. O crédito entra assim que o cartão for aprovado."),
+      inv.status === "open" && inv.url ? h("div", {}, h("a", { class: "bx-btn", href: inv.url }, "Pagar com cartão")) : null]
+    : [h("div", { class: "bx-eyebrow" }, `Envie exatamente`),
+      h("div", { class: "st-account" }, `${inv.amount} ${inv.coin}`),
+      h("div", { class: "bx-eyebrow bx-mt-4" }, `Para o endereço ${inv.coin}`),
+      h("div", { class: "st-secret" }, inv.address),
+      h("div", { class: "st-ctas" }, copy("Copiar endereço", inv.address), copy("Copiar valor", inv.amount),
+        h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: inv.uri }, "Abrir na carteira")),
+      h("p", { class: "bx-small bx-muted" }, inv.status === "open" || inv.status === "detected"
+        ? `Cotação travada por mais ${left} min. Endereço novo, só desta fatura. O crédito entra quando a rede confirmar.`
+        : "Valor que chegar depois do prazo entra pela cotação do momento."),
+      inv.pending ? h("p", { class: "bx-small" }, `Visto na rede, aguardando confirmação: ${inv.pending} ${inv.coin}`) : null];
+  return h("div", { class: "st-card bx-stack-v", id: "invoice" },
+    h("div", { class: "bx-hstack" }, h("h3", { class: "bx-h3" }, `Fatura ${usd(inv.usd)} · ${METHOD_PT[inv.method]}`), tag(...(INV_ST[inv.status] || [inv.status]))),
+    ...body,
+    inv.credited_usd ? h("p", { class: "bx-small" }, `Creditado: ${usd(inv.credited_usd)}`) : null);
+}
+
 async function pageCredits() {
-  const t = await get("/account/topups");
+  const [t, pay, invs] = await Promise.all([get("/account/topups"), get("/public/payments"), get("/account/invoices")]);
+  const methods = Object.entries(pay.methods).filter(([, on]) => on).map(([m]) => m);
   const amount = input({ type: "number", min: 5, max: 10000, step: 1, value: 25 });
-  const go = h("button", { class: "bx-btn", type: "submit" }, "Pedir recarga");
-  const form = h("form", { class: "st-form" },
-    h("div", { class: "bx-hstack" }, [10, 25, 100, 500].map((v) => h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost bx-btn--plain", type: "button", onclick: () => { amount.value = v; } }, usd(v, 0)))),
-    field("Valor em dólar (mínimo 5)", amount), h("div", {}, go));
-  form.addEventListener("submit", busy(go, async () => {
-    await api("/account/topups", { method: "POST", body: { usd: +amount.value } });
-    toast("Pedido enviado. O operador confirma o pagamento e credita.");
-    render();
-  }));
+  const presets = h("div", { class: "bx-hstack" }, [10, 25, 100, 500].map((v) => h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost bx-btn--plain", type: "button", onclick: () => { amount.value = v; } }, usd(v, 0))));
+  const slot = h("div");
+  const seq = renderSeq;
+  const show = (inv) => {
+    slot.replaceChildren(invoiceCard(inv));
+    if (["open", "detected"].includes(inv.status) && inv.method !== "card") {
+      setTimeout(async () => {
+        if (seq !== renderSeq || !document.getElementById("invoice")) return;
+        try { const now = await get(`/account/invoices/${inv.id}`); show(now); if (now.status === "paid") { await loadMe(); drawNav("console", "console/creditos"); toast("Pagamento confirmado. Saldo atualizado."); } } catch (e) { /* tenta de novo */ setTimeout(() => show(inv), 15000); }
+      }, 15000);
+    }
+  };
+  let payBox;
+  if (methods.length) {
+    const choice = select(methods.map((m) => [m, METHOD_PT[m]]), { value: methods[0] });
+    const go = h("button", { class: "bx-btn", type: "submit" }, "Gerar pagamento");
+    const form = h("form", { class: "st-form" }, presets, field("Valor em dólar (mínimo 5)", amount), field("Forma de pagamento", choice), h("div", {}, go));
+    form.addEventListener("submit", busy(go, async () => {
+      const inv = (await api("/account/invoices", { method: "POST", body: { method: choice.value, usd: +amount.value } })).data;
+      if (inv.method === "card" && inv.url) { location.href = inv.url; return; }
+      await render();
+      document.getElementById("invoice")?.scrollIntoView({ behavior: "smooth" });
+    }));
+    payBox = h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Recarregar"),
+      h("p", { class: "bx-small bx-muted" }, `${methods.map((m) => METHOD_PT[m]).join(", ")}. Cripto não pede nenhum dado seu.`),
+      h("div", { class: "bx-mt-4" }, form));
+  } else {
+    const go = h("button", { class: "bx-btn", type: "submit" }, "Pedir recarga");
+    const form = h("form", { class: "st-form" }, presets, field("Valor em dólar (mínimo 5)", amount), h("div", {}, go));
+    form.addEventListener("submit", busy(go, async () => {
+      await api("/account/topups", { method: "POST", body: { usd: +amount.value } });
+      toast("Pedido enviado. O operador confirma o pagamento e credita.");
+      render();
+    }));
+    payBox = h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Recarregar"),
+      h("div", { class: "st-banner" }, "Pagamento online ainda não está ligado. O pedido vai para o operador, que combina o pagamento com você e credita."),
+      h("div", { class: "bx-mt-4" }, form));
+  }
+  const openInv = invs.find((i) => ["open", "detected"].includes(i.status));
+  if (openInv) show(await get(`/account/invoices/${openInv.id}`));
   const ST = { pending: ["aguardando", "wait"], credited: ["creditado", "ok"], rejected: ["recusado", "bad"] };
   return wrap(
     pagehead("Console", "Créditos", "Pré-pago. Cada pedido desconta do saldo da conta, que é compartilhado por todas as suas chaves."),
     h("div", { class: "st-split" },
       h("div", { class: "st-card" }, h("div", { class: "bx-eyebrow" }, "Saldo"), h("div", { class: "bx-metric__value" }, usd(S.me.balance_usd)),
         h("div", { class: "bx-metric__caption" }, "Antes de cada pedido conferimos se o saldo cobre o pior caso (entrada + max_tokens).")),
-      h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Recarregar"),
-        h("div", { class: "st-banner" }, "Pagamento online ainda não está ligado. O pedido vai para o operador, que combina o pagamento com você e credita."),
-        h("div", { class: "bx-mt-4" }, form))),
-    h("h2", { class: "bx-h3 bx-mt-6" }, "Pedidos de recarga"),
+      payBox),
+    h("div", { class: "bx-mt-5" }, slot),
+    h("h2", { class: "bx-h3 bx-mt-6" }, "Faturas"),
     h("div", { class: "bx-mt-4" }, table([
-      { label: "Pedido", get: (r) => h("span", { class: "bx-hash" }, r.id) }, { label: "Valor", num: true, get: (r) => usd(r.usd) },
-      { label: "Status", get: (r) => tag(...(ST[r.status] || [r.status])) }, { label: "Criado", get: (r) => when(r.created) },
-      { label: "Decidido", get: (r) => when(r.decided) },
-    ], t.requests, "Nenhum pedido.")),
+      { label: "Fatura", get: (r) => h("a", { class: "bx-link bx-hash", href: "#/console/creditos", onclick: async (e) => { e.preventDefault(); show(await get(`/account/invoices/${r.id}`)); slot.scrollIntoView({ behavior: "smooth" }); } }, r.id) },
+      { label: "Forma", get: (r) => METHOD_PT[r.method] }, { label: "Valor", num: true, get: (r) => usd(r.usd) },
+      { label: "Em cripto", get: (r) => (r.coin ? `${r.amount} ${r.coin}` : "—") },
+      { label: "Status", get: (r) => tag(...(INV_ST[r.status] || [r.status])) }, { label: "Criada", get: (r) => when(r.created) },
+      { label: "Creditado", num: true, get: (r) => usd(r.credited_usd) },
+    ], invs, "Nenhuma fatura.")),
+    t.requests.length ? [h("h2", { class: "bx-h3 bx-mt-6" }, "Pedidos ao operador"),
+      h("div", { class: "bx-mt-4" }, table([
+        { label: "Pedido", get: (r) => h("span", { class: "bx-hash" }, r.id) }, { label: "Valor", num: true, get: (r) => usd(r.usd) },
+        { label: "Status", get: (r) => tag(...(ST[r.status] || [r.status])) }, { label: "Criado", get: (r) => when(r.created) },
+      ], t.requests))] : null,
     h("h2", { class: "bx-h3 bx-mt-6" }, "Extrato"),
     h("div", { class: "bx-mt-4" }, table([
       { label: "Quando", get: (r) => when(r.ts) }, { label: "Tipo", get: (r) => (r.kind === "topup" ? "crédito" : "uso") },
@@ -757,7 +868,7 @@ async function adminHome() {
       h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Servidor"),
         h("div", { class: "bx-hstack" }, tag(health.upstream ? "inferência configurada" : "sem inferência", health.upstream ? "ok" : "bad"),
           tag(health.judge ? "juiz ligado" : "juiz desligado (piso por regex)", health.judge ? "ok" : "wait"),
-          tag(S.info.signup_open ? "cadastro aberto" : "cadastro fechado", "deep")),
+          tag(canSignup() ? "cadastro aberto" : "cadastro fechado", "deep")),
         h("p", { class: "bx-small bx-muted" }, `Modelos disponíveis: ${health.models.join(", ") || "nenhum"}`),
         h("a", { class: "bx-link bx-small", href: "#/admin/modelos" }, "Ver modelos no servidor"))));
 }
@@ -825,7 +936,59 @@ async function adminTopups() {
   const rows = await A(`/admin/topups?status=${status}`);
   const pills = h("div", { class: "st-pill-nav" }, [["pending", "Pendentes"], ["credited", "Creditadas"], ["rejected", "Recusadas"], ["all", "Todas"]].map(([v, l]) =>
     h("a", { href: "#/admin/creditos", "aria-current": v === status ? "page" : null, onclick: (e) => { e.preventDefault(); sessionStorage.setItem("ablit_topst", v); render(); } }, l)));
-  return awrap("Recargas", "Sem provedor de pagamento ligado: o cliente pede, você confirma o pagamento por fora e credita aqui. Tudo entra no extrato.", pills, topupTable(rows));
+  return awrap("Recargas", "Pedidos manuais (quando nenhuma forma de pagamento está ligada): o cliente pede, você confirma o pagamento por fora e credita aqui. Tudo entra no extrato.", pills, topupTable(rows));
+}
+
+async function adminPayments() {
+  const [cfg, invs] = await Promise.all([A("/admin/payments"), A("/admin/invoices")]);
+  const on = (m) => tag(cfg.enabled[m] ? "ligado" : "desligado", cfg.enabled[m] ? "ok" : "wait");
+  const secret = (v) => input({ type: "password", autocomplete: "off", placeholder: v ? "configurado: deixe em branco para manter" : "" });
+  const f = {
+    stripe_secret: secret(cfg.stripe_secret), stripe_webhook_secret: secret(cfg.stripe_webhook_secret),
+    btc_xpub: input({ value: cfg.btc_xpub || "", placeholder: "zpub6r…", autocomplete: "off" }),
+    btc_confirmations: input({ type: "number", min: 0, max: 12, value: cfg.btc_confirmations ?? 1 }),
+    xmr_address: input({ value: cfg.xmr_address || "", placeholder: "4…", autocomplete: "off" }),
+    xmr_view_key: secret(cfg.xmr_view_key),
+    xmr_restore_height: input({ type: "number", min: 0, value: cfg.xmr_restore_height ?? "" }),
+    xmr_daemon: input({ value: cfg.xmr_daemon || "", placeholder: "xmr-node.cakewallet.com:18081" }),
+    xmr_confirmations: input({ type: "number", min: 0, max: 20, value: cfg.xmr_confirmations ?? 10 }),
+    public_url: input({ value: cfg.public_url || "", placeholder: BASE }),
+  };
+  const go = h("button", { class: "bx-btn", type: "submit" }, "Salvar");
+  const form = h("form", { class: "st-form" },
+    h("div", { class: "bx-hstack" }, h("h3", { class: "bx-h3" }, "Cartão (Stripe)"), on("card")),
+    h("div", { class: "st-form st-form--row" }, field("Chave secreta (sk_live_…)", f.stripe_secret), field("Segredo do webhook (whsec_…)", f.stripe_webhook_secret)),
+    h("p", { class: "bx-small bx-muted" }, `Webhook no Stripe: ${BASE}/payments/stripe/webhook, evento checkout.session.completed. Sem webhook, o crédito entra quando o cliente volta ou na conferência de fundo.`),
+    h("div", { class: "bx-hstack bx-mt-5" }, h("h3", { class: "bx-h3" }, "Bitcoin"), on("bitcoin")),
+    h("div", { class: "st-form st-form--row" }, field("zpub da carteira (BIP84, só pública)", f.btc_xpub), field("Confirmações", f.btc_confirmations)),
+    h("p", { class: "bx-small bx-muted" }, `Cada fatura usa um endereço novo (próximo índice: ${cfg.btc_next_index}). Aumente o gap limit da carteira (Sparrow/Electrum) para ver todos.`),
+    h("div", { class: "bx-hstack bx-mt-5" }, h("h3", { class: "bx-h3" }, "Monero"), on("monero"), tag(`carteira: ${cfg.monero_wallet.state}${cfg.monero_wallet.height ? ` · altura ${cfg.monero_wallet.height}` : ""}`)),
+    h("div", { class: "st-form st-form--row" }, field("Endereço principal", f.xmr_address), field("Chave privada de visualização", f.xmr_view_key)),
+    h("div", { class: "st-form st-form--row" }, field("Altura de restauração", f.xmr_restore_height), field("Nó remoto (host:porta)", f.xmr_daemon), field("Confirmações", f.xmr_confirmations)),
+    h("p", { class: "bx-small bx-muted" }, "Só visualização: o servidor vê o que entra, mas não consegue gastar. Use uma carteira só para recebimentos e a altura de quando ela foi criada."),
+    field("Endereço público do site (para a volta do Stripe)", f.public_url),
+    h("div", {}, go));
+  form.addEventListener("submit", busy(go, async () => {
+    const body = {};
+    for (const [k, el] of Object.entries(f)) {
+      if (el.type === "password" && !el.value) continue;
+      if (el.type === "number") { if (el.value !== "") body[k] = +el.value; continue; }
+      body[k] = el.value.trim();
+    }
+    await A("/admin/payments", { method: "POST", body });
+    toast("Pagamentos salvos.");
+    render();
+  }));
+  return awrap("Pagamentos", "As chaves ficam só no banco do servidor (volume persistente), nunca na spec pública da Flux. Daqui elas não voltam: a tela mostra só se estão configuradas.",
+    h("div", { class: "st-card" }, form),
+    h("h2", { class: "bx-h3 bx-mt-6" }, "Faturas"),
+    h("div", { class: "bx-mt-4" }, table([
+      { label: "Fatura", get: (r) => h("span", { class: "bx-hash" }, r.id) }, { label: "Conta", get: (r) => h("span", { class: "bx-hash" }, r.user_id) },
+      { label: "Forma", get: (r) => METHOD_PT[r.method] }, { label: "Valor", num: true, get: (r) => usd(r.usd) },
+      { label: "Em cripto", get: (r) => (r.coin ? `${r.amount} ${r.coin}` : "—") },
+      { label: "Status", get: (r) => tag(...(INV_ST[r.status] || [r.status])) }, { label: "Criada", get: (r) => when(r.created) },
+      { label: "Creditado", num: true, get: (r) => usd(r.credited_usd) },
+    ], invs, "Nenhuma fatura.")));
 }
 
 async function adminKeys() {

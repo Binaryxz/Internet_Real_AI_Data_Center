@@ -578,6 +578,6 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     from . import accounts
     accounts.mount(app, store=store, models=models, run_chat=run_chat, require_admin=require_admin,
                    load_key=load_key, policy_model=NewPolicy, patch_model=PolicyPatch,
-                   chat_model=ChatRequest, env=env)
+                   chat_model=ChatRequest, env=env, data_dir=data_dir)
     return app
 

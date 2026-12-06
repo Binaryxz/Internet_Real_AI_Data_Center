@@ -30,13 +30,23 @@ O mesmo servidor serve o site em `/` (pasta `web/`, design system Binary Tech Op
 |---|---|
 | Público | Início, Modelos e preços (com calculadora), Documentação (início rápido, autenticação, chat, messages, modelos, políticas, erros), Dados e privacidade, Termos, Entrar, Criar conta |
 | Console do cliente | Visão geral, Chaves, Uso, Políticas, Playground, Créditos |
-| Painel do operador (`#/admin`) | Visão geral, Contas, Recargas, Chaves diretas, Políticas globais, Modelos, Uso |
+| Painel do operador (`#/admin`) | Visão geral, Contas, Pagamentos, Recargas, Chaves diretas, Políticas globais, Modelos, Uso |
 
 Capturas em `docs/os/checkpoints/img/04-*.png`.
 
-**Contas.** Senha com scrypt e sessão em cookie httpOnly com SameSite=Strict. Toda rota que muda estado exige o header `x-bx-csrf: 1`. O login trava após 5 erros em 15 minutos. O cadastro fica **fechado** por padrão (`ABLIT_SIGNUP_OPEN=0`), e quem cria as contas é o operador. As chaves do cliente debitam o saldo da conta.
+**Conta sem email (como no Mullvad).** "Criar conta" gera um número de 16 dígitos e pronto: sem email, sem senha, sem nome. O número é mostrado uma vez; o servidor guarda só um HMAC dele (com um segredo que fica no volume), então não dá para recuperar. Entrar é digitar o número. Aberto por padrão (`ABLIT_ANON_SIGNUP=0` fecha), com limite de 10 contas por hora por IP e 300 no total.
 
-**Recarga.** Ainda não há provedor de pagamento: o cliente faz o pedido e o operador confirma o pagamento por fora e credita.
+**Contas com email.** Senha com scrypt e sessão em cookie httpOnly com SameSite=Strict. Toda rota que muda estado exige o header `x-bx-csrf: 1`. O login trava após 5 erros em 15 minutos. O cadastro fica **fechado** por padrão (`ABLIT_SIGNUP_OPEN=0`), e quem cria as contas é o operador. As chaves do cliente debitam o saldo da conta.
+
+**Pagamento** (`app/payments.py`). O operador liga cada forma em `#/admin/pagamentos`. As chaves ficam só no banco, no volume persistente; nunca em variável de ambiente (a spec da Flux é pública), e a API não devolve o valor delas.
+
+| Forma | Como funciona | O que o operador informa |
+|---|---|---|
+| Cartão | Stripe Checkout. Crédito pelo webhook assinado (`/payments/stripe/webhook`) ou ao consultar a fatura. | Chave secreta e, opcional, o segredo do webhook. |
+| Bitcoin | Endereço novo por fatura, derivado da zpub (BIP84, `m/0/i`); saldo conferido no mempool.space. O servidor não tem chave privada. | zpub da carteira e confirmações (padrão 1). |
+| Monero | `monero-wallet-rpc` (v0.18.5.4, sha256 fixado, baixado na primeira vez) com carteira só de visualização; um subendereço por fatura. Não consegue gastar. | Endereço principal, chave privada de visualização, altura de restauração, nó remoto e confirmações (padrão 10). |
+
+Cotação (CoinGecko, com Kraken de reserva) travada por 60 minutos. Pagamento parcial espera o prazo e entra proporcional; valor que chega depois do prazo entra pela cotação do momento. Uma rotina confere as faturas a cada minuto por até 72 horas, então o crédito entra mesmo com a página fechada. Sem nenhuma forma ligada, a recarga volta a ser um pedido que o operador credita à mão.
 
 **Playground.** Usa uma chave da própria conta, é cobrado como a API e não grava a conversa.
 
@@ -77,7 +87,10 @@ Todas as rotas `/admin` usam o header `x-admin-key`.
 | `ABLIT_ADMIN_KEY_SHA256` | Hash da chave admin; nunca a chave em si. |
 | `ABLIT_JUDGE_URL`, `ABLIT_JUDGE_MODEL`, `ABLIT_JUDGE_KEY` | Juiz das políticas (modelo com recusa). |
 | `ABLIT_DATA_DIR`, `ABLIT_MODELS_FILE` | Onde ficam os dados e a lista de modelos. |
-| `ABLIT_SIGNUP_OPEN` | `1` abre o cadastro público. O padrão é `0` (privado). |
+| `ABLIT_ANON_SIGNUP` | `0` fecha a criação de conta por número. O padrão é `1` (aberto). |
+| `ABLIT_SIGNUP_OPEN` | `1` abre o cadastro com email e senha. O padrão é `0`. |
+| `ABLIT_PAY_POLL` | `0` desliga a conferência de pagamentos em segundo plano. |
+| `ABLIT_MONERO_WALLET_RPC` | Caminho de um `monero-wallet-rpc` já instalado (senão é baixado). |
 | `ABLIT_SIGNUP_CREDIT_USD` | Crédito inicial de quem se cadastra. O padrão é 0. |
 | `ABLIT_COOKIE_SECURE` | `1` em produção, atrás de HTTPS. |
 
