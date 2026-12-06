@@ -2,8 +2,9 @@
 .venv
 **/__pycache__
 *.egg-info
-docs
+
 services
 tests
 data
 runtime
+docs

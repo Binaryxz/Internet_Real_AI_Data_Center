@@ -12,6 +12,7 @@ COPY models models
 COPY mcp mcp
 # o pacote instalado acha roles/blueprints pelo repositório: roda a partir do código copiado
 ENV PYTHONPATH=/srv BAIOS_DATA_DIR=/appdata BAIOS_HOST=0.0.0.0 BAIOS_PORT=8800
-USER app
 EXPOSE 8800
+COPY deploy/entrypoint.sh /entrypoint.sh
+ENTRYPOINT ["/entrypoint.sh"]
 CMD ["python", "-m", "uvicorn", "--factory", "binary_ai_os.api:create_app", "--host", "0.0.0.0", "--port", "8800", "--no-access-log"]

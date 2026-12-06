@@ -42,6 +42,12 @@ jobs:
           push: true
           provenance: true
           tags: ${{ env.IMAGE }}:${{ github.sha }}
+      - name: Imagem sobe e responde
+        working-directory: .
+        run: |
+          docker run -d --name api -p 8080:8080 "${IMAGE}@${{ steps.build.outputs.digest }}"
+          for i in $(seq 1 30); do curl -sf localhost:8080/health && break; sleep 2; done
+          curl -sf localhost:8080/health && curl -sf localhost:8080/ | grep -q "Abliterated" || { docker logs api; exit 1; }
       - name: Digest
         working-directory: .
         run: |

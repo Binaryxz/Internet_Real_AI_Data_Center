@@ -42,8 +42,7 @@ jobs:
         run: |
           docker run -d --name os -p 8800:8800 -e BAIOS_API_KEYS="ci:admin:chave-de-teste-ci-123" "${IMAGE}@${{ steps.build.outputs.digest }}"
           for i in $(seq 1 30); do curl -sf localhost:8800/os/health && break; sleep 2; done
-          curl -sf localhost:8800/os/health
-          docker logs os | tail -20
+          curl -sf localhost:8800/os/health || { docker logs os; exit 1; }
       - name: Digest
         run: |
           echo "repotag: ${IMAGE}@${{ steps.build.outputs.digest }}"
