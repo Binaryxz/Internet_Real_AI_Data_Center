@@ -7,7 +7,7 @@
     {
       "name": "api",
       "description": "gateway OpenAI/Anthropic compativel, creditos, politicas",
-      "repotag": "ghcr.io/binaryxz/baios-abliterated-api@sha256:02dd426d55a369c5a1d8a1ca226c8ae037bc6976f178fbd83eeab56516198eb3",
+      "repotag": "ghcr.io/binaryxz/baios-abliterated-api@sha256:86af91596ec4c911d67e9050e2b5bab63e5c2f70e4852da54609b2dbefdd75ca",
       "ports": [38080],
       "containerPorts": [8080],
       "domains": [""],
