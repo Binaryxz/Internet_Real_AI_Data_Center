@@ -1,8 +1,13 @@
-"""Uma porta só para as duas plataformas (o plano Starter do Orbit tem uma porta pública).
+"""Uma porta só para a plataforma (o plano do Orbit tem uma porta pública).
 
-- /console        → console do Binary AI OS (index)
-- /os/*, /ui/*    → Binary AI OS (API e arquivos do console)
-- todo o resto    → Binary AI OS · Abliterated (site, console do cliente, painel, /v1)
+O Binary AI OS é a plataforma principal; o Abliterated é um módulo debaixo dele.
+
+- /                         → console do Binary AI OS
+- /os/*, /ui/*              → Binary AI OS (API e arquivos do console)
+- /console                  → mesmo que / (endereço antigo)
+- /abliterated              → site e console do cliente do Abliterated
+- /v1, /account, /admin, /public, /static, /health, /messages …
+                            → API do Abliterated (caminhos que os SDKs já usam)
 """
 import sys
 from pathlib import Path
@@ -13,6 +18,8 @@ for p in (ROOT, ROOT / "services" / "abliterated_api"):
         sys.path.insert(0, str(p))
 
 OS_PREFIXES = ("/os/", "/ui/")
+OS_INDEX = ("/", "/console", "/console/")
+ABLIT_INDEX = ("/abliterated", "/abliterated/")
 
 
 def create_app():
@@ -25,10 +32,12 @@ def create_app():
         if scope["type"] == "lifespan":  # só o OS tem rotina de encerramento
             return await os_app(scope, receive, send)
         path = scope.get("path", "")
-        if path in ("/console", "/console/"):
+        if path in OS_INDEX:
             return await os_app(dict(scope, path="/", raw_path=b"/"), receive, send)
         if path.startswith(OS_PREFIXES) or path in ("/os", "/ui"):
             return await os_app(scope, receive, send)
+        if path in ABLIT_INDEX:
+            return await api_app(dict(scope, path="/", raw_path=b"/"), receive, send)
         return await api_app(scope, receive, send)
 
     return app

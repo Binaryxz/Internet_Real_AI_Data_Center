@@ -4,7 +4,7 @@
 
 Um time de IA de elite em um só sistema → aplicações prontas, testadas e no ar.
 
-Tudo é Binary AI OS. O **Abliterated** (`services/abliterated_api`) é o módulo de modelos do OS: a API de modelos obliterados, com site, console do cliente e painel do operador. No ar, os dois rodam juntos: o Abliterated em `/` e o console do OS em `/console`.
+O **Binary AI OS** é a plataforma principal. O **Abliterated** (`services/abliterated_api`) é um módulo debaixo dele: a API de modelos obliterados, com site, console do cliente e painel do operador. No ar, tudo roda numa porta só: o AI OS em `/` e o Abliterated em `/abliterated` (a API dele continua em `/v1`).
 
 | Console do Binary AI OS | Playground do Abliterated |
 |---|---|
