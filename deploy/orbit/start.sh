@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Orbit (Flux): sobe Ollama (só localhost), Binary AI OS (8800) e Binary Abliterated API (8080).
+# Orbit (Flux): sobe o Ollama (só localhost) e, numa porta só, o Binary AI OS (/console) e a Binary Abliterated API.
 # Os modelos são baixados em segundo plano na primeira subida e ficam no volume persistente.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -21,13 +21,11 @@ if [ "${BX_PULL:-1}" = "1" ]; then
     done ) > "$DATA/pull.log" 2>&1 &
 fi
 
-( cd "$ROOT" && BAIOS_DATA_DIR="$DATA/os" BAIOS_OLLAMA_URL=http://127.0.0.1:11434 PYTHONPATH="$ROOT" \
-    exec python -m uvicorn --factory binary_ai_os.api:create_app --host 0.0.0.0 --port "${OS_PORT:-8800}" --no-access-log ) &
-PIDS+=($!)
-
-cd "$ROOT/services/abliterated_api"
+cd "$ROOT"
+BAIOS_DATA_DIR="$DATA/os" BAIOS_OLLAMA_URL=http://127.0.0.1:11434 \
 ABLIT_DATA_DIR="$DATA/api" ABLIT_UPSTREAM_URL=http://127.0.0.1:11434/v1 \
-  python -m uvicorn --factory app.main:create_app --host 0.0.0.0 --port "${PORT:-8080}" --no-access-log &
+  python -m uvicorn --factory combined:create_app --app-dir "$ROOT/deploy/orbit" \
+    --host 0.0.0.0 --port "${PORT:-8080}" --no-access-log &
 PIDS+=($!)
 wait -n "${PIDS[@]}"
 echo "um dos processos parou; encerrando para o Orbit reiniciar"
