@@ -9,6 +9,9 @@ Como o Mullvad: a conta é só um número, e o crédito entra quando o pagamento
   (BIP84, m/0/i) e o saldo é conferido no mempool.space.
 - Monero: o servidor roda o monero-wallet-rpc com uma carteira só de visualização (endereço + chave
   privada de visualização), cria um subendereço por fatura e lê as entradas. Não consegue gastar.
+- Endereço fixo (sem xpub/chave de visualização): cada fatura pede um valor único (alguns satoshis
+  ou piconeros a mais), que identifica quem pagou. Bitcoin é conferido sozinho pelo valor exato no
+  mempool.space; Monero sem chave de visualização não dá para ver de fora, então o operador confirma.
 - Cartão: Stripe Checkout. O crédito entra pelo webhook assinado ou quando a fatura é consultada.
 - Cotação travada por 60 min. Valor recebido depois disso é creditado pela cotação do momento.
 """
@@ -41,6 +44,7 @@ COIN = {"bitcoin": "BTC", "monero": "XMR"}
 MONERO_VERSION = "v0.18.5.4"
 MONERO_TARBALL = f"monero-linux-x64-{MONERO_VERSION}.tar.bz2"
 MONERO_SHA256 = "ba2928962c101b609434bf8c1b43ad59ebe96c5525977284ca599d8bf0f02d10"
+BTC_ADDR = __import__("re").compile(r"^(bc1[02-9ac-hj-np-z]{11,87}|tb1[02-9ac-hj-np-z]{11,87}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$")
 DEFAULT_XMR_DAEMON = "xmr-node.cakewallet.com:18081"
 
 # ===================================================================== Bitcoin: derivação de endereços
@@ -277,6 +281,26 @@ class Mempool:
         return conf, pend
 
 
+    def find_exact(self, address: str, amount: int, since: float, min_conf: int, taken: set[str]) -> tuple[int, int, str | None]:
+        """Endereço fixo: procura uma saída com exatamente `amount` sats, vista depois de `since`."""
+        base = "https://mempool.space/api" if address.startswith("bc1") else "https://mempool.space/testnet4/api"
+        txs = self.http.get(f"{base}/address/{address}/txs", timeout=20)
+        txs.raise_for_status()
+        tip = int(self.http.get(f"{base}/blocks/tip/height", timeout=20).text)
+        for tx in txs.json():
+            if tx.get("txid") in taken:
+                continue
+            if not any(o.get("scriptpubkey_address") == address and o.get("value") == amount for o in tx.get("vout", [])):
+                continue
+            st = tx.get("status", {})
+            if st.get("confirmed") and st.get("block_time", since) < since - 900:
+                continue  # anterior à fatura
+            if st.get("confirmed") and tip - st.get("block_height", tip) + 1 >= min_conf:
+                return amount, 0, tx["txid"]
+            return 0, amount, tx["txid"]
+        return 0, 0, None
+
+
 class Stripe:
     API = "https://api.stripe.com/v1"
 
@@ -460,6 +484,7 @@ class PayConfigIn(BaseModel):
     stripe_secret: str | None = Field(default=None, max_length=300)
     stripe_webhook_secret: str | None = Field(default=None, max_length=300)
     btc_xpub: str | None = Field(default=None, max_length=200)
+    btc_address: str | None = Field(default=None, max_length=100)
     btc_confirmations: int | None = Field(default=None, ge=0, le=12)
     xmr_address: str | None = Field(default=None, max_length=120)
     xmr_view_key: str | None = Field(default=None, max_length=80)
@@ -467,6 +492,10 @@ class PayConfigIn(BaseModel):
     xmr_daemon: str | None = Field(default=None, max_length=200)
     xmr_confirmations: int | None = Field(default=None, ge=0, le=20)
     public_url: str | None = Field(default=None, max_length=200)
+
+
+class ManualCreditIn(BaseModel):
+    usd: float | None = Field(default=None, gt=0, le=10_000)
 
 
 SECRET_FIELDS = ("stripe_secret", "stripe_webhook_secret", "xmr_view_key")
@@ -486,6 +515,10 @@ class Payments:
               external_id TEXT, url TEXT, received INTEGER DEFAULT 0, pending INTEGER DEFAULT 0,
               credited_units INTEGER DEFAULT 0, credited_micro INTEGER DEFAULT 0, first_seen REAL, checked REAL);
         """)
+        cols = {r[1] for r in store.db.execute("PRAGMA table_info(invoices)")}
+        for col, typ in (("mode", "TEXT DEFAULT 'auto'"), ("txid", "TEXT")):
+            if col not in cols:
+                store.db.execute(f"ALTER TABLE invoices ADD COLUMN {col} {typ}")
         store.db.commit()
         self.wallet.configure(self.config())
 
@@ -500,8 +533,14 @@ class Payments:
                 btc_address(vals["btc_xpub"], 0)
             except ValueError as e:
                 raise HTTPException(422, {"code": "bad_xpub", "message": str(e)}) from None
+        if vals.get("btc_address") and not BTC_ADDR.match(vals["btc_address"].strip()):
+            raise HTTPException(422, {"code": "bad_btc_address", "message": "endereço Bitcoin inválido"})
         if vals.get("xmr_address") and not (vals["xmr_address"][0] in "48" and len(vals["xmr_address"]) == 95):
-            raise HTTPException(422, {"code": "bad_xmr_address", "message": "use o endereço principal (começa com 4)"})
+            raise HTTPException(422, {"code": "bad_xmr_address", "message": "endereço Monero inválido"})
+        xmr_addr = vals.get("xmr_address", self.config().get("xmr_address", ""))
+        if vals.get("xmr_view_key") and xmr_addr.startswith("8"):
+            raise HTTPException(422, {"code": "bad_xmr_address",
+                                      "message": "para conferir sozinho, use o endereço principal (começa com 4)"})
         if vals.get("xmr_view_key") and not (len(vals["xmr_view_key"]) == 64 and
                                              all(c in "0123456789abcdef" for c in vals["xmr_view_key"].lower())):
             raise HTTPException(422, {"code": "bad_view_key", "message": "a chave de visualização tem 64 hex"})
@@ -523,16 +562,22 @@ class Payments:
 
     def enabled(self) -> dict:
         c = self.config()
-        return {"card": bool(c.get("stripe_secret")), "bitcoin": bool(c.get("btc_xpub")),
-                "monero": bool(c.get("xmr_address") and c.get("xmr_view_key"))}
+        return {"card": bool(c.get("stripe_secret")), "bitcoin": bool(c.get("btc_xpub") or c.get("btc_address")),
+                "monero": bool(c.get("xmr_address"))}
+
+    def modes(self) -> dict:
+        c = self.config()
+        return {"bitcoin": "auto" if c.get("btc_xpub") else "static",
+                "monero": "auto" if c.get("xmr_view_key") and c.get("xmr_address", "").startswith("4") else "manual"}
 
     def public_config(self) -> dict:
         c = self.config()
         out = {k: ("configurado" if c.get(k) else None) for k in SECRET_FIELDS}
-        out.update({k: c.get(k) for k in ("btc_xpub", "btc_confirmations", "xmr_address", "xmr_restore_height",
+        out.update({k: c.get(k) for k in ("btc_xpub", "btc_address", "btc_confirmations", "xmr_address", "xmr_restore_height",
                                            "xmr_daemon", "xmr_confirmations", "public_url")})
         out["btc_next_index"] = int(c.get("btc_next_index", 0))
         out["enabled"] = self.enabled()
+        out["modes"] = self.modes()
         out["monero_wallet"] = self.wallet.status()
         return out
 
@@ -546,7 +591,7 @@ class Payments:
             raise HTTPException(429, {"code": "too_many_open_invoices"})
         iid, now, c = "inv_" + secrets.token_hex(6), time.time(), self.config()
         addr = url = ext = None
-        index, expected = None, 0
+        index, expected, mode = None, 0, "auto"
         if body.method == "card":
             base = (c.get("public_url") or base_url).rstrip("/")
             ext, url = self.stripe.create(c["stripe_secret"], body.usd, iid, f"{base}/abliterated#/console/creditos",
@@ -555,29 +600,47 @@ class Payments:
         else:
             price = self.prices.usd(body.method)
             expected = math.ceil(body.usd / price * SCALE[body.method])
+            mode = self.modes()[body.method]
             if body.method == "monero":
                 expected = math.ceil(expected / 10 ** 4) * 10 ** 4  # 8 casas
-                addr, index = self.wallet.new_address(iid)
-            else:
+                if mode == "auto":
+                    addr, index = self.wallet.new_address(iid)
+                else:
+                    addr, expected = c["xmr_address"], self._unique(c["xmr_address"], expected, 10 ** 4)
+            elif mode == "auto":
                 with self.lock:
                     index = int(self.config().get("btc_next_index", 0))
                     self.store.q("INSERT INTO pay_config VALUES ('btc_next_index', ?) "
                                  "ON CONFLICT(k) DO UPDATE SET v=excluded.v", (str(index + 1),))
                 addr = btc_address(c["btc_xpub"], index)
+            else:
+                addr = c["btc_address"].strip()
+                expected = self._unique(addr, expected, 1)
             expires = now + QUOTE_MIN * 60
         self.store.q("INSERT INTO invoices (id, user_id, method, usd, status, created, expires, address, addr_index, "
-                     "expected, external_id, url) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                     (iid, user_id, body.method, body.usd, "open", now, expires, addr, index, expected, ext, url))
+                     "expected, external_id, url, mode) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (iid, user_id, body.method, body.usd, "open", now, expires, addr, index, expected, ext, url, mode))
         return self.get(user_id, iid, refresh=False)
+
+    def _unique(self, address: str, base: int, step: int) -> int:
+        """Valor único entre as faturas ainda vigiadas deste endereço fixo: base + k·step, k de 1 a 9999."""
+        since = time.time() - WATCH_HOURS * 3600
+        used = {r[0] for r in self.store.q("SELECT expected FROM invoices WHERE address=? AND created > ?",
+                                           (address, since))}
+        for _ in range(200):
+            v = base + secrets.randbelow(9999) * step + step
+            if v not in used:
+                return v
+        raise HTTPException(503, {"code": "busy", "message": "muitas faturas abertas; tente em instantes"})
 
     def _row(self, where: str, args: tuple) -> list[dict]:
         cols = ("id", "user_id", "method", "usd", "status", "created", "expires", "address", "addr_index", "expected",
                 "external_id", "url", "received", "pending", "credited_units", "credited_micro", "first_seen",
-                "checked")
+                "checked", "mode", "txid")
         return [dict(zip(cols, r)) for r in self.store.q(f"SELECT {', '.join(cols)} FROM invoices {where}", args)]
 
     def view(self, inv: dict) -> dict:
-        out = {k: inv[k] for k in ("id", "method", "usd", "status", "created", "expires", "address", "url")}
+        out = {k: inv[k] for k in ("id", "method", "usd", "status", "created", "expires", "address", "url", "mode")}
         out["credited_usd"] = inv["credited_micro"] / MICRO
         if inv["method"] in SCALE:
             s, coin = SCALE[inv["method"]], COIN[inv["method"]]
@@ -619,7 +682,20 @@ class Payments:
                 elif now > inv["expires"]:
                     self.store.q("UPDATE invoices SET status='expired', checked=? WHERE id=?", (now, inv["id"]))
                 return
-            if inv["method"] == "bitcoin":
+            if inv["mode"] == "manual":  # o operador confirma; aqui só vence
+                if inv["status"] == "open" and now > inv["expires"]:
+                    self.store.q("UPDATE invoices SET status='expired', checked=? WHERE id=?", (now, inv["id"]))
+                return
+            if inv["method"] == "bitcoin" and inv["mode"] == "static":
+                taken = {r[0] for r in self.store.q("SELECT txid FROM invoices WHERE txid IS NOT NULL AND id<>?",
+                                                    (inv["id"],))}
+                conf, pend, txid = self.chain.find_exact(inv["address"], inv["expected"], inv["created"],
+                                                         int(c.get("btc_confirmations", 1)), taken)
+                if txid and txid != inv["txid"]:
+                    self.store.q("UPDATE invoices SET txid=? WHERE id=?", (txid, inv["id"]))
+                if not txid and inv["txid"]:  # já casado antes: mantém o que foi creditado
+                    conf, pend = inv["received"], 0
+            elif inv["method"] == "bitcoin":
                 conf, pend = self.chain.received(inv["address"], int(c.get("btc_confirmations", 1)))
             else:
                 conf, pend = self.wallet.received(inv["addr_index"], int(c.get("xmr_confirmations", 10)))
@@ -645,9 +721,24 @@ class Payments:
             self.store.q("UPDATE invoices SET status=?, received=?, pending=?, credited_micro=?, first_seen=?, "
                          "checked=? WHERE id=?", (status, conf, pend, credited_micro, first_seen, now, inv["id"]))
 
+    def manual_credit(self, iid: str, usd: float | None) -> dict:
+        with self.lock:
+            rows = self._row("WHERE id=?", (iid,))
+            if not rows:
+                raise HTTPException(404, {"code": "invoice_not_found"})
+            inv = rows[0]
+            if inv["status"] == "paid":
+                raise HTTPException(409, {"code": "already_decided"})
+            micro = int(round((usd if usd is not None else inv["usd"]) * MICRO))
+            self.store.q("UPDATE invoices SET status='paid', received=expected, credited_units=expected, "
+                         "credited_micro=credited_micro+?, checked=? WHERE id=?", (micro, time.time(), iid))
+            self.credit_user(inv["user_id"], micro, f"{COIN.get(inv['method'], inv['method'])} {iid} (operador)")
+        return self.view(self._row("WHERE id=?", (iid,))[0])
+
     def watch_list(self) -> list[dict]:
         since = time.time() - WATCH_HOURS * 3600
-        return self._row("WHERE created > ? AND NOT (method='card' AND status IN ('paid','expired'))", (since,))
+        return self._row("WHERE created > ? AND COALESCE(mode,'auto') <> 'manual' "
+                         "AND NOT (method='card' AND status IN ('paid','expired'))", (since,))
 
     def poll_once(self) -> None:
         for inv in self.watch_list():
@@ -712,6 +803,10 @@ def mount(app: FastAPI, *, store, require_admin, current_user, csrf, credit_user
     def admin_set_payments(body: PayConfigIn):
         pay.set_config(body)
         return pay.public_config()
+
+    @app.post("/admin/invoices/{iid}/credit", dependencies=adm)
+    def admin_credit_invoice(iid: str, body: ManualCreditIn | None = None):
+        return pay.manual_credit(iid, body.usd if body else None)
 
     @app.get("/admin/invoices", dependencies=adm)
     def admin_invoices():

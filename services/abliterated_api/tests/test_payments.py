@@ -266,3 +266,63 @@ def test_poller_credits_without_the_customer_page(c, pay):
     pay.chain.by[inv["address"]] = (50_000, 0)
     pay.poll_once()
     assert balance(c) == 25
+
+
+# ------------------------------------------------------------------ endereço fixo
+BTC_FIXED = "bc1qrkpn0u74d5dck299aneyuwylmftq8esqha9e87"
+XMR_SUB = "8" + "5" * 94
+
+
+class ExactChain(FakeChain):
+    def __init__(self):
+        super().__init__()
+        self.txs = []  # (txid, address, amount, confirmed)
+
+    def find_exact(self, address, amount, since, min_conf, taken):
+        for txid, a, v, ok in self.txs:
+            if a == address and v == amount and txid not in taken:
+                return (amount, 0, txid) if ok else (0, amount, txid)
+        return 0, 0, None
+
+
+@pytest.fixture
+def fixed(c):
+    p = c.app.state.payments
+    p.prices, p.chain, p.wallet = FakePrices(), ExactChain(), FakeWallet()
+    r = c.post("/admin/payments", headers=A, json={"btc_address": BTC_FIXED, "xmr_address": XMR_SUB})
+    assert r.status_code == 200, r.text
+    assert r.json()["modes"] == {"bitcoin": "static", "monero": "manual"}
+    return p
+
+
+def test_fixed_bitcoin_address_unique_amounts(c, fixed):
+    create(c)
+    a = c.post("/account/invoices", json={"method": "bitcoin", "usd": 25}, headers=CSRF).json()
+    b = c.post("/account/invoices", json={"method": "bitcoin", "usd": 25}, headers=CSRF).json()
+    assert a["address"] == b["address"] == BTC_FIXED and a["mode"] == "static"
+    sa, sb = round(float(a["amount"]) * 1e8), round(float(b["amount"]) * 1e8)
+    assert sa != sb and 50_000 < sa <= 60_000  # 0,0005 BTC + valor único
+    fixed.chain.txs.append(("tx_b", BTC_FIXED, sb, False))
+    assert c.get(f"/account/invoices/{b['id']}").json()["status"] == "detected"
+    assert c.get(f"/account/invoices/{a['id']}").json()["status"] == "open"  # valor de outra fatura não conta
+    fixed.chain.txs[0] = ("tx_b", BTC_FIXED, sb, True)
+    assert c.get(f"/account/invoices/{b['id']}").json()["status"] == "paid" and balance(c) == pytest.approx(25)
+
+
+def test_fixed_monero_is_confirmed_by_operator(c, fixed):
+    create(c)
+    inv = c.post("/account/invoices", json={"method": "monero", "usd": 50}, headers=CSRF).json()
+    assert inv["address"] == XMR_SUB and inv["mode"] == "manual" and float(inv["amount"]) > 0.25
+    assert c.get(f"/account/invoices/{inv['id']}").json()["status"] == "open" and balance(c) == 0
+    fixed.poll_once()
+    assert balance(c) == 0
+    r = c.post(f"/admin/invoices/{inv['id']}/credit", headers=A, json={})
+    assert r.status_code == 200 and r.json()["status"] == "paid" and balance(c) == 50
+    assert c.post(f"/admin/invoices/{inv['id']}/credit", headers=A, json={}).status_code == 409
+    assert c.post(f"/admin/invoices/{inv['id']}/credit", json={}).status_code == 401
+
+
+def test_view_key_needs_primary_address(c):
+    r = c.post("/admin/payments", headers=A, json={"xmr_address": XMR_SUB, "xmr_view_key": XMR_VIEW})
+    assert r.status_code == 422
+    assert c.post("/admin/payments", headers=A, json={"btc_address": "nao-e-endereco"}).status_code == 422

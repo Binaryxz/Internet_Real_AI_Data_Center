@@ -295,3 +295,13 @@ def test_admin_models_log(tmp_path, monkeypatch):
     assert c.get("/admin/models/log").status_code == 401
     r = c.get("/admin/models/log?lines=3", headers=A).json()
     assert r == {"models": ["pulling 50%", "pulling 100%", "pronto: a"], "ollama": None}
+
+
+def test_thinking_off_by_default_and_opt_in(tmp_path, up):
+    c = make(tmp_path, up)
+    _, auth = new_key(c)
+    assert chat(c, auth).status_code == 200
+    b = up.calls[-1]["body"]
+    assert b["enable_thinking"] is False and b["chat_template_kwargs"] == {"enable_thinking": False}
+    assert chat(c, auth, enable_thinking=True).status_code == 200
+    assert up.calls[-1]["body"]["enable_thinking"] is True

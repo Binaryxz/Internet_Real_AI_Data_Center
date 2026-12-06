@@ -66,6 +66,7 @@ const ERR = {
   card_provider_error: "O provedor do cartão recusou criar o pagamento.",
   invoice_not_found: "Fatura não encontrada.",
   bad_xpub: "Chave pública Bitcoin inválida.",
+  bad_btc_address: "Endereço Bitcoin inválido.",
   bad_xmr_address: "Endereço Monero inválido.",
   bad_view_key: "Chave de visualização inválida.",
 };
@@ -750,9 +751,13 @@ function invoiceCard(inv) {
       h("div", { class: "st-secret" }, inv.address),
       h("div", { class: "st-ctas" }, copy("Copiar endereço", inv.address), copy("Copiar valor", inv.amount),
         h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: inv.uri }, "Abrir na carteira")),
-      h("p", { class: "bx-small bx-muted" }, inv.status === "open" || inv.status === "detected"
-        ? `Cotação travada por mais ${left} min. Endereço novo, só desta fatura. O crédito entra quando a rede confirmar.`
-        : "Valor que chegar depois do prazo entra pela cotação do momento."),
+      h("p", { class: "bx-small bx-muted" }, inv.mode === "manual"
+        ? "Envie exatamente esse valor: as últimas casas identificam o seu pagamento. Depois de enviar, o operador confere e credita, normalmente em poucas horas."
+        : inv.mode === "static"
+          ? `Envie exatamente esse valor, numa transação só: as últimas casas identificam o seu pagamento. Cotação travada por mais ${left} min; o crédito entra sozinho quando a rede confirmar.`
+          : inv.status === "open" || inv.status === "detected"
+            ? `Cotação travada por mais ${left} min. Endereço novo, só desta fatura. O crédito entra quando a rede confirmar.`
+            : "Valor que chegar depois do prazo entra pela cotação do momento."),
       inv.pending ? h("p", { class: "bx-small" }, `Visto na rede, aguardando confirmação: ${inv.pending} ${inv.coin}`) : null];
   return h("div", { class: "st-card bx-stack-v", id: "invoice" },
     h("div", { class: "bx-hstack" }, h("h3", { class: "bx-h3" }, `Fatura ${usd(inv.usd)} · ${METHOD_PT[inv.method]}`), tag(...(INV_ST[inv.status] || [inv.status]))),
@@ -769,7 +774,7 @@ async function pageCredits() {
   const seq = renderSeq;
   const show = (inv) => {
     slot.replaceChildren(invoiceCard(inv));
-    if (["open", "detected"].includes(inv.status) && inv.method !== "card") {
+    if (["open", "detected"].includes(inv.status) && inv.method !== "card" && inv.mode !== "manual") {
       setTimeout(async () => {
         if (seq !== renderSeq || !document.getElementById("invoice")) return;
         try { const now = await get(`/account/invoices/${inv.id}`); show(now); if (now.status === "paid") { await loadMe(); drawNav("console", "console/creditos"); toast("Pagamento confirmado. Saldo atualizado."); } } catch (e) { /* tenta de novo */ setTimeout(() => show(inv), 15000); }
@@ -946,6 +951,7 @@ async function adminPayments() {
   const f = {
     stripe_secret: secret(cfg.stripe_secret), stripe_webhook_secret: secret(cfg.stripe_webhook_secret),
     btc_xpub: input({ value: cfg.btc_xpub || "", placeholder: "zpub6r…", autocomplete: "off" }),
+    btc_address: input({ value: cfg.btc_address || "", placeholder: "bc1q…", autocomplete: "off" }),
     btc_confirmations: input({ type: "number", min: 0, max: 12, value: cfg.btc_confirmations ?? 1 }),
     xmr_address: input({ value: cfg.xmr_address || "", placeholder: "4…", autocomplete: "off" }),
     xmr_view_key: secret(cfg.xmr_view_key),
@@ -960,12 +966,16 @@ async function adminPayments() {
     h("div", { class: "st-form st-form--row" }, field("Chave secreta (sk_live_…)", f.stripe_secret), field("Segredo do webhook (whsec_…)", f.stripe_webhook_secret)),
     h("p", { class: "bx-small bx-muted" }, `Webhook no Stripe: ${BASE}/payments/stripe/webhook, evento checkout.session.completed. Sem webhook, o crédito entra quando o cliente volta ou na conferência de fundo.`),
     h("div", { class: "bx-hstack bx-mt-5" }, h("h3", { class: "bx-h3" }, "Bitcoin"), on("bitcoin")),
-    h("div", { class: "st-form st-form--row" }, field("zpub da carteira (BIP84, só pública)", f.btc_xpub), field("Confirmações", f.btc_confirmations)),
-    h("p", { class: "bx-small bx-muted" }, `Cada fatura usa um endereço novo (próximo índice: ${cfg.btc_next_index}). Aumente o gap limit da carteira (Sparrow/Electrum) para ver todos.`),
+    h("div", { class: "st-form st-form--row" }, field("Endereço fixo", f.btc_address), field("ou zpub da carteira (BIP84, só pública)", f.btc_xpub), field("Confirmações", f.btc_confirmations)),
+    h("p", { class: "bx-small bx-muted" }, cfg.modes?.bitcoin === "auto"
+      ? `Com zpub: cada fatura usa um endereço novo (próximo índice: ${cfg.btc_next_index}). Aumente o gap limit da carteira (Sparrow/Electrum) para ver todos.`
+      : "Endereço fixo: cada fatura pede um valor único em satoshis, e o pagamento é reconhecido sozinho pelo valor exato. Com zpub, cada fatura ganha endereço próprio (mais privado)."),
     h("div", { class: "bx-hstack bx-mt-5" }, h("h3", { class: "bx-h3" }, "Monero"), on("monero"), tag(`carteira: ${cfg.monero_wallet.state}${cfg.monero_wallet.height ? ` · altura ${cfg.monero_wallet.height}` : ""}`)),
     h("div", { class: "st-form st-form--row" }, field("Endereço principal", f.xmr_address), field("Chave privada de visualização", f.xmr_view_key)),
     h("div", { class: "st-form st-form--row" }, field("Altura de restauração", f.xmr_restore_height), field("Nó remoto (host:porta)", f.xmr_daemon), field("Confirmações", f.xmr_confirmations)),
-    h("p", { class: "bx-small bx-muted" }, "Só visualização: o servidor vê o que entra, mas não consegue gastar. Use uma carteira só para recebimentos e a altura de quando ela foi criada."),
+    h("p", { class: "bx-small bx-muted" }, cfg.modes?.monero === "auto"
+      ? "Só visualização: o servidor vê o que entra, mas não consegue gastar."
+      : "Sem a chave de visualização, o servidor não vê os pagamentos: a fatura mostra o endereço e um valor único, e você confirma em Faturas (botão Creditar). Com o endereço principal (começa com 4) e a chave de visualização, o crédito entra sozinho e cada fatura ganha um subendereço."),
     field("Endereço público do site (para a volta do Stripe)", f.public_url),
     h("div", {}, go));
   form.addEventListener("submit", busy(go, async () => {
@@ -988,6 +998,12 @@ async function adminPayments() {
       { label: "Em cripto", get: (r) => (r.coin ? `${r.amount} ${r.coin}` : "—") },
       { label: "Status", get: (r) => tag(...(INV_ST[r.status] || [r.status])) }, { label: "Criada", get: (r) => when(r.created) },
       { label: "Creditado", num: true, get: (r) => usd(r.credited_usd) },
+      { label: "", get: (r) => (r.status !== "paid" && r.method !== "card" ? btn("Creditar", async () => {
+        if (!confirm(`Confirmar que ${r.amount} ${r.coin} chegaram e creditar ${usd(r.usd)}?`)) return;
+        await A(`/admin/invoices/${r.id}/credit`, { method: "POST", body: {} });
+        toast("Creditado.");
+        render();
+      }, "bx-btn--plain") : "") },
     ], invs, "Nenhuma fatura.")));
 }
 

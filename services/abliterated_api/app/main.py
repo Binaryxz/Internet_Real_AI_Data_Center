@@ -362,6 +362,11 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                    "messages": [{"role": msg.role, "content": message_text(msg.content)} for msg in req.messages]}
         extras = req.model_extra or {}
         payload.update({k: extras[k] for k in PASSTHROUGH if k in extras})
+        # Raciocínio desligado por padrão (em CPU ele come o max_tokens antes da resposta); o cliente liga com
+        # "enable_thinking": true. Vai nos dois formatos: colibri lê o campo direto, Ollama/vLLM o chat_template_kwargs.
+        think = bool(extras.get("enable_thinking", False))
+        payload["enable_thinking"] = think
+        payload["chat_template_kwargs"] = {**(extras.get("chat_template_kwargs") or {}), "enable_thinking": think}
         headers = {"authorization": f"Bearer {upstream_key}"} if upstream_key else {}
         try:
             r = client.post(f"{upstream_url}/chat/completions", json=payload, headers=headers)
