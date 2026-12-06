@@ -86,8 +86,14 @@ def test_sandbox_cancel_under_5s(tmp_path):
     assert res.cancelled and time.monotonic() - t0 < 5
 
 
+def test_sandbox_without_isolation_only_when_allowed(tmp_path):
+    sb = Sandbox(_net_isolation=False, allow_without_isolation=True)
+    res = sb.run(["true"], tmp_path)
+    assert res.ok and res.network_isolated is False and "net_isolated=False" in res.transcript()
+
+
 def test_sandbox_fails_closed_without_isolation(tmp_path):
-    sb = Sandbox(_net_isolation=False)
+    sb = Sandbox(_net_isolation=False, allow_without_isolation=False)
     with pytest.raises(SandboxUnavailable):
         sb.run(["true"], tmp_path)
     assert sb.run(["true"], tmp_path, network=True).ok
@@ -112,7 +118,7 @@ def test_no_template_fails_with_reason(fenv):
 
 
 def test_no_sandbox_fails_pipeline_with_reason(fenv):
-    fenv.factory.sandbox = Sandbox(_net_isolation=False)
+    fenv.factory.sandbox = Sandbox(_net_isolation=False, allow_without_isolation=False)
     p = fenv.orch.create(Idea(text="Gateway de LLMs com orçamento por time"), actor="h")
     p = fenv.factory.run(p.id)
     assert p.stage == Stage.FAILED and "sandbox" in p.failure_reason

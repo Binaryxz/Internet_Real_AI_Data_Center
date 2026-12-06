@@ -61,6 +61,10 @@ class Sandbox:
     mem_mb: int = 4096
     fsize_mb: int = 512
     python: str = sys.executable
+    # Sem unshare (ex.: container do Orbit/Flux), só roda se isto estiver ligado de propósito
+    # (BAIOS_SANDBOX_ALLOW_NO_NETNS=1); a evidência registra network_isolated=0.
+    allow_without_isolation: bool = field(
+        default_factory=lambda: os.environ.get("BAIOS_SANDBOX_ALLOW_NO_NETNS", "") == "1")
     _net_isolation: bool | None = field(default=None, repr=False)
 
     @property
@@ -102,9 +106,12 @@ class Sandbox:
         isolated = not network
         full = list(cmd)
         if isolated:
-            if not self.can_isolate_network:
+            if self.can_isolate_network:
+                full = ["unshare", "-rn", *full]
+            elif self.allow_without_isolation:
+                isolated = False  # liberado explicitamente; fica registrado no resultado
+            else:
                 raise SandboxUnavailable("isolamento de rede indisponível (unshare -rn); recusando executar")
-            full = ["unshare", "-rn", *full]
         t0 = time.monotonic()
         proc = subprocess.Popen(
             full, cwd=cwd, env=self.env(cwd, env), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
