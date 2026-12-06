@@ -122,8 +122,8 @@ class Runtime:
             subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", LLAMA_CPP[1], "--filter=blob:none",
                             "--sparse", LLAMA_CPP[0], str(dst)], check=True, timeout=900)
             subprocess.run(["git", "-C", str(dst), "sparse-checkout", "set", "gguf-py", "conversion"], check=False, timeout=300)
-            subprocess.run([self.python, "-m", "pip", "install", "-q", "--no-cache-dir", str(dst / "gguf-py")],
-                           check=True, timeout=1800)
+            subprocess.run([self.python, "-m", "pip", "install", "-q", "--no-cache-dir", str(dst / "gguf-py"),
+                            "mistral-common"], check=True, timeout=1800)  # o conversor importa mistral_common
 
 
 class CpuForja:
@@ -386,6 +386,7 @@ class CpuForja:
         self._stage(job, "registrar", "trabalhando", "registrando a IA nova")
         gguf = result.get("gguf")
         model = {"id": f"ia-{job.name}", "job": job.id, "base": self.base, "metrics": job.metrics,
+                 "system": job.data.get("system"),
                  "train_sha256": job.data.get("train_sha256"), "created_at": now(), "file": None}
         if gguf and Path(gguf).exists():
             p = Path(gguf)
