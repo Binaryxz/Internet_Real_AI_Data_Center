@@ -6,6 +6,24 @@ Um time de IA de elite em um só sistema → aplicações prontas, testadas e no
 
 O **Binary AI OS** é a plataforma principal. O **Abliterated** (`services/abliterated_api`) é um módulo debaixo dele: a API de modelos obliterados, com site, console do cliente e painel do operador. No ar, tudo roda numa porta só: o AI OS em `/` e o Abliterated em `/abliterated` (a API dele continua em `/v1`).
 
+### Polímata: construir conversando
+
+![Polímata construindo ao vivo](docs/os/img/gifs/polimata.gif)
+
+No console (`#/polimata` ou o botão **Nova ideia**), você escreve o pedido e acompanha o time trabalhando, como no Lovable:
+- o **Arquiteto** planeja;
+- o **Designer** e o **Dev** escrevem os arquivos na sua frente (o código aparece sendo digitado);
+- o **QA** roda as provas (HTML válido, arquivos referenciados, nada de rede externa, sem segredos, tamanho);
+- a **prévia** atualiza a cada versão.
+
+Depois é só seguir conversando ("muda para roxo", "adiciona depoimentos"). Cada pedido vira uma versão; dá para voltar a qualquer uma e publicar quando o QA aprova.
+
+Detalhes:
+- **Modelo.** Com modelo-cérebro configurado (`BAIOS_BRAIN_URL` + `BAIOS_BRAIN_MODEL`, ou a cadeia do catálogo), o Dev pede os arquivos ao modelo. Sem modelo, o time trabalha no **modo demonstração**: entende tipo de app (tarefas, agendamento, loja/cardápio, página), nome entre aspas, cores, tema e seções, e avisa quando não entendeu.
+- **Isolamento.** A prévia roda em sandbox de origem opaca (CSP `sandbox allow-scripts`, sem `allow-same-origin`, `connect-src 'none'`): o app gerado não lê a chave do console nem chama a rede.
+- **Kill switch.** O kill switch global também para o Polímata.
+- **API.** `POST /os/studio`, `POST /os/studio/{id}/messages`, `GET /os/studio/{id}`, `POST .../revert`, `POST|DELETE .../publish`; eventos ao vivo em `ws /os/studio/{id}/stream`.
+
 | Console do Binary AI OS | Playground do Abliterated |
 |---|---|
 | ![Console do OS](docs/os/img/gifs/os-console.gif) | ![Playground](docs/os/img/gifs/playground.gif) |

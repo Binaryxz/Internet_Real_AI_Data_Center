@@ -257,6 +257,7 @@ const CURL = (key = "bx_SUA_CHAVE", model = "binary-abliterated-flash") => `curl
   }'`;
 
 const GIFS = [
+  ["polimata.gif", "Polímata", "No Binary AI OS, você pede o app e vê o time construindo ao vivo: plano, código, provas e prévia."],
   ["playground.gif", "Playground", "Converse com o modelo usando uma chave sua, ajustando temperatura e limite de tokens."],
   ["chaves.gif", "Chaves e consumo", "Crie uma chave, copie uma única vez e acompanhe pedidos, tokens e custo por dia."],
   ["politicas.gif", "Políticas", "Crie regras por regex ou por juiz e escolha entre monitorar e bloquear."],
@@ -281,7 +282,7 @@ function pageHome() {
         ["03", "Zero retenção de conteúdo", "Guardamos só metadados de cobrança: modelo, tokens, custo, latência e status. Nem o texto, nem hash do texto."],
       ].map(([n, t, p]) => h("div", {}, h("div", { class: "bx-numbers__n" }, n), h("h4", {}, t), h("p", {}, p))))),
     h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
-      pagehead("Veja funcionando", "Do cadastro à primeira resposta", "Gravações reais da interface: o playground do console, as chaves com o consumo e o console de operação do Binary AI OS."),
+      pagehead("Veja funcionando", "Do cadastro à primeira resposta", "Gravações reais da interface: o Polímata construindo um app ao vivo, o playground, as chaves com o consumo e o console do Binary AI OS."),
       h("div", { class: "st-gifs" }, GIFS.map(([src, t, p]) => h("figure", { class: "st-gif" },
         h("img", { src: `/static/media/${src}`, alt: t, loading: "lazy", width: 960, height: 600 }),
         h("figcaption", {}, h("b", {}, t), h("span", { class: "bx-small bx-muted" }, p))))))),
