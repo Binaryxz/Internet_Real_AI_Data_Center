@@ -37,7 +37,7 @@ servers:
       ask_model: spend
 
   baios-abliterated:
-    label: Binary Abliterated API (modelos sem recusa)
+    label: Binary AI OS · Abliterated (modelos sem recusa)
     source: first_party
     transport: stdio
     command: [python, -m, binary_ai_os.mcp_servers, baios-abliterated]

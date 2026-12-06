@@ -1,6 +1,6 @@
-# Binary Abliterated API
+# Binary AI OS · Abliterated
 
-Modelos obliterados (sem recusa) atrás de uma API compatível com OpenAI e Anthropic. Inclui:
+Módulo de modelos do Binary AI OS: modelos obliterados (sem recusa) atrás de uma API compatível com OpenAI e Anthropic. Inclui:
 - créditos pré-pagos;
 - zero retenção de conteúdo;
 - policy gateway;
@@ -19,6 +19,10 @@ pytest
 ```
 
 ## Telas
+
+![Playground](web/media/playground.gif)
+
+As gravações ficam em `web/media/` e aparecem na página inicial (seção "Veja funcionando"). Para regravar: suba o app com um modelo falso, grave os quadros com Playwright e junte com ffmpeg (`fps 6`, 960 px, paleta de 96 cores).
 
 O mesmo servidor serve o site em `/` (pasta `web/`, design system Binary Tech Operations copiado de `binary_ai_os/ui/ds`; um teste garante que as cópias são iguais).
 

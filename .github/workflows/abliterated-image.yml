@@ -1,5 +1,5 @@
 name: abliterated-api-image
-# Testa, constrói e publica a imagem do gateway da Binary Abliterated API no ghcr.io.
+# Testa, constrói e publica a imagem do gateway da Binary AI OS · Abliterated no ghcr.io.
 # O digest publicado é o que entra no repotag da spec Flux (nunca uma tag móvel).
 on:
   push:

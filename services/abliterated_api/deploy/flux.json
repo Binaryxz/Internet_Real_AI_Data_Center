@@ -1,7 +1,7 @@
 {
   "version": 8,
   "name": "baiosablit",
-  "description": "Binary Abliterated API: gateway publico + Ollama CPU sem porta publica",
+  "description": "Binary AI OS · Abliterated: gateway publico + Ollama CPU sem porta publica",
   "instances": 1,
   "compose": [
     {

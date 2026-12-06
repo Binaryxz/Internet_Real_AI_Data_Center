@@ -215,7 +215,7 @@ def test_public_endpoints_and_site(c):
     assert {m["id"] for m in models} >= {"binary-abliterated-flash"}
     assert all("served" not in m for m in models)
     r = c.get("/")
-    assert r.status_code == 200 and "Binary Abliterated API" in r.text
+    assert r.status_code == 200 and "Binary AI OS · Abliterated" in r.text
     assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
     assert c.get("/static/app.js").status_code == 200
     assert c.get("/static/ds/components.css").status_code == 200

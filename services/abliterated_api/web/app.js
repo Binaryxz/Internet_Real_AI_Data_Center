@@ -1,5 +1,5 @@
 "use strict";
-// Binary Abliterated API — site público, console do cliente e painel do operador.
+// Binary AI OS · Abliterated — site público, console do cliente e painel do operador.
 // Só componentes do design system (bx-*) e complementos st-*. Texto vindo da API entra por textContent.
 
 // ------------------------------------------------------------------ util
@@ -215,7 +215,7 @@ async function render() {
     const node = route.area === "admin" && !ADMIN ? adminLogin() : await route.page(sub);
     if (seq !== renderSeq) return;
     view.replaceChildren(node);
-    document.title = `${$("#nav [aria-current=page]")?.textContent || "Início"} · Binary Abliterated API`;
+    document.title = `${$("#nav [aria-current=page]")?.textContent || "Início"} · Binary AI OS · Abliterated`;
     view.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   } catch (e) {
@@ -256,14 +256,21 @@ const CURL = (key = "bx_SUA_CHAVE", model = "binary-abliterated-flash") => `curl
     "max_tokens": 400
   }'`;
 
+const GIFS = [
+  ["playground.gif", "Playground", "Converse com o modelo usando uma chave sua, ajustando temperatura e limite de tokens."],
+  ["chaves.gif", "Chaves e consumo", "Crie uma chave, copie uma única vez e acompanhe pedidos, tokens e custo por dia."],
+  ["politicas.gif", "Políticas", "Crie regras por regex ou por juiz e escolha entre monitorar e bloquear."],
+  ["os-console.gif", "Console do Binary AI OS", "O sistema operacional da Binary: agentes, ferramentas, aprovações e auditoria."],
+];
+
 function pageHome() {
   const open = S.info.signup_open;
   return h("div", {},
     h("section", { class: "bx-deep st-hero" }, h("div", { class: "bx-wrap" },
-      h("span", { class: "bx-badge" }, open ? "ACESSO ABERTO" : "ACESSO POR CONVITE"),
+      h("div", { class: "bx-hstack" }, h("span", { class: "bx-badge" }, "BINARY AI OS"), h("span", { class: "bx-badge" }, open ? "ACESSO ABERTO" : "ACESSO POR CONVITE")),
       h("h1", { class: "bx-display bx-mt-5" }, "Modelos sem recusas, com as regras que você define."),
       h("div", { class: "st-split st-hero__row" }, h("div", {},
-        h("p", { class: "bx-prose" }, "API compatível com OpenAI e Anthropic para modelos obliterados hospedados pela Binary. Você paga pelo uso, liga as suas próprias políticas e o conteúdo dos pedidos não é guardado."),
+        h("p", { class: "bx-prose" }, "Abliterated é o módulo de modelos do Binary AI OS: uma API compatível com OpenAI e Anthropic para modelos obliterados hospedados pela Binary. Você paga pelo uso, liga as suas próprias políticas e o conteúdo dos pedidos não é guardado."),
         h("div", { class: "st-ctas" },
           h("a", { class: "bx-btn", href: S.me ? "#/console" : "#/criar-conta" }, S.me ? "Abrir o console" : open ? "Criar conta" : "Pedir acesso"),
           h("a", { class: "bx-btn bx-btn--ghost", href: "#/docs" }, "Ler a documentação"))),
@@ -273,6 +280,11 @@ function pageHome() {
         ["02", "Políticas suas", "Regras por regex ou por juiz, em modo monitorar ou bloquear, por projeto ou por pedido. Comece em rascunho e só aplique quando estiver seguro."],
         ["03", "Zero retenção de conteúdo", "Guardamos só metadados de cobrança: modelo, tokens, custo, latência e status. Nem o texto, nem hash do texto."],
       ].map(([n, t, p]) => h("div", {}, h("div", { class: "bx-numbers__n" }, n), h("h4", {}, t), h("p", {}, p))))),
+    h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
+      pagehead("Veja funcionando", "Do cadastro à primeira resposta", "Gravações reais da interface: o playground do console, as chaves com o consumo e o console de operação do Binary AI OS."),
+      h("div", { class: "st-gifs" }, GIFS.map(([src, t, p]) => h("figure", { class: "st-gif" },
+        h("img", { src: `/static/media/${src}`, alt: t, loading: "lazy", width: 960, height: 600 }),
+        h("figcaption", {}, h("b", {}, t), h("span", { class: "bx-small bx-muted" }, p))))))),
     h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
       pagehead("Modelos", "O que está no ar", "Pesos fixados por revisão, servidos em infraestrutura própria. Preço em dólar por milhão de tokens.",
         [h("a", { class: "bx-btn bx-btn--ghost", href: "#/precos" }, "Ver preços")]),

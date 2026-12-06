@@ -1,4 +1,4 @@
-# ADR 0006: Binary Abliterated API
+# ADR 0006: Binary AI OS · Abliterated
 
 Status: proposto · 2026-12-05
 

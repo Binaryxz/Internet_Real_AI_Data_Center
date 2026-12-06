@@ -2,7 +2,7 @@
 
     python -m binary_ai_os.mcp_servers baios-os           # pipelines, aprovações, evidências (via API do OS)
     python -m binary_ai_os.mcp_servers baios-models       # catálogo de modelos, spec Flux, pergunta ao modelo
-    python -m binary_ai_os.mcp_servers baios-abliterated  # Binary Abliterated API
+    python -m binary_ai_os.mcp_servers baios-abliterated  # Binary AI OS · Abliterated
 
 Cada servidor só expõe o que está no registro (`mcp/servers.yaml`); quem pode chamar o quê
 é decidido pelo portão (`binary_ai_os/mcp.py`) a partir do role.yaml de cada agente.
@@ -105,7 +105,7 @@ def abliterated_server(env: Mapping[str, str] | None = None, http_get: Http | No
                        http_post: Http | None = None) -> MCPServer:
     env = env if env is not None else os.environ
     base = env.get("ABLIT_URL", "").rstrip("/")
-    srv = MCPServer("baios-abliterated", instructions="Binary Abliterated API: modelos sem recusa, com créditos e piso de segurança.")
+    srv = MCPServer("baios-abliterated", instructions="Binary AI OS · Abliterated: modelos sem recusa, com créditos e piso de segurança.")
 
     def headers():
         return {"authorization": f"Bearer {env.get('ABLIT_KEY', '')}"}

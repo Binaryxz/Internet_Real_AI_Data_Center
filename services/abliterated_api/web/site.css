@@ -1,4 +1,4 @@
-/* Binary Abliterated API — complementos do design system (sem estilos inline: a CSP bloqueia). */
+/* Binary AI OS · Abliterated — complementos do design system (sem estilos inline: a CSP bloqueia). */
 .st-foot { display: flex; justify-content: space-between; gap: var(--bx-s5); flex-wrap: wrap; padding: 20px var(--bx-s7); }
 .st-hero { padding: var(--bx-s9) 0 var(--bx-s8); }
 .st-hero .bx-display { max-width: 860px; }
@@ -65,3 +65,9 @@
 .st-card--deep { background: var(--bx-deep-900); }
 .st-split > *, .st-side > *, .bx-item > * { min-width: 0; }
 @media (max-width: 900px) { .st-hero { padding: var(--bx-s7) 0; } .bx-topbar__right .st-who { display: none; } }
+
+/* demonstrações animadas */
+.st-gifs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: var(--bx-s6); }
+.st-gif { margin: 0; min-width: 0; }
+.st-gif img { display: block; width: 100%; height: auto; border: 1px solid var(--bx-line); border-radius: var(--bx-r-sm); background: var(--bx-sage-50); }
+.st-gif figcaption { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }

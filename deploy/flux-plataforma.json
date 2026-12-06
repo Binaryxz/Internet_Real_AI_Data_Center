@@ -1,7 +1,7 @@
 {
   "version": 8,
   "name": "binaryplat",
-  "description": "Binary AI OS + Binary Abliterated API + servidor de modelos (Ollama CPU, sem porta publica)",
+  "description": "Binary AI OS (console + Abliterated) + servidor de modelos (Ollama CPU, sem porta publica)",
   "instances": 1,
   "compose": [
     {
@@ -24,7 +24,7 @@
     },
     {
       "name": "api",
-      "description": "Binary Abliterated API: site, console, gateway OpenAI/Anthropic",
+      "description": "Binary AI OS · Abliterated: site, console, gateway OpenAI/Anthropic",
       "repotag": "ghcr.io/binaryxz/baios-abliterated-api@sha256:8ada5cb6a99d13eb9493b3471293c2f5a851bd79475625b2dc91815c3d28d17d",
       "ports": [38080],
       "containerPorts": [8080],

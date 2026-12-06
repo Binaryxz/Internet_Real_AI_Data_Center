@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Orbit (Flux): sobe o Ollama (só localhost) e, numa porta só, o Binary AI OS (/console) e a Binary Abliterated API.
+# Orbit (Flux): sobe o Ollama (só localhost) e, numa porta só, o console do Binary AI OS (/console) e o módulo Abliterated (/).
 # Os modelos são baixados em segundo plano na primeira subida e ficam no volume persistente.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

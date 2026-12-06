@@ -1,4 +1,4 @@
-"""Contas de cliente, console e painel do operador da Binary Abliterated API.
+"""Contas de cliente, console e painel do operador da Binary AI OS · Abliterated.
 
 - Conta: email + senha (scrypt). Sessão por cookie httpOnly, SameSite=Strict; rotas que mudam
   estado exigem também o header `x-bx-csrf: 1` (navegador não manda header próprio entre sites

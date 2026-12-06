@@ -2,7 +2,7 @@
 
 - /console        → console do Binary AI OS (index)
 - /os/*, /ui/*    → Binary AI OS (API e arquivos do console)
-- todo o resto    → Binary Abliterated API (site, console do cliente, painel, /v1)
+- todo o resto    → Binary AI OS · Abliterated (site, console do cliente, painel, /v1)
 """
 import sys
 from pathlib import Path

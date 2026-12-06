@@ -1,4 +1,4 @@
-"""Binary Abliterated API: modelos obliterados (sem recusas) atrás de uma API compatível com OpenAI e Anthropic.
+"""Binary AI OS · Abliterated: modelos obliterados (sem recusas) atrás de uma API compatível com OpenAI e Anthropic.
 
 O que tem:
 - `/v1/chat/completions`, `/v1/models` (OpenAI) e `/v1/messages` (Anthropic), sem streaming nesta versão.
@@ -43,7 +43,7 @@ MICRO = 1_000_000
 PASSTHROUGH = ("temperature", "top_p", "stop", "seed", "response_format", "tools", "tool_choice",
                "presence_penalty", "frequency_penalty")
 
-TERMS = """Binary Abliterated API: termos de uso (rascunho, revisar com jurídico antes de abrir ao público)
+TERMS = """Binary AI OS · Abliterated: termos de uso (rascunho, revisar com jurídico antes de abrir ao público)
 
 1. Uso só por maiores de 18 anos, para fins lícitos: pesquisa de segurança, red teaming,
    trust & safety, geração de dados sintéticos, escrita e pesquisa.
@@ -222,7 +222,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     windows: dict[str, deque] = defaultdict(deque)
     win_lock = threading.Lock()
 
-    app = FastAPI(title="Binary Abliterated API", version="0.1.0", docs_url=None, redoc_url=None)
+    app = FastAPI(title="Binary AI OS · Abliterated", version="0.1.0", docs_url=None, redoc_url=None)
     app.state.store = store
 
     # ------------------------------------------------------------- auth

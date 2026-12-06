@@ -4,6 +4,14 @@
 
 Um time de IA de elite em um só sistema → aplicações prontas, testadas e no ar.
 
+Tudo é Binary AI OS. O **Abliterated** (`services/abliterated_api`) é o módulo de modelos do OS: a API de modelos obliterados, com site, console do cliente e painel do operador. No ar, os dois rodam juntos: o Abliterated em `/` e o console do OS em `/console`.
+
+| Console do Binary AI OS | Playground do Abliterated |
+|---|---|
+| ![Console do OS](docs/os/img/gifs/os-console.gif) | ![Playground](docs/os/img/gifs/playground.gif) |
+| **Chaves e consumo** | **Políticas** |
+| ![Chaves e consumo](docs/os/img/gifs/chaves.gif) | ![Políticas](docs/os/img/gifs/politicas.gif) |
+
 ## O que existe hoje (Fases 1, 2 e 3)
 
 - **Polimata** (`binary_ai_os/polimata.py`): orquestrador determinístico em máquina de estados.
@@ -28,7 +36,7 @@ Um time de IA de elite em um só sistema → aplicações prontas, testadas e no
   - obliterados da huihui-ai com revisão fixada.
 
   Cada papel tem uma cadeia de fallback. Para os modelos que cabem, há spec e estimativa de custo no Flux.
-- **Binary Abliterated API** (`services/abliterated_api/`): API de modelos obliterados no estilo do abliteration.ai. Tem compatibilidade OpenAI e Anthropic, créditos, zero retenção, policy gateway e um piso fixo de segurança.
+- **Binary AI OS · Abliterated** (`services/abliterated_api/`): API de modelos obliterados no estilo do abliteration.ai. Tem compatibilidade OpenAI e Anthropic, créditos, zero retenção, policy gateway e um piso fixo de segurança.
 - **MCP por agente** (`mcp/servers.yaml` + `mcp:` em cada `role.yaml`):
   - um portão de política com auditoria;
   - config de cliente por papel;
