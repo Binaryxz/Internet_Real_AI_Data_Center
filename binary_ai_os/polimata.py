@@ -108,6 +108,7 @@ class Pipeline(BaseModel):
     paused: bool = False
     paused_reason: str = ""
     failure_reason: str = ""
+    iteration_of: str | None = None  # pipeline anterior quando o pedido é um ajuste
     history: list[Transition] = Field(default_factory=list)
     created_at: str
     updated_at: str
@@ -203,6 +204,10 @@ class Orchestrator:
     def unsubscribe(self, pid: str, q: asyncio.Queue) -> None:
         self._subscribers[pid] = [(lp, x) for lp, x in self._subscribers.get(pid, []) if x is not q]
 
+    def publish(self, pid: str, event: dict) -> None:
+        """Evento ao vivo de quem trabalha no pipeline (fábrica, agentes)."""
+        self._publish(pid, event)
+
     def _publish(self, pid: str, event: dict) -> None:
         for key in (pid, "*"):
             for loop, q in list(self._subscribers.get(key, [])):
@@ -212,7 +217,8 @@ class Orchestrator:
                     self.unsubscribe(key, q)
 
     # ------------------------------------------------------------- lifecycle
-    def create(self, idea: Idea, actor: str, title: str | None = None, budget: Budget | None = None) -> Pipeline:
+    def create(self, idea: Idea, actor: str, title: str | None = None, budget: Budget | None = None,
+               iteration_of: str | None = None) -> Pipeline:
         if self.global_killed:
             raise TransitionError(["kill switch global ativo: novos pipelines bloqueados"])
         now = _now()
@@ -221,6 +227,7 @@ class Orchestrator:
             title=title or (idea.text[:80] if idea.text else f"Ideia ({idea.modality})"),
             idea=idea,
             budget=budget or Budget(),
+            iteration_of=iteration_of,
             created_at=now,
             updated_at=now,
         )

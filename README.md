@@ -6,6 +6,22 @@ Um time de IA de elite em um só sistema → aplicações prontas, testadas e no
 
 O **Binary AI OS** é a plataforma principal. O **Abliterated** (`services/abliterated_api`) é um módulo debaixo dele: a API de modelos obliterados, com site, console do cliente e painel do operador. No ar, tudo roda numa porta só: o AI OS em `/` e o Abliterated em `/abliterated` (a API dele continua em `/v1`).
 
+### Polímata ao vivo
+
+![Polímata ao vivo](docs/os/img/gifs/polimata.gif)
+
+O Polímata continua sendo o orquestrador do pipeline: ideia → spec → app base → plano → montagem → provas → aprovação → no ar, com portões de evidência assinada, aprovação humana e kill switch. Em cima dele, o console ganhou a experiência de construir conversando (`#/polimata` ou o botão **Nova ideia**):
+- **Conversa:** você descreve a ideia (texto, ou anexo de áudio, imagem ou vídeo) e o Polímata narra cada etapa. A aprovação para publicar aparece na própria conversa.
+- **Time ao vivo:** os papéis executores (Polímata, Engenheiro de LLM, MLOps, QA e segurança) acendem quando estão trabalhando e mostram o que estão fazendo.
+- **Construção em tempo real:**
+  - os artefatos aparecem conforme são produzidos (spec, escolha do app base, plano, tarefas, relatórios);
+  - o terminal do sandbox transmite a saída dos testes e dos evals linha a linha;
+  - a aba Arquivos mostra o projeto montado;
+  - a aba Provas mostra cada teste e eval.
+- **Ajustes:** uma mensagem depois que o ciclo termina abre uma nova iteração do pipeline com o ajuste (`iteration_of`).
+
+API: `GET /os/pipelines/{id}/live` (diário), `GET /os/pipelines/{id}/files[/caminho]`, `POST /os/pipelines/{id}/messages`; eventos ao vivo no WebSocket `/os/stream/{id}` (`event: "live"`).
+
 | Console do Binary AI OS | Playground do Abliterated |
 |---|---|
 | ![Console do OS](docs/os/img/gifs/os-console.gif) | ![Playground](docs/os/img/gifs/playground.gif) |

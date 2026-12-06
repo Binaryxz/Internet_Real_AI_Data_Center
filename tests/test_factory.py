@@ -115,7 +115,9 @@ def test_no_sandbox_fails_pipeline_with_reason(fenv):
     fenv.factory.sandbox = Sandbox(_net_isolation=False)
     p = fenv.orch.create(Idea(text="Gateway de LLMs com orçamento por time"), actor="h")
     p = fenv.factory.run(p.id)
-    assert p.stage == Stage.FAILED and "sandbox" in p.failure_reason and "Polímata" in p.failure_reason
+    assert p.stage == Stage.FAILED and "sandbox" in p.failure_reason
+    ev = fenv.factory.live.events(p.id)
+    assert ev[-2]["type"] == "message" and ev[-2]["ok"] is False and ev[-1]["type"] == "run_done"
 
 
 # ---------------------------------------------------------------- ponta a ponta
@@ -149,6 +151,26 @@ def test_end_to_end_to_monitor(fenv, text, blueprint):
     dep = fenv.deployer.deployments[p.id]
     assert httpx.get(dep.url + "/health", timeout=5).json()["ok"] is True
     assert fenv.store.verify_audit_chain() == (True, None)
+
+
+def test_live_journal_narrates_the_team(fenv):
+    p = fenv.orch.create(Idea(text="Gateway de LLMs com orçamento por time"), actor="human:ana")
+    fenv.factory.run(p.id)
+    ev = fenv.factory.live.events(p.id)
+    types = {e["type"] for e in ev}
+    assert {"run_started", "step", "artifact", "report", "files", "log", "message", "run_done"} <= types
+    roles = {e["role"] for e in ev if e["type"] == "step" and e["state"] == "working"}
+    assert roles == {"llm_engineer", "polimata", "mlops", "qa_safety"}
+    spec = next(e for e in ev if e["type"] == "artifact" and e["kind"] == "spec")
+    assert spec["preview"].startswith("# spec.md") or "spec" in spec["preview"]
+    assert any(e["type"] == "log" and e["role"] == "llm_engineer" and "passed" in e["line"] for e in ev)
+    last = [e for e in ev if e["type"] == "message"][-1]
+    assert last["ask"] == "deploy_live" and "aprovação" in last["text"]
+    files = fenv.factory.workspace_files(p.id)
+    assert any(f["path"] == "app/pipeline.json" for f in files)
+    assert p.id in fenv.factory.workspace_file(p.id, "app/pipeline.json")
+    with pytest.raises(KeyError):
+        fenv.factory.workspace_file(p.id, "../../../etc/passwd")
 
 
 def test_injected_fault_triggers_rollback(fenv):

@@ -257,6 +257,7 @@ const CURL = (key = "bx_SUA_CHAVE", model = "binary-abliterated-flash") => `curl
   }'`;
 
 const GIFS = [
+  ["polimata.gif", "Polímata", "No Binary AI OS, a ideia vira app com o time trabalhando ao vivo: spec, testes, provas e aprovação."],
   ["playground.gif", "Playground", "Converse com o modelo usando uma chave sua, ajustando temperatura e limite de tokens."],
   ["chaves.gif", "Chaves e consumo", "Crie uma chave, copie uma única vez e acompanhe pedidos, tokens e custo por dia."],
   ["politicas.gif", "Políticas", "Crie regras por regex ou por juiz e escolha entre monitorar e bloquear."],

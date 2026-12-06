@@ -15,7 +15,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import NAME, __version__, catalog
 from .artifacts import ArtifactStore
@@ -103,6 +103,10 @@ class McpCheckIn(BaseModel):
     tool: str
     pipeline_id: str | None = None
     approval_id: str | None = None
+
+
+class MessageIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
 
 
 class FluxModelsIn(BaseModel):
@@ -234,6 +238,8 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
             pl = orch.create(idea, actor=p.name)
         except TransitionError as e:
             raise conflict(e) from None
+        factory.live.emit(pl.id, "message", role="user", text=idea.text or f"(ideia em {idea.modality})",
+                          by=p.name, attachment=idea.artifact.name if idea.artifact else None)
         return {"idea_id": pl.id, "pipeline": pl.model_dump(mode="json")}
 
     # ---------------------------------------------------------- pipelines
@@ -290,6 +296,19 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
         factory.deployer.stop(pid)
         return out
 
+    def start_run(pid: str, actor: str, inject_fault: bool = False) -> None:
+        async def work():
+            try:
+                await asyncio.to_thread(factory.run, pid, inject_fault)
+            except FactoryError as e:
+                store.audit("polimata", "factory_error", pid, {"error": str(e)})
+
+        try:
+            orch.spawn(pid, work())
+        except TransitionError as e:
+            raise conflict(e) from None
+        store.audit(actor, "factory_run", pid, {"inject_fault": inject_fault})
+
     @app.post("/os/pipelines/{pid}/run", status_code=202)
     async def run(pid: str, body: RunIn = RunIn(), p: Principal = Depends(operator)):
         pl = get_pipeline(pid)
@@ -299,19 +318,63 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
             raise HTTPException(409, {"problems": ["já em execução"]})
         if body.inject_fault and ROLE_RANK[p.role] < ROLE_RANK["admin"]:
             raise HTTPException(403, "injeção de falha requer admin")
-
-        async def work():
-            try:
-                await asyncio.to_thread(factory.run, pid, body.inject_fault)
-            except FactoryError as e:
-                store.audit("polimata", "factory_error", pid, {"error": str(e)})
-
-        try:
-            orch.spawn(pid, work())
-        except TransitionError as e:
-            raise conflict(e) from None
-        store.audit(p.name, "factory_run", pid, {"inject_fault": body.inject_fault})
+        start_run(pid, p.name, body.inject_fault)
         return {"accepted": True, "pipeline_id": pid}
+
+    # ------------------------------------------------- Polímata ao vivo
+    @app.get("/os/pipelines/{pid}/live")
+    def live(pid: str, _: Principal = Depends(viewer)):
+        get_pipeline(pid)
+        nxt = [d["id"] for d in _iterations(pid)]
+        return {"events": factory.live.events(pid), "running": pid in factory.running, "next": nxt}
+
+    @app.get("/os/pipelines/{pid}/files")
+    def files(pid: str, _: Principal = Depends(viewer)):
+        get_pipeline(pid)
+        return factory.workspace_files(pid)
+
+    @app.get("/os/pipelines/{pid}/files/{path:path}")
+    def file(pid: str, path: str, _: Principal = Depends(viewer)):
+        get_pipeline(pid)
+        try:
+            return {"path": path, "text": factory.workspace_file(pid, path)}
+        except KeyError:
+            raise HTTPException(404, "arquivo não encontrado") from None
+        except ValueError as e:
+            raise HTTPException(413, str(e)) from None
+
+    @app.post("/os/pipelines/{pid}/messages", status_code=202)
+    async def message(pid: str, body: MessageIn, p: Principal = Depends(operator)):
+        """Conversa com o Polímata. Num pipeline encerrado, o pedido abre uma nova iteração."""
+        pl = get_pipeline(pid)
+        text = body.text.strip()
+        factory.live.emit(pid, "message", role="user", text=text, by=p.name)
+        if pl.terminal or pl.stage.value == "MONITOR":
+            base = pl.idea.text or pl.title
+            idea = Idea(modality=pl.idea.modality, text=f"{base}\n\nAjuste pedido: {text}", artifact=pl.idea.artifact)
+            n = 2 + sum(1 for _ in _iterations(pid))
+            try:
+                new = orch.create(idea, actor=p.name, title=f"{pl.title.split(' · iteração')[0]} · iteração {n}"[:80],
+                                  iteration_of=pid)
+            except TransitionError as e:
+                raise conflict(e) from None
+            factory.live.emit(new.id, "message", role="user", text=text, by=p.name, iteration_of=pid)
+            factory.live.say(pid, f"Abri a iteração {n} com o seu ajuste.", next_pipeline=new.id)
+            start_run(new.id, p.name)
+            return {"pipeline_id": new.id, "iteration": True}
+        stage = pl.stage.value.lower()
+        if pid in factory.running:
+            factory.live.say(pid, f"Anotado. O time está em {stage}; o ajuste entra quando este ciclo terminar "
+                                  "(mande de novo ao final e eu abro uma iteração).")
+        else:
+            factory.live.say(pid, "Anotado. Este ciclo ainda não terminou: use os botões de aprovação ou "
+                                  "execução, ou mande o ajuste ao final para abrir uma iteração.")
+        return {"pipeline_id": pid, "iteration": False}
+
+    def _iterations(pid: str):
+        for d in store.list_pipelines():
+            if d.get("iteration_of") == pid:
+                yield d
 
     @app.get("/os/approvals")
     def approvals(status: str = "pending", _: Principal = Depends(viewer)):

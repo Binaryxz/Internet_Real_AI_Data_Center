@@ -96,7 +96,9 @@ class Sandbox:
         network: bool = False,
         env: dict[str, str] | None = None,
         cancel: threading.Event | None = None,
+        on_output=None,
     ) -> RunResult:
+        """on_output(stream, line): chamado a cada linha, para transmitir ao vivo."""
         isolated = not network
         full = list(cmd)
         if isolated:
@@ -112,12 +114,17 @@ class Sandbox:
         out_chunks: list[str] = []
         err_chunks: list[str] = []
 
-        def drain(stream, sink):
+        def drain(stream, sink, name):
             for line in stream:
                 sink.append(line)
+                if on_output is not None:
+                    try:
+                        on_output(name, line.rstrip("\n"))
+                    except Exception:  # noqa: BLE001 - quem assiste não derruba a execução
+                        pass
 
-        readers = [threading.Thread(target=drain, args=(proc.stdout, out_chunks), daemon=True),
-                   threading.Thread(target=drain, args=(proc.stderr, err_chunks), daemon=True)]
+        readers = [threading.Thread(target=drain, args=(proc.stdout, out_chunks, "stdout"), daemon=True),
+                   threading.Thread(target=drain, args=(proc.stderr, err_chunks, "stderr"), daemon=True)]
         for r in readers:
             r.start()
         while proc.poll() is None:
