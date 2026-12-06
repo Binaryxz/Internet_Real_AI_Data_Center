@@ -111,6 +111,13 @@ def test_no_template_fails_with_reason(fenv):
     assert p.stage == Stage.FAILED and "nenhum app base" in p.failure_reason
 
 
+def test_no_sandbox_fails_pipeline_with_reason(fenv):
+    fenv.factory.sandbox = Sandbox(_net_isolation=False)
+    p = fenv.orch.create(Idea(text="Gateway de LLMs com orçamento por time"), actor="h")
+    p = fenv.factory.run(p.id)
+    assert p.stage == Stage.FAILED and "sandbox" in p.failure_reason and "Polímata" in p.failure_reason
+
+
 # ---------------------------------------------------------------- ponta a ponta
 @pytest.mark.parametrize("text, blueprint", [
     ("Gateway de LLMs com orçamento por time", "llm_gateway"),

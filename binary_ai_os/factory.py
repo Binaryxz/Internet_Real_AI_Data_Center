@@ -26,7 +26,7 @@ from .crypto import Signer, canonical_json, sha256_bytes
 from .deploy import LocalDeployer, flux_spec
 from .evidence import Cost, EvidenceBundle, Report
 from .registry import Registry
-from .sandbox import RunResult, Sandbox
+from .sandbox import RunResult, Sandbox, SandboxUnavailable
 
 EXECUTOR_ROLES = ("polimata", "llm_engineer", "mlops", "qa_safety")
 
@@ -296,9 +296,12 @@ class Factory:
                 role = STAGE_OWNER[p.stage]
                 try:
                     bundle = self.STEPS[p.stage](self, p, ctx)
-                except FactoryError as e:
+                except (FactoryError, SandboxUnavailable) as e:
                     if not ctx.cancel.is_set() and not self.orch.get(pid).terminal:
-                        self.orch.fail(pid, str(e), actor=f"agent:{role}")
+                        msg = str(e) if isinstance(e, FactoryError) else (
+                            f"{e}. Este servidor não permite o sandbox sem rede; rode o pipeline completo numa "
+                            "máquina com unshare, ou use o Polímata, que não executa código no servidor.")
+                        self.orch.fail(pid, msg, actor=f"agent:{role}")
                     break
                 if bundle is None:  # rollback já feito
                     break
