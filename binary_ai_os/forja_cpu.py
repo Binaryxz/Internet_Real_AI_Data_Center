@@ -21,8 +21,10 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import threading
 import unicodedata
+import urllib.request
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -122,16 +124,46 @@ class Runtime:
         if self._convert is None and self.convert is None:
             log(f"baixando o conversor GGUF do llama.cpp ({LLAMA_CPP[1]})")
             dst = self.root / "llama.cpp"
-            if dst.exists():  # sobra de uma tentativa interrompida: o git não clona por cima
+            if dst.exists():  # sobra de uma tentativa interrompida
                 shutil.rmtree(dst, ignore_errors=True)
-            _run(["git", "clone", "-q", "--depth", "1", "--branch", LLAMA_CPP[1], "--filter=blob:none",
-                  "--sparse", LLAMA_CPP[0], str(dst)], 900)
-            subprocess.run(["git", "-C", str(dst), "sparse-checkout", "set", "gguf-py", "conversion"],
-                           capture_output=True, timeout=300)
+            try:
+                _fetch_llama_cpp(dst)
+            except Exception as e:  # sem acesso ao codeload: clone raso comum, sem sparse nem filtro
+                log(f"tarball do llama.cpp falhou ({type(e).__name__}: {e}); tentando git clone")
+                shutil.rmtree(dst, ignore_errors=True)
+                _run(["git", "clone", "-q", "--depth", "1", "--branch", LLAMA_CPP[1], LLAMA_CPP[0], str(dst)], 1800)
             if self.convert is None:
-                raise RuntimeError("o llama.cpp baixou sem convert_hf_to_gguf.py")
+                got = sorted(p.name for p in dst.iterdir())[:12] if dst.exists() else []
+                raise RuntimeError(f"o llama.cpp baixou sem convert_hf_to_gguf.py (veio: {got})")
             _run([self.python, "-m", "pip", "--isolated", "install", "-q", "--no-cache-dir", str(dst / "gguf-py"),
                   "mistral-common"], 1800)  # o conversor importa mistral_common
+
+
+def _fetch_llama_cpp(dst: Path) -> None:
+    """Baixa o tarball da tag e extrai só o conversor, gguf-py e conversion/ (sem git: no nó o clone esparso vinha vazio)."""
+    url = f"https://codeload.github.com/ggml-org/llama.cpp/tar.gz/refs/tags/{LLAMA_CPP[1]}"
+    keep = ("convert_hf_to_gguf.py", "gguf-py/", "conversion/")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.name + ".tar.gz")
+    with urllib.request.urlopen(url, timeout=300) as r, open(tmp, "wb") as f:
+        shutil.copyfileobj(r, f)
+    try:
+        with tarfile.open(tmp, "r:gz") as tar:
+            for m in tar.getmembers():
+                rel = m.name.split("/", 1)[1] if "/" in m.name else ""
+                if not rel or not rel.startswith(keep) or not (m.isfile() or m.isdir()):
+                    continue
+                out = (dst / rel).resolve()
+                if not str(out).startswith(str(dst.resolve()) + os.sep):
+                    continue  # caminho fora da pasta: ignora
+                if m.isdir():
+                    out.mkdir(parents=True, exist_ok=True)
+                    continue
+                out.parent.mkdir(parents=True, exist_ok=True)
+                with tar.extractfile(m) as src, open(out, "wb") as o:
+                    shutil.copyfileobj(src, o)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _run(cmd: list[str], timeout: int) -> None:
