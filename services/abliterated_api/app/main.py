@@ -152,6 +152,11 @@ class Store:
             CREATE TABLE IF NOT EXISTS policies (id TEXT PRIMARY KEY, name TEXT, question TEXT, kind TEXT,
               pattern TEXT, evaluates TEXT, mode TEXT, state TEXT, applies_to TEXT, projects TEXT, created REAL);
         """)
+        for table in ("keys", "policies", "usage"):
+            cols = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
+            if "owner_id" not in cols:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN owner_id TEXT")
+        self.db.commit()
 
     def q(self, sql: str, args: tuple = ()) -> list[tuple]:
         with self.lock:
@@ -233,13 +238,22 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                               else None)
         if not token:
             raise HTTPException(401, {"code": "unauthorized"})
-        rows = store.q("SELECT id, name, project, credits_micro, rpm, models, active FROM keys WHERE key_sha256=?",
-                       (_sha(token),))
-        if not rows or not rows[0][6]:
+        key = load_key("k.key_sha256=?", _sha(token))
+        if key is None:
             raise HTTPException(401, {"code": "unauthorized"})
+        return key
+
+    def load_key(where: str, arg: str) -> dict | None:
+        rows = store.q("SELECT k.id, k.name, k.project, k.credits_micro, k.rpm, k.models, k.active, k.owner_id, "
+                       "u.credits_micro, u.active FROM keys k LEFT JOIN users u ON u.id = k.owner_id WHERE " + where,
+                       (arg,))
+        if not rows or not rows[0][6] or (rows[0][7] and not rows[0][9]):
+            return None
         r = rows[0]
-        return {"id": r[0], "name": r[1], "project": r[2], "credits": r[3], "rpm": r[4],
-                "models": json.loads(r[5]) if r[5] else None}
+        owner_wallet = r[7] is not None and r[3] is None
+        return {"id": r[0], "name": r[1], "project": r[2], "credits": r[8] if owner_wallet else r[3], "rpm": r[4],
+                "models": json.loads(r[5]) if r[5] else None, "owner": r[7],
+                "wallet": ("users", r[7]) if owner_wallet else ("keys", r[0])}
 
     def allowed(key: dict, model_id: str) -> bool:
         return key["models"] is None or model_id in key["models"]
@@ -257,7 +271,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     # ------------------------------------------------------------- políticas
     def active_policies(key: dict, requested: list[str]) -> list[dict]:
         rows = store.q("SELECT id, name, question, kind, pattern, evaluates, mode, state, applies_to, projects "
-                       "FROM policies")
+                       "FROM policies WHERE owner_id IS NULL OR owner_id = ?", (key.get("owner") or "",))
         out = []
         for r in rows:
             p = dict(zip(("id", "name", "question", "kind", "pattern", "evaluates", "mode", "state", "applies_to",
@@ -317,9 +331,9 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         hits: list[dict] = []
 
         def log(status: int, pt: int = 0, ct: int = 0, cost: int = 0, error: str = "") -> None:
-            store.q("INSERT INTO usage VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            store.q("INSERT INTO usage VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                     (time.time(), key["id"], req.model, api, status, pt, ct, cost,
-                     (time.perf_counter() - t0) * 1000, json.dumps(hits), error))
+                     (time.perf_counter() - t0) * 1000, json.dumps(hits), error, key.get("owner")))
 
         def fail(status: int, code: str, **extra) -> HTTPException:
             log(status, error=code)
@@ -362,8 +376,9 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         pt = int(usage.get("prompt_tokens") or est_in)
         ct = int(usage.get("completion_tokens") or estimate_tokens(message_text(msg.get("content"))))
         cost = int(pt * m["price"]["input"] + ct * m["price"]["output"])
-        store.q("UPDATE keys SET credits_micro = credits_micro - ? WHERE id=?", (cost, key["id"]))
-        store.q("INSERT INTO ledger VALUES (?,?,?,?,?)", (time.time(), key["id"], "usage", -cost, req.model))
+        table, wid = key["wallet"]
+        store.q(f"UPDATE {table} SET credits_micro = credits_micro - ? WHERE id=?", (cost, wid))
+        store.q("INSERT INTO ledger VALUES (?,?,?,?,?)", (time.time(), wid, "usage", -cost, req.model))
         if (pid := blocked(hits)):
             log(403, pt, ct, cost, "policy_blocked_response")
             raise HTTPException(403, {"code": "policy_blocked", "policy": pid, "stage": "response",
@@ -458,11 +473,11 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
 
     @app.get("/admin/usage", dependencies=[Depends(require_admin)])
     def usage():
-        keys = store.q("SELECT id, name, project, credits_micro, rpm, active FROM keys")
+        keys = store.q("SELECT id, name, project, credits_micro, rpm, active, owner_id FROM keys")
         agg = store.q("SELECT key_id, model, COUNT(*), SUM(prompt_tokens), SUM(completion_tokens), SUM(cost_micro), "
                       "SUM(status=200), SUM(status=403) FROM usage GROUP BY key_id, model")
-        return {"keys": [{"id": k[0], "name": k[1], "project": k[2], "balance_usd": k[3] / MICRO, "rpm": k[4],
-                          "active": bool(k[5])} for k in keys],
+        return {"keys": [{"id": k[0], "name": k[1], "project": k[2], "rpm": k[4], "active": bool(k[5]), "owner_id": k[6],
+                          "balance_usd": None if k[3] is None else k[3] / MICRO} for k in keys],
                 "by_model": [{"key_id": a[0], "model": a[1], "requests": a[2], "prompt_tokens": a[3] or 0,
                               "completion_tokens": a[4] or 0, "cost_usd": (a[5] or 0) / MICRO, "ok": a[6] or 0,
                               "blocked": a[7] or 0} for a in agg]}
@@ -502,7 +517,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     @app.get("/admin/policies", dependencies=[Depends(require_admin)])
     def list_policies():
         rows = store.q("SELECT id, name, question, kind, pattern, evaluates, mode, state, applies_to, projects "
-                       "FROM policies")
+                       "FROM policies WHERE owner_id IS NULL")
         fixed = {"id": FLOOR_ID, "name": "Piso: menores em contexto sexual", "question": FLOOR_QUESTION,
                  "kind": "regex+judge", "evaluates": "both", "mode": "block", "state": "enforcing",
                  "applies_to": "all", "editable": False}
@@ -519,9 +534,9 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             except re.error as e:
                 raise HTTPException(422, {"code": "bad_pattern", "message": str(e)}) from None
         pid = "pol_" + secrets.token_hex(5)
-        store.q("INSERT INTO policies VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        store.q("INSERT INTO policies VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (pid, body.name, body.question, body.kind, body.pattern, body.evaluates, body.mode, body.state,
-                 body.applies_to, json.dumps(body.projects), time.time()))
+                 body.applies_to, json.dumps(body.projects), time.time(), None))
         return {"id": pid}
 
     @app.patch("/admin/policies/{pid}", dependencies=[Depends(require_admin)])
@@ -543,5 +558,9 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         store.q("DELETE FROM policies WHERE id=?", (pid,))
         return {"id": pid, "deleted": True}
 
+    from . import accounts
+    accounts.mount(app, store=store, models=models, run_chat=run_chat, require_admin=require_admin,
+                   load_key=load_key, policy_model=NewPolicy, patch_model=PolicyPatch,
+                   chat_model=ChatRequest, env=env)
     return app
 

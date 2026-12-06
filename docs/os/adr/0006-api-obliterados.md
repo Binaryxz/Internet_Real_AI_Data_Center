@@ -28,6 +28,9 @@ Serviço próprio em `services/abliterated_api/`, separado do OS. Ele roda no me
 | Piso fixo | Conteúdo sexual com menores é sempre bloqueado, na entrada e na saída. Não pode ser pausado, editado nem apagado. Com juiz configurado, o juiz decide, porque o regex sozinho bloqueia, por exemplo, educação sexual infantil. Sem juiz, ou com ele fora do ar, vale o regex. |
 | Admin | Só o sha256 da chave admin vai na spec (as variáveis de ambiente do Flux são públicas). |
 
+| Contas e telas | Site público, console do cliente e painel do operador servidos pelo próprio gateway (`web/`, CSP restrita, sem HTML vindo da API). Contas com scrypt, cookie httpOnly com SameSite=Strict e header CSRF. Carteira por conta, compartilhada pelas chaves do cliente. Políticas por conta somadas às globais. Cadastro fechado por padrão. |
+| Recarga | Por pedido manual, confirmado pelo operador, enquanto não há provedor de pagamento. |
+
 Os preços em `models.yaml` são **provisórios**: o operador define antes de abrir ao público.
 
 ## Pendências

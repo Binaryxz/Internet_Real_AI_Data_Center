@@ -5,6 +5,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app app
 COPY models.yaml .
+COPY web web
 USER app
 ENV ABLIT_DATA_DIR=/appdata
 EXPOSE 8080

@@ -1,0 +1,44 @@
+/* Binary Tech Operations — tokens (espelham ds/tokens.json) */
+:root {
+  --bx-deep-900: #0f241a;
+  --bx-deep-800: #132c21;
+  --bx-deep-700: #173427;
+  --bx-deep-600: #1f3d2f;
+  --bx-sage-200: #e7ece5;
+  --bx-sage-100: #f3f5f0;
+  --bx-sage-50: #f8f9f6;
+  --bx-line: #d6ddd4;
+  --bx-line-dark: rgba(214, 236, 222, 0.16);
+  --bx-ink: #122a1e;
+  --bx-ink-soft: #4a5e52;
+  --bx-ink-faint: #62756a;
+  --bx-on-deep: #eef5ef;
+  --bx-on-deep-soft: #a9bdb0;
+  --bx-mint: #bff2cf;
+  --bx-mint-text: #a6e8bd;
+  --bx-mint-ink: #0f2e1c;
+  --bx-green: #1e6b48;
+  --bx-green-soft: #9fb6a5;
+  --bx-track: #dfe5dc;
+  --bx-ok: #1e6b48;
+  --bx-wait: #8a6612;
+  --bx-bad: #b4432f;
+  --bx-wait-dark: #e9c46a;
+  --bx-bad-dark: #f08a7a;
+
+  --bx-font: "Helvetica Neue", Helvetica, "Inter", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+  --bx-fs-display: clamp(40px, 5vw, 64px);
+  --bx-fs-h1: clamp(32px, 3.6vw, 48px);
+  --bx-fs-h2: 32px;
+  --bx-fs-h3: 22px;
+  --bx-fs-body: 14px;
+  --bx-fs-small: 12px;
+  --bx-fs-micro: 10.5px;
+  --bx-fs-metric: 84px;
+
+  --bx-s1: 4px; --bx-s2: 8px; --bx-s3: 12px; --bx-s4: 16px; --bx-s5: 24px;
+  --bx-s6: 32px; --bx-s7: 48px; --bx-s8: 64px; --bx-s9: 96px;
+
+  --bx-r-none: 2px; --bx-r-sm: 4px; --bx-r-md: 6px; --bx-r-pill: 999px;
+  --bx-ease: cubic-bezier(.2, .7, .2, 1);
+}

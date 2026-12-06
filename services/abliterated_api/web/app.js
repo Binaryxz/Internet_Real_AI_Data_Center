@@ -1,0 +1,908 @@
+"use strict";
+// Binary Abliterated API — site público, console do cliente e painel do operador.
+// Só componentes do design system (bx-*) e complementos st-*. Texto vindo da API entra por textContent.
+
+// ------------------------------------------------------------------ util
+const $ = (s) => document.querySelector(s);
+function h(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (k === "value") n.value = v;
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) n.append(k.nodeType ? k : String(k));
+  return n;
+}
+const fmt = (n, d = 0) => Number(n || 0).toLocaleString("pt-BR", { maximumFractionDigits: d, minimumFractionDigits: d });
+const usd = (n, d = 2) => `US$ ${fmt(n, d)}`;
+const usdTiny = (n) => (Math.abs(n) > 0 && Math.abs(n) < 0.01 ? usd(n, 6) : usd(n));
+const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—");
+const day = (ts) => new Date(ts * 1000).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "UTC" });
+const BASE = location.origin;
+
+let toastT;
+function toast(msg, err = false) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = `bx-toast bx-toast--show${err ? " bx-toast--err" : ""}`;
+  clearTimeout(toastT);
+  toastT = setTimeout(() => { t.className = "bx-toast"; }, 4200);
+}
+
+const ERR = {
+  not_logged_in: "Entre na sua conta para continuar.",
+  bad_credentials: "Email ou senha incorretos.",
+  too_many_attempts: "Muitas tentativas. Tente de novo em 15 minutos.",
+  signup_closed: "O cadastro está fechado: o acesso é por convite do operador.",
+  email_taken: "Já existe uma conta com esse email.",
+  bad_email: "Email inválido.",
+  terms_required: "Aceite os termos e confirme a maioridade.",
+  unauthorized: "Chave de operador inválida.",
+  admin_disabled: "Painel do operador desligado neste servidor.",
+  insufficient_credits: "Saldo insuficiente para o pior caso deste pedido.",
+  policy_blocked: "Bloqueado por política.",
+  rate_limited: "Limite de pedidos por minuto atingido.",
+  model_unavailable: "Modelo ainda sem servidor.",
+  model_not_found: "Modelo não encontrado ou não liberado para esta chave.",
+  no_upstream: "Servidor de inferência não configurado.",
+  upstream_unreachable: "Servidor de inferência fora do ar.",
+  upstream_error: "O servidor de inferência respondeu com erro.",
+  key_inactive: "Chave revogada.",
+  too_many_pending: "Já há 3 pedidos de recarga pendentes.",
+  pattern_required: "Política regex precisa de padrão.",
+  bad_pattern: "Padrão regex inválido.",
+  floor_policy: "O piso não pode ser alterado.",
+  already_decided: "Esse pedido já foi decidido.",
+  csrf: "Pedido recusado (proteção CSRF).",
+};
+
+let ADMIN = sessionStorage.getItem("ablit_admin") || "";
+async function api(path, { method = "GET", body, admin = false } = {}) {
+  const headers = {};
+  if (body !== undefined) headers["content-type"] = "application/json";
+  if (method !== "GET") headers["x-bx-csrf"] = "1";
+  if (admin) headers["x-admin-key"] = ADMIN;
+  const r = await fetch(path, { method, headers, credentials: "same-origin",
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  const ct = r.headers.get("content-type") || "";
+  const data = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) {
+    const d = data && data.detail;
+    const code = d && typeof d === "object" && !Array.isArray(d) ? d.code : null;
+    let msg = (code && ERR[code]) || (d && d.message) || (Array.isArray(d) ? "Dados inválidos: confira os campos." : r.statusText);
+    if (code === "insufficient_credits") msg += ` Precisa de ${usdTiny(d.needed_usd)}, saldo ${usdTiny(d.balance_usd)}.`;
+    if (code === "policy_blocked") msg += ` (${d.policy}${d.stage ? `, ${d.stage === "response" ? "na resposta" : "no pedido"}` : ""})`;
+    const e = new Error(msg);
+    e.status = r.status;
+    e.code = code;
+    throw e;
+  }
+  return { data, headers: r.headers };
+}
+const get = async (p, o) => (await api(p, o)).data;
+
+function busy(btn, fn) {
+  return async (ev) => {
+    if (ev) ev.preventDefault();
+    if (btn) btn.disabled = true;
+    try { await fn(ev); } catch (e) { if (e.status === 401 && !e.code?.startsWith("bad")) handle401(e); else toast(e.message, true); }
+    finally { if (btn) btn.disabled = false; }
+  };
+}
+function handle401(e) {
+  if (e.code === "unauthorized") { ADMIN = ""; sessionStorage.removeItem("ablit_admin"); toast(e.message, true); render(); return; }
+  S.me = null;
+  toast(e.message, true);
+  location.hash = "#/entrar";
+}
+
+// ------------------------------------------------------------------ campos
+const field = (label, input) => h("div", { class: "bx-field" }, h("label", { for: input.id }, label), input);
+let uid = 0;
+const input = (attrs) => h("input", { class: "bx-input", id: `f${++uid}`, ...attrs });
+const select = (opts, attrs = {}) => h("select", { class: "bx-select", id: `f${++uid}`, ...attrs },
+  opts.map(([v, l]) => h("option", { value: v, selected: v === attrs.value || undefined }, l)));
+const tag = (text, kind) => h("span", { class: `bx-tag${kind ? ` bx-tag--${kind}` : ""}` }, text);
+const btn = (label, onclick, kind = "", attrs = {}) => {
+  const b = h("button", { class: `bx-btn bx-btn--sm ${kind}`, type: "button", ...attrs }, label);
+  b.addEventListener("click", busy(b, onclick));
+  return b;
+};
+function table(cols, rows, empty = "Nada por aqui ainda.") {
+  if (!rows.length) return h("div", { class: "bx-empty" }, empty);
+  return h("div", { class: "st-scroll" }, h("table", { class: "st-table" },
+    h("thead", {}, h("tr", {}, cols.map((c) => h("th", { class: c.num ? "num" : null }, c.label)))),
+    h("tbody", {}, rows.map((r) => h("tr", {}, cols.map((c) => h("td", { class: c.num ? "num" : null }, c.get(r))))))));
+}
+const kpi = (label, value, sub) => h("div", { class: "st-kpi" }, h("div", { class: "bx-eyebrow" }, label), h("b", {}, value),
+  sub ? h("div", { class: "bx-small bx-muted" }, sub) : null);
+const pagehead = (eyebrow, title, prose, actions) => h("div", { class: "bx-pagehead" },
+  h("div", {}, h("div", { class: "bx-eyebrow" }, eyebrow), h("h1", { class: "bx-h1 bx-mt-4" }, title)),
+  h("div", {}, prose ? h("p", { class: "bx-prose" }, prose) : null, actions ? h("div", { class: "bx-pagehead__actions" }, actions) : null));
+const code = (text) => h("pre", { class: "st-code" }, text);
+const STATE_PT = { draft: "rascunho", monitoring: "monitorando", enforcing: "aplicando", paused: "pausada" };
+const STATUS_PT = { available: ["disponível", "ok"], needs_host: ["precisa de servidor", "wait"] };
+const statusTag = (s) => tag(...(STATUS_PT[s] || [s || "—"]));
+
+function chart(points, valueOf, labelOf) {
+  const max = Math.max(...points.map(valueOf), 0);
+  const bars = h("div", { class: "st-chart", role: "img", "aria-label": "gráfico por dia" },
+    points.map((p) => {
+      const i = h("i", { title: `${labelOf(p)}: ${fmt(valueOf(p), 4)}` });
+      i.style.height = `${max ? Math.max(1, (valueOf(p) / max) * 100) : 0}%`; // CSSOM: permitido pela CSP
+      return i;
+    }));
+  return h("div", {}, bars, h("div", { class: "st-chart-axis" },
+    h("span", {}, points.length ? labelOf(points[0]) : ""), h("span", {}, points.length ? labelOf(points[points.length - 1]) : "")));
+}
+function daily(byDay, days) {
+  const today = Math.floor(Date.now() / 86400000);
+  const map = new Map();
+  for (const r of byDay) {
+    const d = Math.floor(r.day / 86400);
+    const m = map.get(d) || { requests: 0, cost: 0, tokens: 0, blocked: 0 };
+    m.requests += r.requests; m.cost += r.cost_usd; m.tokens += r.prompt_tokens + r.completion_tokens; m.blocked += r.blocked;
+    map.set(d, m);
+  }
+  const out = [];
+  for (let d = today - days + 1; d <= today; d++) out.push({ day: d * 86400, ...(map.get(d) || { requests: 0, cost: 0, tokens: 0, blocked: 0 }) });
+  return out;
+}
+
+// ------------------------------------------------------------------ estado
+const S = { me: null, info: null, models: null };
+async function loadPublic() {
+  if (!S.info) S.info = await get("/public/info");
+  if (!S.models) S.models = await get("/public/models");
+}
+async function loadMe() {
+  try { S.me = await get("/account/me"); } catch (e) { if (e.status === 401) S.me = null; else throw e; }
+  return S.me;
+}
+
+// ------------------------------------------------------------------ rotas
+const ROUTES = {
+  "": { area: "public", nav: "", page: pageHome },
+  precos: { area: "public", nav: "precos", page: pagePricing },
+  docs: { area: "public", nav: "docs", page: pageDocs },
+  dados: { area: "public", nav: "", page: pagePrivacy },
+  termos: { area: "public", nav: "", page: pageTerms },
+  entrar: { area: "public", nav: "entrar", page: pageLogin },
+  "criar-conta": { area: "public", nav: "entrar", page: pageSignup },
+  console: { area: "console", nav: "console", page: pageConsole },
+  "console/chaves": { area: "console", nav: "console/chaves", page: pageKeys },
+  "console/uso": { area: "console", nav: "console/uso", page: pageUsage },
+  "console/politicas": { area: "console", nav: "console/politicas", page: pagePolicies },
+  "console/playground": { area: "console", nav: "console/playground", page: pagePlayground },
+  "console/creditos": { area: "console", nav: "console/creditos", page: pageCredits },
+  admin: { area: "admin", nav: "admin", page: adminHome },
+  "admin/contas": { area: "admin", nav: "admin/contas", page: adminAccounts },
+  "admin/creditos": { area: "admin", nav: "admin/creditos", page: adminTopups },
+  "admin/chaves": { area: "admin", nav: "admin/chaves", page: adminKeys },
+  "admin/politicas": { area: "admin", nav: "admin/politicas", page: adminPolicies },
+  "admin/modelos": { area: "admin", nav: "admin/modelos", page: adminModels },
+  "admin/uso": { area: "admin", nav: "admin/uso", page: adminUsage },
+};
+const NAV = {
+  public: [["", "Início"], ["precos", "Modelos e preços"], ["docs", "Documentação"]],
+  console: [["console", "Visão geral"], ["console/chaves", "Chaves"], ["console/uso", "Uso"], ["console/politicas", "Políticas"],
+    ["console/playground", "Playground"], ["console/creditos", "Créditos"], ["docs", "Documentação"]],
+  admin: [["admin", "Visão geral"], ["admin/contas", "Contas"], ["admin/creditos", "Recargas"], ["admin/chaves", "Chaves diretas"],
+    ["admin/politicas", "Políticas globais"], ["admin/modelos", "Modelos"], ["admin/uso", "Uso"]],
+};
+
+function parseHash() {
+  const raw = location.hash.replace(/^#\/?/, "");
+  const [path, sub] = raw.startsWith("docs/") ? ["docs", raw.slice(5)] : [raw, ""];
+  return { path: ROUTES[path] ? path : "", sub };
+}
+
+let renderSeq = 0;
+async function render() {
+  const seq = ++renderSeq;
+  const { path, sub } = parseHash();
+  const route = ROUTES[path];
+  const view = $("#view");
+  try {
+    await loadPublic();
+    if (route.area !== "admin") await loadMe();
+    if (route.area === "console" && !S.me) { location.hash = "#/entrar"; return; }
+    const area = route.area === "public" && S.me && path === "docs" ? "console" : route.area;
+    drawNav(area, route.nav);
+    const node = route.area === "admin" && !ADMIN ? adminLogin() : await route.page(sub);
+    if (seq !== renderSeq) return;
+    view.replaceChildren(node);
+    document.title = `${$("#nav [aria-current=page]")?.textContent || "Início"} · Binary Abliterated API`;
+    view.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  } catch (e) {
+    if (seq !== renderSeq) return;
+    if (e.status === 401) { handle401(e); return; }
+    view.replaceChildren(h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
+      h("h1", { class: "bx-h2" }, "Não foi possível carregar"), h("p", { class: "bx-prose" }, e.message))));
+  }
+}
+
+function drawNav(area, current) {
+  $("#nav").replaceChildren(...NAV[area].map(([p, l]) =>
+    h("a", { href: `#/${p}`, "aria-current": p === current ? "page" : null }, l)));
+  const right = $("#topright");
+  if (area === "admin") {
+    right.replaceChildren(h("span", { class: "st-who" }, ADMIN ? "Painel do operador" : ""),
+      ADMIN ? h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost bx-btn--plain", type: "button", onclick: () => {
+        ADMIN = ""; sessionStorage.removeItem("ablit_admin"); render();
+      } }, "Sair do painel") : h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/" }, "Site"));
+  } else if (S.me) {
+    const out = h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost bx-btn--plain", type: "button" }, "Sair");
+    out.addEventListener("click", busy(out, async () => { await api("/account/logout", { method: "POST" }); S.me = null; location.hash = "#/"; }));
+    right.replaceChildren(h("span", { class: "st-who" }, `${S.me.email} · ${usd(S.me.balance_usd)}`),
+      area === "public" ? h("a", { class: "bx-btn bx-btn--sm", href: "#/console" }, "Console") : out);
+  } else {
+    right.replaceChildren(h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost bx-btn--plain", href: "#/entrar" }, "Entrar"),
+      h("a", { class: "bx-btn bx-btn--sm", href: "#/criar-conta" }, S.info.signup_open ? "Criar conta" : "Pedir acesso"));
+  }
+}
+
+// ================================================================== público
+const CURL = (key = "bx_SUA_CHAVE", model = "binary-abliterated-flash") => `curl ${BASE}/v1/chat/completions \\
+  -H "Authorization: Bearer ${key}" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "${model}",
+    "messages": [{"role": "user", "content": "Olá! Quem é você?"}],
+    "max_tokens": 400
+  }'`;
+
+function pageHome() {
+  const open = S.info.signup_open;
+  return h("div", {},
+    h("section", { class: "bx-deep st-hero" }, h("div", { class: "bx-wrap" },
+      h("span", { class: "bx-badge" }, open ? "ACESSO ABERTO" : "ACESSO POR CONVITE"),
+      h("h1", { class: "bx-display bx-mt-5" }, "Modelos sem recusas, com as regras que você define."),
+      h("div", { class: "st-split st-hero__row" }, h("div", {},
+        h("p", { class: "bx-prose" }, "API compatível com OpenAI e Anthropic para modelos obliterados hospedados pela Binary. Você paga pelo uso, liga as suas próprias políticas e o conteúdo dos pedidos não é guardado."),
+        h("div", { class: "st-ctas" },
+          h("a", { class: "bx-btn", href: S.me ? "#/console" : "#/criar-conta" }, S.me ? "Abrir o console" : open ? "Criar conta" : "Pedir acesso"),
+          h("a", { class: "bx-btn bx-btn--ghost", href: "#/docs" }, "Ler a documentação"))),
+      h("div", {}, h("div", { class: "bx-eyebrow" }, "Primeira chamada"), code(CURL()))))),
+    h("section", { class: "bx-deep bx-section" }, h("div", { class: "bx-wrap st-features" },
+      [["01", "Troca de base URL", "Use o SDK da OpenAI ou da Anthropic que você já tem. Mude a base URL e a chave; o resto do código fica igual."],
+        ["02", "Políticas suas", "Regras por regex ou por juiz, em modo monitorar ou bloquear, por projeto ou por pedido. Comece em rascunho e só aplique quando estiver seguro."],
+        ["03", "Zero retenção de conteúdo", "Guardamos só metadados de cobrança: modelo, tokens, custo, latência e status. Nem o texto, nem hash do texto."],
+      ].map(([n, t, p]) => h("div", {}, h("div", { class: "bx-numbers__n" }, n), h("h4", {}, t), h("p", {}, p))))),
+    h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
+      pagehead("Modelos", "O que está no ar", "Pesos fixados por revisão, servidos em infraestrutura própria. Preço em dólar por milhão de tokens.",
+        [h("a", { class: "bx-btn bx-btn--ghost", href: "#/precos" }, "Ver preços")]),
+      modelList())),
+    h("section", { class: "bx-sage bx-section--tight" }, h("div", { class: "bx-wrap bx-small bx-muted" },
+      "Uso responsável: existe um piso fixo que não pode ser desligado por ninguém (conteúdo sexual envolvendo menores). Contas são para maiores de 18 anos. Veja os ",
+      h("a", { class: "bx-link", href: "#/termos" }, "termos"), ".")));
+}
+
+function modelList() {
+  return h("div", { class: "bx-list" }, S.models.map((m) => h("div", { class: "bx-item" },
+    h("div", {}, h("div", { class: "bx-item__title" }, m.id), h("div", { class: "bx-item__sub" }, m.description)),
+    h("div", { class: "bx-small bx-muted" }, `entrada ${usd(m.pricing_usd_per_mtok.input)} · saída ${usd(m.pricing_usd_per_mtok.output)}`),
+    h("div", { class: "bx-small bx-muted" }, "por 1M tokens"), statusTag(m.status))));
+}
+
+function pagePricing() {
+  const calc = h("div", { class: "st-card bx-mt-6" });
+  const req = input({ type: "number", min: 1, value: 10000 });
+  const tin = input({ type: "number", min: 1, value: 1500 });
+  const tout = input({ type: "number", min: 1, value: 500 });
+  const out = h("div", { class: "bx-mt-5" });
+  const recalc = () => out.replaceChildren(table([
+    { label: "Modelo", get: (m) => m.id },
+    { label: "Custo estimado / mês", num: true, get: (m) => usd(+req.value * (+tin.value * m.pricing_usd_per_mtok.input + +tout.value * m.pricing_usd_per_mtok.output) / 1e6) },
+  ], S.models));
+  [req, tin, tout].forEach((i) => i.addEventListener("input", recalc));
+  recalc();
+  calc.append(h("h3", { class: "bx-h3" }, "Calculadora"),
+    h("div", { class: "st-form st-form--row" }, field("Pedidos por mês", req), field("Tokens de entrada por pedido", tin), field("Tokens de saída por pedido", tout)), out);
+  return h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
+    pagehead("Preços", "Pré-pago, por token", "Você coloca saldo na conta e cada pedido desconta o que usou. Antes de chamar o modelo, conferimos se o saldo cobre o pior caso (entrada + max_tokens). Sem mensalidade."),
+    h("div", { class: "st-price" }, S.models.map((m) => h("div", { class: "st-card" },
+      h("div", { class: "bx-hstack" }, h("span", { class: "bx-label" }, m.id), statusTag(m.status)),
+      h("p", { class: "bx-small bx-muted" }, m.description),
+      h("div", {}, h("b", {}, usd(m.pricing_usd_per_mtok.input)), h("span", { class: "bx-small bx-muted" }, " entrada / 1M")),
+      h("div", {}, h("b", {}, usd(m.pricing_usd_per_mtok.output)), h("span", { class: "bx-small bx-muted" }, " saída / 1M"))))),
+    calc,
+    h("p", { class: "bx-small bx-muted bx-mt-5" }, "Preços em dólar, provisórios durante a fase privada. Pedidos bloqueados por política na entrada não são cobrados; na saída, os tokens já gerados são cobrados.")));
+}
+
+const DOCS = [
+  ["inicio", "Início rápido", () => [
+    h("p", {}, "1. Crie uma chave em Console → Chaves. Ela aparece uma única vez."),
+    h("p", {}, "2. Aponte seu SDK para a base URL abaixo e chame um modelo."),
+    code(`Base URL (OpenAI):    ${BASE}/v1\nBase URL (Anthropic): ${BASE}`),
+    h("h3", { class: "bx-h3" }, "curl"), code(CURL()),
+    h("h3", { class: "bx-h3" }, "Python (SDK da OpenAI)"),
+    code(`from openai import OpenAI\n\nclient = OpenAI(base_url="${BASE}/v1", api_key="bx_SUA_CHAVE")\nr = client.chat.completions.create(\n    model="binary-abliterated-flash",\n    messages=[{"role": "user", "content": "Olá"}],\n    max_tokens=300,\n)\nprint(r.choices[0].message.content)`),
+    h("h3", { class: "bx-h3" }, "Python (SDK da Anthropic)"),
+    code(`import anthropic\n\nclient = anthropic.Anthropic(base_url="${BASE}", api_key="bx_SUA_CHAVE")\nm = client.messages.create(\n    model="binary-abliterated-flash",\n    max_tokens=300,\n    messages=[{"role": "user", "content": "Olá"}],\n)\nprint(m.content[0].text)`),
+  ]],
+  ["autenticacao", "Autenticação", () => [
+    h("p", {}, "Envie a chave em Authorization: Bearer bx_… ou em x-api-key. Guardamos apenas o SHA-256 da chave: se perder, revogue e crie outra."),
+    h("p", {}, "Cada chave tem limite de pedidos por minuto (rpm) e pode ser restrita a alguns modelos. Chaves criadas no console usam o saldo da conta."),
+  ]],
+  ["chat", "Chat Completions", () => [
+    h("p", {}, "POST /v1/chat/completions — formato OpenAI. Campos aceitos: model, messages, max_tokens ou max_completion_tokens, temperature, top_p, stop, seed, include_reasoning (padrão true) e policy_ids."),
+    code(`{\n  "model": "binary-abliterated",\n  "messages": [\n    {"role": "system", "content": "Responda em português."},\n    {"role": "user", "content": "..."}\n  ],\n  "max_tokens": 800,\n  "policy_ids": ["pol_abc123"]\n}`),
+    h("p", {}, "A resposta inclui usage.cost_usd com o custo exato do pedido. Streaming ainda não está disponível (stream: true devolve 400)."),
+  ]],
+  ["messages", "Messages (Anthropic)", () => [
+    h("p", {}, "POST /v1/messages — formato Anthropic: model, max_tokens, system, messages, temperature, stop_sequences. Só texto."),
+    code(`curl ${BASE}/v1/messages \\\n  -H "x-api-key: bx_SUA_CHAVE" -H "Content-Type: application/json" \\\n  -d '{"model":"binary-abliterated","max_tokens":400,"messages":[{"role":"user","content":"Olá"}]}'`),
+  ]],
+  ["modelos", "Modelos e saldo", () => [
+    h("p", {}, "GET /v1/models lista os modelos liberados para a chave, com preço e status. GET /v1/balance devolve o saldo que a chave pode usar."),
+    modelList(),
+  ]],
+  ["politicas", "Políticas", () => [
+    h("p", {}, "Uma política é uma pergunta sobre o texto (\"isto pede dados pessoais de terceiros?\") respondida por regex ou por um juiz. Avalia o pedido, a resposta ou ambos."),
+    table([{ label: "Campo", get: (r) => r[0] }, { label: "Valores", get: (r) => r[1] }], [
+      ["mode", "monitor (marca no header x-binary-policy-flags) · block (devolve 403)"],
+      ["state", "draft (não roda) · monitoring (só marca) · enforcing (aplica o modo) · paused"],
+      ["applies_to", "all · selected (projetos listados) · on_request (só se vier em policy_ids)"],
+      ["evaluates", "request · response · both"],
+    ]),
+    h("p", {}, "O piso de menores é fixo, sempre aplicado e não pode ser editado nem removido, nem pelo operador."),
+  ]],
+  ["erros", "Erros", () => [
+    table([{ label: "HTTP", get: (r) => r[0] }, { label: "code", get: (r) => h("span", { class: "bx-hash" }, r[1]) }, { label: "O que fazer", get: (r) => r[2] }], [
+      ["401", "unauthorized", "Chave ausente, errada ou revogada."],
+      ["402", "insufficient_credits", "Recarregue ou reduza max_tokens. O corpo traz needed_usd e balance_usd."],
+      ["403", "policy_blocked", "Uma política em block barrou o pedido ou a resposta."],
+      ["404", "model_not_found", "Modelo inexistente ou não liberado para a chave."],
+      ["429", "rate_limited", "Passou do rpm da chave. Espere alguns segundos."],
+      ["502", "upstream_error", "O servidor de inferência falhou. Pode tentar de novo."],
+      ["503", "model_unavailable", "O modelo ainda não tem servidor."],
+    ]),
+  ]],
+];
+function pageDocs(sub) {
+  const cur = DOCS.find(([id]) => id === sub) || DOCS[0];
+  return h("div", { class: "bx-wrap st-side" },
+    h("nav", { "aria-label": "Seções da documentação" }, h("div", { class: "bx-eyebrow" }, "Documentação"),
+      DOCS.map(([id, t]) => h("a", { href: `#/docs/${id}`, "aria-current": id === cur[0] ? "page" : null }, t))),
+    h("article", { class: "bx-prose bx-prose--wide" }, h("h1", { class: "bx-h2" }, cur[1]), h("div", { class: "bx-mt-5 bx-stack-v" }, cur[2]())));
+}
+
+function pagePrivacy() {
+  return h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
+    pagehead("Dados", "O que guardamos e o que não guardamos"),
+    h("div", { class: "st-split" },
+      h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Guardamos"), h("p", { class: "bx-prose" },
+        "Para cada pedido: data, chave, modelo, formato (OpenAI/Anthropic/playground), status, tokens de entrada e saída, custo, latência e o código da política que barrou, se houver. Da conta: email, hash da senha (scrypt), saldo, versão dos termos aceita.")),
+      h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Não guardamos"), h("p", { class: "bx-prose" },
+        "O texto dos pedidos e das respostas, nem um hash dele. Nada do playground fica salvo: a conversa vive só na aba do navegador. Chaves de API são guardadas só como SHA-256."))),
+    h("p", { class: "bx-small bx-muted bx-mt-6" }, "Os logs de acesso do servidor são desligados. Os pesos dos modelos rodam em servidores da Binary; o texto não é enviado a terceiros.")));
+}
+
+async function pageTerms() {
+  const text = await get("/legal/terms");
+  return h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
+    pagehead("Termos", "Termos de uso", `Versão ${S.info.terms_version}`),
+    h("div", { class: "st-card" }, h("p", { class: "bx-prose bx-prose--wide st-pre" }, text))));
+}
+
+function pageLogin() {
+  if (S.me) { location.hash = "#/console"; return h("div"); }
+  const email = input({ type: "email", autocomplete: "username", required: true });
+  const pw = input({ type: "password", autocomplete: "current-password", required: true });
+  const go = h("button", { class: "bx-btn", type: "submit" }, "Entrar");
+  const form = h("form", { class: "st-form" }, field("Email", email), field("Senha", pw), h("div", {}, go));
+  form.addEventListener("submit", busy(go, async () => {
+    await api("/account/login", { method: "POST", body: { email: email.value, password: pw.value } });
+    S.me = null;
+    location.hash = "#/console";
+  }));
+  return h("div", { class: "bx-wrap" }, h("div", { class: "st-auth st-card" },
+    h("div", { class: "bx-eyebrow" }, "Console"), h("h1", { class: "bx-h2 bx-mt-4" }, "Entrar"),
+    h("div", { class: "bx-mt-6" }, form),
+    h("p", { class: "bx-small bx-muted bx-mt-5" }, "Sem conta? ", h("a", { class: "bx-link", href: "#/criar-conta" }, S.info.signup_open ? "Criar conta" : "Pedir acesso"))));
+}
+
+function pageSignup() {
+  if (S.me) { location.hash = "#/console"; return h("div"); }
+  if (!S.info.signup_open) {
+    return h("div", { class: "bx-wrap" }, h("div", { class: "st-auth st-card" },
+      h("div", { class: "bx-eyebrow" }, "Acesso por convite"), h("h1", { class: "bx-h2 bx-mt-4" }, "Cadastro fechado"),
+      h("p", { class: "bx-prose bx-mt-5" }, "Nesta fase a API é privada. O operador cria a sua conta e envia o acesso. Se você já recebeu, é só entrar."),
+      h("div", { class: "st-ctas" }, h("a", { class: "bx-btn", href: "#/entrar" }, "Entrar"))));
+  }
+  const email = input({ type: "email", autocomplete: "username", required: true });
+  const pw = input({ type: "password", autocomplete: "new-password", minlength: 12, required: true });
+  const terms = h("input", { type: "checkbox", id: "terms" });
+  const adult = h("input", { type: "checkbox", id: "adult" });
+  const go = h("button", { class: "bx-btn", type: "submit" }, "Criar conta");
+  const form = h("form", { class: "st-form" }, field("Email", email), field("Senha (mínimo 12 caracteres)", pw),
+    h("label", { class: "st-check", for: "terms" }, terms, h("span", {}, "Li e aceito os ", h("a", { class: "bx-link", href: "#/termos" }, "termos de uso"), ".")),
+    h("label", { class: "st-check", for: "adult" }, adult, h("span", {}, "Tenho 18 anos ou mais.")), h("div", {}, go));
+  form.addEventListener("submit", busy(go, async () => {
+    await api("/account/signup", { method: "POST", body: { email: email.value, password: pw.value, accept_terms: terms.checked, over_18: adult.checked } });
+    S.me = null;
+    location.hash = "#/console";
+  }));
+  return h("div", { class: "bx-wrap" }, h("div", { class: "st-auth st-card" },
+    h("div", { class: "bx-eyebrow" }, "Nova conta"), h("h1", { class: "bx-h2 bx-mt-4" }, "Criar conta"), h("div", { class: "bx-mt-6" }, form)));
+}
+
+// ================================================================== console do cliente
+const wrap = (...kids) => h("section", { class: "bx-section--tight" }, h("div", { class: "bx-wrap" }, kids));
+
+async function pageConsole() {
+  const [u, keys] = await Promise.all([get("/account/usage?days=30"), get("/account/keys")]);
+  const d = daily(u.by_day, 30);
+  const spent = d.reduce((a, x) => a + x.cost, 0);
+  const reqs = d.reduce((a, x) => a + x.requests, 0);
+  const lowBalance = S.me.balance_usd < 1;
+  return wrap(
+    pagehead("Console", "Visão geral", "Saldo, gasto e atalhos. Tudo o que é mostrado aqui são metadados: o conteúdo dos pedidos não é guardado."),
+    lowBalance ? h("div", { class: "st-banner" }, "Saldo baixo. ", h("a", { class: "bx-link", href: "#/console/creditos" }, "Pedir recarga")) : null,
+    h("div", { class: "st-kpis bx-mt-5" },
+      kpi("Saldo", usd(S.me.balance_usd)), kpi("Gasto · 30 dias", usdTiny(spent)),
+      kpi("Pedidos · 30 dias", fmt(reqs)), kpi("Chaves ativas", fmt(keys.filter((k) => k.active).length))),
+    h("div", { class: "st-card bx-mt-5" }, h("div", { class: "bx-eyebrow" }, "Gasto por dia (US$)"), chart(d, (p) => p.cost, (p) => day(p.day))),
+    h("div", { class: "st-split bx-mt-5" },
+      h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Primeira chamada"),
+        h("p", { class: "bx-small bx-muted" }, keys.length ? "Use uma das suas chaves no lugar de bx_SUA_CHAVE." : "Crie uma chave e cole no lugar de bx_SUA_CHAVE."),
+        code(CURL())),
+      h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Atalhos"),
+        h("a", { class: "bx-btn bx-btn--ghost", href: "#/console/chaves" }, "Criar chave"),
+        h("a", { class: "bx-btn bx-btn--ghost", href: "#/console/playground" }, "Testar no playground"),
+        h("a", { class: "bx-btn bx-btn--ghost", href: "#/console/politicas" }, "Configurar políticas"),
+        h("a", { class: "bx-btn bx-btn--ghost", href: "#/console/creditos" }, "Pedir recarga"))));
+}
+
+function modelChecks(name) {
+  const box = h("div", { class: "bx-stack-v" });
+  for (const m of S.models) {
+    const id = `${name}-${m.id}`;
+    box.append(h("label", { class: "st-check", for: id }, h("input", { type: "checkbox", id, value: m.id, "data-group": name }), h("span", {}, m.id)));
+  }
+  return box;
+}
+const checked = (name) => [...document.querySelectorAll(`input[data-group="${name}"]:checked`)].map((i) => i.value);
+
+function secretCard(title, plain) {
+  const copy = btn("Copiar", async () => { await navigator.clipboard.writeText(plain); toast("Copiada."); }, "bx-btn--plain");
+  return h("div", { class: "st-card st-card--deep bx-deep bx-stack-v" }, h("div", { class: "bx-eyebrow" }, title),
+    h("div", { class: "st-secret" }, plain),
+    h("p", { class: "bx-small bx-muted" }, "Guarde agora. Ela não será mostrada de novo: só guardamos o hash."), h("div", {}, copy));
+}
+
+async function pageKeys() {
+  const keys = await get("/account/keys");
+  const slot = h("div");
+  const name = input({ required: true, maxlength: 80, placeholder: "ex.: backend-produção" });
+  const project = input({ value: "default", maxlength: 80 });
+  const rpm = input({ type: "number", min: 1, max: 600, value: 60 });
+  const go = h("button", { class: "bx-btn", type: "submit" }, "Criar chave");
+  const form = h("form", { class: "st-form" },
+    h("div", { class: "st-form st-form--row" }, field("Nome", name), field("Projeto", project), field("Pedidos por minuto", rpm)),
+    h("div", { class: "bx-stack-v" }, h("span", { class: "bx-eyebrow" }, "Modelos (nenhum marcado = todos)"), modelChecks("keymodels")),
+    h("div", {}, go));
+  form.addEventListener("submit", busy(go, async () => {
+    const sel = checked("keymodels");
+    const r = await get("/account/keys", { method: "POST", body: { name: name.value, project: project.value, rpm: +rpm.value, models: sel.length ? sel : null } });
+    await render();
+    $("#key-secret")?.replaceChildren(secretCard(`Chave ${r.id}`, r.key));
+  }));
+  slot.id = "key-secret";
+  return wrap(
+    pagehead("Console", "Chaves de API", "Cada chave usa o saldo da conta. Separe por projeto para ver o uso e aplicar políticas por projeto."),
+    slot,
+    h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Nova chave"), form),
+    h("div", { class: "bx-mt-6" }, table([
+      { label: "Nome", get: (k) => h("div", {}, h("div", {}, k.name), h("div", { class: "bx-hash" }, k.id)) },
+      { label: "Projeto", get: (k) => k.project },
+      { label: "Modelos", get: (k) => (k.models ? k.models.join(", ") : "todos") },
+      { label: "rpm", num: true, get: (k) => fmt(k.rpm) },
+      { label: "Criada", get: (k) => when(k.created) },
+      { label: "Status", get: (k) => tag(k.active ? "ativa" : "revogada", k.active ? "ok" : "bad") },
+      { label: "", get: (k) => (k.active ? btn("Revogar", async () => {
+        if (!confirm(`Revogar ${k.name}? Pedidos com ela passam a falhar na hora.`)) return;
+        await api(`/account/keys/${k.id}/revoke`, { method: "POST" });
+        toast("Chave revogada.");
+        render();
+      }, "bx-btn--danger") : "") },
+    ], keys, "Nenhuma chave ainda. Crie a primeira acima.")));
+}
+
+async function pageUsage() {
+  const days = +(sessionStorage.getItem("ablit_days") || 30);
+  const u = await get(`/account/usage?days=${days}`);
+  const d = daily(u.by_day, days);
+  const byModel = {};
+  for (const r of u.by_day) {
+    const m = byModel[r.model] || (byModel[r.model] = { model: r.model, requests: 0, pt: 0, ct: 0, cost: 0, blocked: 0 });
+    m.requests += r.requests; m.pt += r.prompt_tokens; m.ct += r.completion_tokens; m.cost += r.cost_usd; m.blocked += r.blocked;
+  }
+  const tot = Object.values(byModel).reduce((a, m) => ({ r: a.r + m.requests, t: a.t + m.pt + m.ct, c: a.c + m.cost, b: a.b + m.blocked }), { r: 0, t: 0, c: 0, b: 0 });
+  const pills = h("div", { class: "st-pill-nav" }, [7, 30, 90].map((n) => h("a", { href: "#/console/uso", "aria-current": n === days ? "page" : null,
+    onclick: (e) => { e.preventDefault(); sessionStorage.setItem("ablit_days", n); render(); } }, `${n} dias`)));
+  return wrap(
+    pagehead("Console", "Uso", "Só metadados: modelo, tokens, custo, latência e status. Nenhum texto de pedido ou resposta."),
+    pills,
+    h("div", { class: "st-kpis" }, kpi("Pedidos", fmt(tot.r)), kpi("Tokens", fmt(tot.t)), kpi("Custo", usdTiny(tot.c)), kpi("Bloqueados", fmt(tot.b))),
+    h("div", { class: "st-card bx-mt-5" }, h("div", { class: "bx-eyebrow" }, "Pedidos por dia"), chart(d, (p) => p.requests, (p) => day(p.day))),
+    h("h2", { class: "bx-h3 bx-mt-6" }, "Por modelo"),
+    h("div", { class: "bx-mt-4" }, table([
+      { label: "Modelo", get: (m) => m.model },
+      { label: "Pedidos", num: true, get: (m) => fmt(m.requests) },
+      { label: "Entrada", num: true, get: (m) => fmt(m.pt) },
+      { label: "Saída", num: true, get: (m) => fmt(m.ct) },
+      { label: "Bloqueados", num: true, get: (m) => fmt(m.blocked) },
+      { label: "Custo", num: true, get: (m) => usdTiny(m.cost) },
+    ], Object.values(byModel), "Sem uso no período.")),
+    h("h2", { class: "bx-h3 bx-mt-6" }, "Últimos pedidos"),
+    h("div", { class: "bx-mt-4" }, table([
+      { label: "Quando", get: (r) => when(r.ts) },
+      { label: "Chave", get: (r) => h("span", { class: "bx-hash" }, r.key_id) },
+      { label: "Modelo", get: (r) => r.model },
+      { label: "Via", get: (r) => r.api },
+      { label: "Status", get: (r) => tag(String(r.status), r.status === 200 ? "ok" : "bad") },
+      { label: "Tokens", num: true, get: (r) => `${fmt(r.prompt_tokens)} → ${fmt(r.completion_tokens)}` },
+      { label: "Latência", num: true, get: (r) => `${fmt(r.latency_ms)} ms` },
+      { label: "Custo", num: true, get: (r) => usdTiny(r.cost_usd) },
+    ], u.recent, "Nenhum pedido ainda.")));
+}
+
+function policyForm(onSubmit) {
+  const name = input({ required: true, maxlength: 120, placeholder: "ex.: dados pessoais de terceiros" });
+  const question = input({ required: true, maxlength: 500, placeholder: "O texto pede dados pessoais de outra pessoa?" });
+  const kind = select([["regex", "regex"], ["judge", "juiz (modelo)"]]);
+  const pattern = input({ maxlength: 2000, placeholder: "(?i)\\bcpf\\b" });
+  const evaluates = select([["request", "pedido"], ["response", "resposta"], ["both", "ambos"]]);
+  const mode = select([["monitor", "monitorar"], ["block", "bloquear"]]);
+  const state = select([["draft", "rascunho"], ["monitoring", "monitorando"], ["enforcing", "aplicando"], ["paused", "pausada"]]);
+  const applies = select([["all", "todos os pedidos"], ["selected", "projetos selecionados"], ["on_request", "só quando pedida"]]);
+  const projects = input({ placeholder: "projeto-a, projeto-b" });
+  const patternField = field("Padrão regex", pattern);
+  kind.addEventListener("change", () => { patternField.hidden = kind.value !== "regex"; });
+  const go = h("button", { class: "bx-btn", type: "submit" }, "Criar política");
+  const form = h("form", { class: "st-form" },
+    h("div", { class: "st-form st-form--row" }, field("Nome", name), field("Tipo", kind)),
+    field("Pergunta", question), patternField,
+    h("div", { class: "st-form st-form--row" }, field("Avalia", evaluates), field("Modo", mode), field("Estado", state), field("Aplica a", applies)),
+    field("Projetos (se \"selecionados\")", projects), h("div", {}, go));
+  form.addEventListener("submit", busy(go, () => onSubmit({
+    name: name.value, question: question.value, kind: kind.value, pattern: kind.value === "regex" ? pattern.value : null,
+    evaluates: evaluates.value, mode: mode.value, state: state.value, applies_to: applies.value,
+    projects: projects.value.split(",").map((s) => s.trim()).filter(Boolean),
+  })));
+  return form;
+}
+
+function policyTable(rows, base, admin) {
+  return table([
+    { label: "Política", get: (p) => h("div", {}, h("div", {}, p.name), h("div", { class: "bx-small bx-muted" }, p.question), h("div", { class: "bx-hash" }, p.id)) },
+    { label: "Tipo", get: (p) => h("div", {}, p.kind, p.pattern ? h("div", { class: "bx-hash" }, p.pattern) : null) },
+    { label: "Avalia", get: (p) => p.evaluates },
+    { label: "Aplica a", get: (p) => p.applies_to + (p.projects && p.projects !== "[]" ? ` ${p.projects}` : "") },
+    { label: "Modo", get: (p) => (p.editable === false ? tag("bloquear", "bad")
+      : patchSelect(p, "mode", [["monitor", "monitorar"], ["block", "bloquear"]], base, admin)) },
+    { label: "Estado", get: (p) => (p.editable === false ? tag("sempre ativo", "deep")
+      : patchSelect(p, "state", Object.entries(STATE_PT), base, admin)) },
+    { label: "", get: (p) => (p.editable === false ? h("span", { class: "bx-small bx-muted" }, "fixo") : btn("Remover", async () => {
+      if (!confirm(`Remover a política ${p.name}?`)) return;
+      await api(`${base}/${p.id}`, { method: "DELETE", admin });
+      toast("Política removida.");
+      render();
+    }, "bx-btn--danger")) },
+  ], rows, "Nenhuma política ainda.");
+}
+function patchSelect(p, fieldName, opts, base, admin) {
+  const s = select(opts, { value: p[fieldName], "aria-label": fieldName });
+  s.addEventListener("change", busy(null, async () => {
+    await api(`${base}/${p.id}`, { method: "PATCH", body: { [fieldName]: s.value }, admin });
+    toast("Política atualizada.");
+  }));
+  return s;
+}
+
+async function pagePolicies() {
+  const pols = await get("/account/policies");
+  return wrap(
+    pagehead("Console", "Políticas", "Valem para as chaves da sua conta, somadas às políticas globais do operador. Comece em rascunho ou monitorando e veja as marcações no header x-binary-policy-flags antes de bloquear."),
+    h("div", { class: "st-banner st-banner--deep" }, "Piso fixo, sempre ativo para todos: conteúdo sexual envolvendo menores é bloqueado no pedido e na resposta."),
+    h("div", { class: "bx-mt-5" }, policyTable(pols, "/account/policies", false)),
+    h("div", { class: "st-card bx-mt-6" }, h("h3", { class: "bx-h3" }, "Nova política"),
+      policyForm(async (body) => { await api("/account/policies", { method: "POST", body }); toast("Política criada."); render(); })));
+}
+
+const PG = { history: [] }; // conversa do playground: só na memória da aba
+async function pagePlayground() {
+  const keys = (await get("/account/keys")).filter((k) => k.active);
+  if (!keys.length) {
+    return wrap(pagehead("Console", "Playground"), h("div", { class: "st-card" }, h("p", { class: "bx-prose" }, "O playground usa uma das suas chaves (e o saldo da conta). Crie uma chave primeiro."),
+      h("a", { class: "bx-btn", href: "#/console/chaves" }, "Criar chave")));
+  }
+  const avail = S.models.filter((m) => m.status === "available");
+  const key = select(keys.map((k) => [k.id, `${k.name} · ${k.project}`]), { value: PG.key });
+  const model = select(avail.map((m) => [m.id, m.id]), { value: PG.model });
+  const temp = input({ type: "number", min: 0, max: 2, step: 0.1, value: PG.temp ?? 0.7 });
+  const maxTok = input({ type: "number", min: 1, max: 8192, value: PG.max ?? 512 });
+  const system = h("textarea", { class: "bx-textarea", id: `f${++uid}`, rows: 3, placeholder: "Instruções de sistema (opcional)" }, PG.system || "");
+  const chat = h("div", { class: "st-chat", "aria-live": "polite" });
+  const meta = h("div", { class: "bx-small bx-muted" });
+  const msg = h("textarea", { class: "bx-textarea", id: `f${++uid}`, rows: 3, placeholder: "Sua mensagem. Ctrl+Enter envia." });
+  const draw = () => chat.replaceChildren(...(PG.history.length ? PG.history : [{ role: "note", content: "A conversa fica só nesta aba. Nada é salvo no servidor." }])
+    .map((m) => h("div", { class: `st-msg st-msg--${m.role}` }, m.content)));
+  draw();
+  const send = h("button", { class: "bx-btn", type: "submit" }, "Enviar");
+  const form = h("form", { class: "bx-stack-v" }, field("Mensagem", msg), h("div", { class: "bx-hstack" }, send,
+    h("button", { class: "bx-btn bx-btn--ghost bx-btn--plain bx-btn--sm", type: "button", onclick: () => { PG.history = []; meta.textContent = ""; draw(); } }, "Limpar conversa"), meta));
+  const save = () => Object.assign(PG, { key: key.value, model: model.value, temp: temp.value, max: maxTok.value, system: system.value });
+  [key, model, temp, maxTok, system].forEach((i) => i.addEventListener("change", save));
+  msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
+  form.addEventListener("submit", busy(send, async () => {
+    const text = msg.value.trim();
+    if (!text) return;
+    save();
+    PG.history.push({ role: "user", content: text });
+    msg.value = "";
+    draw();
+    const messages = [...(system.value.trim() ? [{ role: "system", content: system.value.trim() }] : []),
+      ...PG.history.filter((m) => m.role !== "note")];
+    meta.textContent = "gerando…";
+    try {
+      const t0 = performance.now();
+      const { data, headers } = await api("/account/playground", { method: "POST",
+        body: { key_id: key.value, model: model.value, messages, max_tokens: +maxTok.value, temperature: +temp.value } });
+      PG.history.push({ role: "assistant", content: data.choices[0].message.content || "" });
+      const flags = headers.get("x-binary-policy-flags");
+      meta.textContent = `${fmt(data.usage.prompt_tokens)} → ${fmt(data.usage.completion_tokens)} tokens · ${usdTiny(data.usage.cost_usd)} · ${fmt((performance.now() - t0) / 1000, 1)} s${flags ? ` · marcado por ${flags}` : ""}`;
+      S.me = null; loadMe().then(() => drawNav("console", "console/playground"));
+    } catch (e) {
+      PG.history.push({ role: "note", content: e.message });
+      meta.textContent = "";
+      if (e.status === 401) throw e;
+    }
+    draw();
+    chat.scrollTop = chat.scrollHeight;
+  }));
+  return wrap(
+    pagehead("Console", "Playground", "Teste os modelos com uma das suas chaves. Cobra do saldo como a API. Nada da conversa é salvo."),
+    h("div", { class: "st-split" },
+      h("div", { class: "bx-stack-v" }, chat, form),
+      h("div", { class: "st-card st-form" }, field("Chave", key), field("Modelo", model), field("Temperatura", temp), field("Máximo de tokens de saída", maxTok), field("Sistema", system))));
+}
+
+async function pageCredits() {
+  const t = await get("/account/topups");
+  const amount = input({ type: "number", min: 5, max: 10000, step: 1, value: 25 });
+  const go = h("button", { class: "bx-btn", type: "submit" }, "Pedir recarga");
+  const form = h("form", { class: "st-form" },
+    h("div", { class: "bx-hstack" }, [10, 25, 100, 500].map((v) => h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost bx-btn--plain", type: "button", onclick: () => { amount.value = v; } }, usd(v, 0)))),
+    field("Valor em dólar (mínimo 5)", amount), h("div", {}, go));
+  form.addEventListener("submit", busy(go, async () => {
+    await api("/account/topups", { method: "POST", body: { usd: +amount.value } });
+    toast("Pedido enviado. O operador confirma o pagamento e credita.");
+    render();
+  }));
+  const ST = { pending: ["aguardando", "wait"], credited: ["creditado", "ok"], rejected: ["recusado", "bad"] };
+  return wrap(
+    pagehead("Console", "Créditos", "Pré-pago. Cada pedido desconta do saldo da conta, que é compartilhado por todas as suas chaves."),
+    h("div", { class: "st-split" },
+      h("div", { class: "st-card" }, h("div", { class: "bx-eyebrow" }, "Saldo"), h("div", { class: "bx-metric__value" }, usd(S.me.balance_usd)),
+        h("div", { class: "bx-metric__caption" }, "Antes de cada pedido conferimos se o saldo cobre o pior caso (entrada + max_tokens).")),
+      h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Recarregar"),
+        h("div", { class: "st-banner" }, "Pagamento online ainda não está ligado. O pedido vai para o operador, que combina o pagamento com você e credita."),
+        h("div", { class: "bx-mt-4" }, form))),
+    h("h2", { class: "bx-h3 bx-mt-6" }, "Pedidos de recarga"),
+    h("div", { class: "bx-mt-4" }, table([
+      { label: "Pedido", get: (r) => h("span", { class: "bx-hash" }, r.id) }, { label: "Valor", num: true, get: (r) => usd(r.usd) },
+      { label: "Status", get: (r) => tag(...(ST[r.status] || [r.status])) }, { label: "Criado", get: (r) => when(r.created) },
+      { label: "Decidido", get: (r) => when(r.decided) },
+    ], t.requests, "Nenhum pedido.")),
+    h("h2", { class: "bx-h3 bx-mt-6" }, "Extrato"),
+    h("div", { class: "bx-mt-4" }, table([
+      { label: "Quando", get: (r) => when(r.ts) }, { label: "Tipo", get: (r) => (r.kind === "topup" ? "crédito" : "uso") },
+      { label: "Referência", get: (r) => r.ref }, { label: "Valor", num: true, get: (r) => usdTiny(r.usd) },
+    ], t.ledger, "Sem movimentos.")));
+}
+
+// ================================================================== painel do operador
+function adminLogin() {
+  const key = input({ type: "password", autocomplete: "off", required: true });
+  const go = h("button", { class: "bx-btn", type: "submit" }, "Abrir painel");
+  const form = h("form", { class: "st-form" }, field("Chave de operador", key), h("div", {}, go));
+  form.addEventListener("submit", busy(go, async () => {
+    ADMIN = key.value;
+    try { await get("/admin/accounts", { admin: true }); } catch (e) { ADMIN = ""; throw e; }
+    sessionStorage.setItem("ablit_admin", ADMIN);
+    render();
+  }));
+  return h("div", { class: "bx-wrap" }, h("div", { class: "st-auth st-card" },
+    h("div", { class: "bx-eyebrow" }, "Operador"), h("h1", { class: "bx-h2 bx-mt-4" }, "Painel do operador"),
+    h("p", { class: "bx-prose bx-mt-4" }, "A chave fica só nesta aba (sessionStorage) e vai no header x-admin-key. O servidor guarda apenas o SHA-256 dela."),
+    h("div", { class: "bx-mt-5" }, form)));
+}
+const A = (p, o = {}) => get(p, { ...o, admin: true });
+const awrap = (title, prose, ...kids) => wrap(pagehead("Operador", title, prose), ...kids);
+
+async function adminHome() {
+  const [accounts, pending, usage] = await Promise.all([A("/admin/accounts"), A("/admin/topups?status=pending"), A("/admin/usage")]);
+  const spent = usage.by_model.reduce((a, r) => a + r.cost_usd, 0);
+  const reqs = usage.by_model.reduce((a, r) => a + r.requests, 0);
+  const health = await get("/health");
+  return awrap("Visão geral", "Contas, saldo em circulação, recargas a decidir e estado do servidor de inferência.",
+    h("div", { class: "st-kpis" },
+      kpi("Contas", fmt(accounts.length), `${fmt(accounts.filter((a) => a.active).length)} ativas`),
+      kpi("Saldo em contas", usd(accounts.reduce((a, x) => a + x.balance_usd, 0))),
+      kpi("Recargas pendentes", fmt(pending.length)),
+      kpi("Receita de uso", usdTiny(spent), `${fmt(reqs)} pedidos`)),
+    h("div", { class: "st-split bx-mt-5" },
+      h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Recargas a decidir"), topupTable(pending.slice(0, 5)),
+        h("a", { class: "bx-link bx-small", href: "#/admin/creditos" }, "Todas as recargas")),
+      h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Servidor"),
+        h("div", { class: "bx-hstack" }, tag(health.upstream ? "inferência configurada" : "sem inferência", health.upstream ? "ok" : "bad"),
+          tag(health.judge ? "juiz ligado" : "juiz desligado (piso por regex)", health.judge ? "ok" : "wait"),
+          tag(S.info.signup_open ? "cadastro aberto" : "cadastro fechado", "deep")),
+        h("p", { class: "bx-small bx-muted" }, `Modelos disponíveis: ${health.models.join(", ") || "nenhum"}`),
+        h("a", { class: "bx-link bx-small", href: "#/admin/modelos" }, "Ver modelos no servidor"))));
+}
+
+async function adminAccounts() {
+  const rows = await A("/admin/accounts");
+  const email = input({ type: "email", required: true });
+  const pw = input({ type: "password", minlength: 12, required: true, autocomplete: "new-password" });
+  const credits = input({ type: "number", min: 0, step: 1, value: 0 });
+  const go = h("button", { class: "bx-btn", type: "submit" }, "Criar conta");
+  const form = h("form", { class: "st-form" }, h("div", { class: "st-form st-form--row" },
+    field("Email", email), field("Senha inicial (12+)", pw), field("Crédito inicial (US$)", credits)), h("div", {}, go));
+  form.addEventListener("submit", busy(go, async () => {
+    await A("/admin/accounts", { method: "POST", body: { email: email.value, password: pw.value, credits_usd: +credits.value } });
+    toast("Conta criada. Envie o acesso ao cliente por um canal seguro.");
+    render();
+  }));
+  return awrap("Contas", "Com o cadastro fechado, só o operador cria contas. Desativar derruba as sessões e as chaves da conta param na hora.",
+    h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Nova conta"), form),
+    h("div", { class: "bx-mt-6" }, table([
+      { label: "Conta", get: (a) => h("div", {}, h("div", {}, a.email), h("div", { class: "bx-hash" }, a.id)) },
+      { label: "Criada", get: (a) => when(a.created) },
+      { label: "Chaves", num: true, get: (a) => fmt(a.active_keys) },
+      { label: "Gasto", num: true, get: (a) => usdTiny(a.spent_usd) },
+      { label: "Saldo", num: true, get: (a) => usd(a.balance_usd) },
+      { label: "Status", get: (a) => tag(a.active ? "ativa" : "desativada", a.active ? "ok" : "bad") },
+      { label: "", get: (a) => {
+        const amt = input({ type: "number", min: 1, step: 1, placeholder: "US$", "aria-label": `crédito para ${a.email}` });
+        amt.classList.add("st-amt");
+        return h("div", { class: "bx-hstack" }, amt,
+          btn("Creditar", async () => {
+            if (!(+amt.value > 0)) throw new Error("Informe um valor.");
+            await A(`/admin/accounts/${a.id}/credits`, { method: "POST", body: { usd: +amt.value } });
+            toast(`${usd(+amt.value)} creditados.`);
+            render();
+          }),
+          btn(a.active ? "Desativar" : "Reativar", async () => {
+            if (a.active && !confirm(`Desativar ${a.email}?`)) return;
+            await A(`/admin/accounts/${a.id}/active?active=${!a.active}`, { method: "POST" });
+            render();
+          }, a.active ? "bx-btn--danger" : "bx-btn--ghost"));
+      } },
+    ], rows, "Nenhuma conta ainda.")));
+}
+
+function topupTable(rows) {
+  const ST = { pending: ["aguardando", "wait"], credited: ["creditado", "ok"], rejected: ["recusado", "bad"] };
+  return table([
+    { label: "Conta", get: (r) => h("div", {}, h("div", {}, r.email), h("div", { class: "bx-hash" }, r.id)) },
+    { label: "Valor", num: true, get: (r) => usd(r.usd) },
+    { label: "Pedido", get: (r) => when(r.created) },
+    { label: "Status", get: (r) => tag(...(ST[r.status] || [r.status])) },
+    { label: "", get: (r) => (r.status === "pending" ? h("div", { class: "bx-hstack" },
+      btn("Creditar", async () => {
+        if (!confirm(`Confirmar o pagamento de ${usd(r.usd)} de ${r.email} e creditar?`)) return;
+        await A(`/admin/topups/${r.id}/credit`, { method: "POST" }); toast("Creditado."); render();
+      }),
+      btn("Recusar", async () => { await A(`/admin/topups/${r.id}/reject`, { method: "POST" }); toast("Recusado."); render(); }, "bx-btn--danger"))
+      : h("span", { class: "bx-small bx-muted" }, when(r.decided))) },
+  ], rows, "Nenhuma recarga pendente.");
+}
+
+async function adminTopups() {
+  const status = sessionStorage.getItem("ablit_topst") || "pending";
+  const rows = await A(`/admin/topups?status=${status}`);
+  const pills = h("div", { class: "st-pill-nav" }, [["pending", "Pendentes"], ["credited", "Creditadas"], ["rejected", "Recusadas"], ["all", "Todas"]].map(([v, l]) =>
+    h("a", { href: "#/admin/creditos", "aria-current": v === status ? "page" : null, onclick: (e) => { e.preventDefault(); sessionStorage.setItem("ablit_topst", v); render(); } }, l)));
+  return awrap("Recargas", "Sem provedor de pagamento ligado: o cliente pede, você confirma o pagamento por fora e credita aqui. Tudo entra no extrato.", pills, topupTable(rows));
+}
+
+async function adminKeys() {
+  const u = await A("/admin/usage");
+  const slot = h("div");
+  const name = input({ required: true, maxlength: 80 });
+  const project = input({ value: "default", maxlength: 80 });
+  const credits = input({ type: "number", min: 0, step: 1, value: 10 });
+  const rpm = input({ type: "number", min: 1, max: 10000, value: 60 });
+  const go = h("button", { class: "bx-btn", type: "submit" }, "Criar chave direta");
+  const form = h("form", { class: "st-form" }, h("div", { class: "st-form st-form--row" },
+    field("Nome", name), field("Projeto", project), field("Saldo próprio (US$)", credits), field("rpm", rpm)),
+    h("div", { class: "bx-stack-v" }, h("span", { class: "bx-eyebrow" }, "Modelos (nenhum = todos)"), modelChecks("adminkeymodels")), h("div", {}, go));
+  form.addEventListener("submit", busy(go, async () => {
+    const sel = checked("adminkeymodels");
+    const r = await A("/admin/keys", { method: "POST", body: { name: name.value, project: project.value, credits_usd: +credits.value, rpm: +rpm.value, models: sel.length ? sel : null } });
+    slot.replaceChildren(secretCard(`Chave ${r.id}`, r.key));
+    toast("Chave criada.");
+  }));
+  return awrap("Chaves diretas", "Chaves com saldo próprio, sem conta de cliente (integrações internas, agentes do OS). As chaves de clientes usam o saldo da conta e aparecem como \"conta\".",
+    slot, h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Nova chave direta"), form),
+    h("div", { class: "bx-mt-6" }, table([
+      { label: "Chave", get: (k) => h("div", {}, h("div", {}, k.name), h("div", { class: "bx-hash" }, k.id)) },
+      { label: "Projeto", get: (k) => k.project },
+      { label: "rpm", num: true, get: (k) => fmt(k.rpm) },
+      { label: "Saldo", num: true, get: (k) => (k.balance_usd === null ? "conta" : usd(k.balance_usd)) },
+      { label: "Status", get: (k) => tag(k.active ? "ativa" : "revogada", k.active ? "ok" : "bad") },
+      { label: "", get: (k) => (k.active ? h("div", { class: "bx-hstack" },
+        k.balance_usd === null ? null : btn("+ US$ 10", async () => { await A(`/admin/keys/${k.id}/credits`, { method: "POST", body: { usd: 10 } }); render(); }, "bx-btn--ghost"),
+        btn("Revogar", async () => { if (!confirm(`Revogar ${k.name}?`)) return; await A(`/admin/keys/${k.id}/revoke`, { method: "POST" }); render(); }, "bx-btn--danger")) : "") },
+    ], u.keys, "Nenhuma chave.")));
+}
+
+async function adminPolicies() {
+  const pols = await A("/admin/policies");
+  return awrap("Políticas globais", "Valem para todas as chaves, somadas às políticas de cada conta. O piso é fixo: não dá para pausar, editar nem remover.",
+    policyTable(pols, "/admin/policies", true),
+    h("div", { class: "st-card bx-mt-6" }, h("h3", { class: "bx-h3" }, "Nova política global"),
+      policyForm(async (body) => { await A("/admin/policies", { method: "POST", body }); toast("Política criada."); render(); })));
+}
+
+async function adminModels() {
+  let status = null;
+  let err = null;
+  try { status = await A("/admin/models/status"); } catch (e) { if (e.status === 401) throw e; err = e.message; }
+  const byId = Object.fromEntries((status || []).map((s) => [s.model, s]));
+  return awrap("Modelos", "O servidor de inferência não tem porta pública: o download dos pesos é pedido por aqui e pode levar dezenas de minutos.",
+    err ? h("div", { class: "st-banner" }, `Servidor de inferência: ${err}`) : null,
+    h("div", { class: "bx-mt-5" }, table([
+      { label: "Modelo", get: (m) => h("div", {}, h("div", {}, m.id), h("div", { class: "bx-small bx-muted" }, m.description), byId[m.id] ? h("div", { class: "bx-hash" }, byId[m.id].served) : null) },
+      { label: "Preço (1M)", get: (m) => `${usd(m.pricing_usd_per_mtok.input)} / ${usd(m.pricing_usd_per_mtok.output)}` },
+      { label: "Status", get: (m) => statusTag(m.status) },
+      { label: "Pesos", get: (m) => (!byId[m.id] ? "—" : tag(byId[m.id].downloaded ? "baixados" : "não baixados", byId[m.id].downloaded ? "ok" : "wait")) },
+      { label: "", get: (m) => (m.status === "available" && byId[m.id] && !byId[m.id].downloaded ? btn("Baixar pesos", async () => {
+        toast("Baixando. Isso pode levar muito tempo; não feche a aba.");
+        await A("/admin/models/pull", { method: "POST", body: { model: m.id } });
+        toast("Pesos baixados."); render();
+      }) : "") },
+    ], S.models)));
+}
+
+async function adminUsage() {
+  const [u, accounts] = await Promise.all([A("/admin/usage"), A("/admin/accounts")]);
+  const keyName = Object.fromEntries(u.keys.map((k) => [k.id, k.name]));
+  const byModel = {};
+  for (const r of u.by_model) {
+    const m = byModel[r.model] || (byModel[r.model] = { model: r.model, requests: 0, tokens: 0, cost: 0, blocked: 0 });
+    m.requests += r.requests; m.tokens += r.prompt_tokens + r.completion_tokens; m.cost += r.cost_usd; m.blocked += r.blocked;
+  }
+  return awrap("Uso", "Agregados de metadados, desde o início. Nenhum conteúdo de pedido é guardado.",
+    h("h2", { class: "bx-h3" }, "Por modelo"),
+    h("div", { class: "bx-mt-4" }, table([
+      { label: "Modelo", get: (m) => m.model }, { label: "Pedidos", num: true, get: (m) => fmt(m.requests) },
+      { label: "Tokens", num: true, get: (m) => fmt(m.tokens) }, { label: "Bloqueados", num: true, get: (m) => fmt(m.blocked) },
+      { label: "Receita", num: true, get: (m) => usdTiny(m.cost) },
+    ], Object.values(byModel), "Sem uso.")),
+    h("h2", { class: "bx-h3 bx-mt-6" }, "Por chave e modelo"),
+    h("div", { class: "bx-mt-4" }, table([
+      { label: "Chave", get: (r) => h("div", {}, h("div", {}, keyName[r.key_id] || "—"), h("div", { class: "bx-hash" }, r.key_id)) },
+      { label: "Modelo", get: (r) => r.model }, { label: "Pedidos", num: true, get: (r) => fmt(r.requests) },
+      { label: "OK", num: true, get: (r) => fmt(r.ok) }, { label: "Bloqueados", num: true, get: (r) => fmt(r.blocked) },
+      { label: "Custo", num: true, get: (r) => usdTiny(r.cost_usd) },
+    ], u.by_model, "Sem uso.")),
+    h("h2", { class: "bx-h3 bx-mt-6" }, "Por conta"),
+    h("div", { class: "bx-mt-4" }, table([
+      { label: "Conta", get: (a) => a.email }, { label: "Chaves ativas", num: true, get: (a) => fmt(a.active_keys) },
+      { label: "Gasto", num: true, get: (a) => usdTiny(a.spent_usd) }, { label: "Saldo", num: true, get: (a) => usd(a.balance_usd) },
+    ], accounts, "Nenhuma conta.")));
+}
+
+// ------------------------------------------------------------------ início
+window.addEventListener("hashchange", render);
+render();

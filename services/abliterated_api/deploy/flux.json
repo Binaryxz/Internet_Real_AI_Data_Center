@@ -13,7 +13,9 @@
       "domains": [""],
       "environmentParameters": [
         "ABLIT_UPSTREAM_URL=http://fluxollama_baiosablit:11434/v1",
-        "ABLIT_ADMIN_KEY_SHA256=REPLACE_WITH_SHA256_OF_ADMIN_KEY"
+        "ABLIT_ADMIN_KEY_SHA256=REPLACE_WITH_SHA256_OF_ADMIN_KEY",
+        "ABLIT_COOKIE_SECURE=1",
+        "ABLIT_SIGNUP_OPEN=0"
       ],
       "commands": [],
       "containerData": "g:/appdata",

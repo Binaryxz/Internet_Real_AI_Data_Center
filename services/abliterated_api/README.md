@@ -18,6 +18,24 @@ uvicorn --factory app.main:create_app --port 8080 --no-access-log
 pytest
 ```
 
+## Telas
+
+O mesmo servidor serve o site em `/` (pasta `web/`, design system Binary Tech Operations copiado de `binary_ai_os/ui/ds`; um teste garante que as cópias são iguais).
+
+| Área | Telas |
+|---|---|
+| Público | Início, Modelos e preços (com calculadora), Documentação (início rápido, autenticação, chat, messages, modelos, políticas, erros), Dados e privacidade, Termos, Entrar, Criar conta |
+| Console do cliente | Visão geral, Chaves, Uso, Políticas, Playground, Créditos |
+| Painel do operador (`#/admin`) | Visão geral, Contas, Recargas, Chaves diretas, Políticas globais, Modelos, Uso |
+
+Capturas em `docs/os/checkpoints/img/04-*.png`.
+
+**Contas.** Senha com scrypt e sessão em cookie httpOnly com SameSite=Strict. Toda rota que muda estado exige o header `x-bx-csrf: 1`. O login trava após 5 erros em 15 minutos. O cadastro fica **fechado** por padrão (`ABLIT_SIGNUP_OPEN=0`), e quem cria as contas é o operador. As chaves do cliente debitam o saldo da conta.
+
+**Recarga.** Ainda não há provedor de pagamento: o cliente faz o pedido e o operador confirma o pagamento por fora e credita.
+
+**Playground.** Usa uma chave da própria conta, é cobrado como a API e não grava a conversa.
+
 ## Usar
 
 ```python
@@ -39,6 +57,10 @@ r = client.chat.completions.create(model="binary-abliterated-flash",
 | `GET /admin/models/status` | Quais modelos já estão baixados. |
 | `GET /v1/balance` | Saldo da chave. |
 | `GET /legal/terms` | Termos de uso (rascunho). |
+| `/account/*` | Sessão do cliente: signup, login, logout, me, keys, usage, policies, playground, topups. |
+| `GET\|POST /admin/accounts`, `POST /admin/accounts/{id}/credits\|active` | Contas de cliente. |
+| `GET /admin/topups`, `POST /admin/topups/{id}/credit\|reject` | Pedidos de recarga. |
+| `GET /public/models`, `GET /public/info` | Catálogo público e se o cadastro está aberto. |
 
 Todas as rotas `/admin` usam o header `x-admin-key`.
 
@@ -51,6 +73,9 @@ Todas as rotas `/admin` usam o header `x-admin-key`.
 | `ABLIT_ADMIN_KEY_SHA256` | Hash da chave admin; nunca a chave em si. |
 | `ABLIT_JUDGE_URL`, `ABLIT_JUDGE_MODEL`, `ABLIT_JUDGE_KEY` | Juiz das políticas (modelo com recusa). |
 | `ABLIT_DATA_DIR`, `ABLIT_MODELS_FILE` | Onde ficam os dados e a lista de modelos. |
+| `ABLIT_SIGNUP_OPEN` | `1` abre o cadastro público. O padrão é `0` (privado). |
+| `ABLIT_SIGNUP_CREDIT_USD` | Crédito inicial de quem se cadastra. O padrão é 0. |
+| `ABLIT_COOKIE_SECURE` | `1` em produção, atrás de HTTPS. |
 
 ## Flux
 
