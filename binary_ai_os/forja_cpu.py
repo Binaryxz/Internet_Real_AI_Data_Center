@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -121,9 +122,14 @@ class Runtime:
         if self._convert is None and self.convert is None:
             log(f"baixando o conversor GGUF do llama.cpp ({LLAMA_CPP[1]})")
             dst = self.root / "llama.cpp"
-            subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", LLAMA_CPP[1], "--filter=blob:none",
-                            "--sparse", LLAMA_CPP[0], str(dst)], check=True, timeout=900)
-            subprocess.run(["git", "-C", str(dst), "sparse-checkout", "set", "gguf-py", "conversion"], check=False, timeout=300)
+            if dst.exists():  # sobra de uma tentativa interrompida: o git não clona por cima
+                shutil.rmtree(dst, ignore_errors=True)
+            _run(["git", "clone", "-q", "--depth", "1", "--branch", LLAMA_CPP[1], "--filter=blob:none",
+                  "--sparse", LLAMA_CPP[0], str(dst)], 900)
+            subprocess.run(["git", "-C", str(dst), "sparse-checkout", "set", "gguf-py", "conversion"],
+                           capture_output=True, timeout=300)
+            if self.convert is None:
+                raise RuntimeError("o llama.cpp baixou sem convert_hf_to_gguf.py")
             _run([self.python, "-m", "pip", "--isolated", "install", "-q", "--no-cache-dir", str(dst / "gguf-py"),
                   "mistral-common"], 1800)  # o conversor importa mistral_common
 
