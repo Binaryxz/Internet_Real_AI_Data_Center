@@ -533,11 +533,7 @@ async function render() {
   const [re, name, navHref] = ROUTES.find(([r]) => r.test(hash)) || ROUTES[0];
   document.querySelectorAll("#nav a").forEach((a) => { if (a.getAttribute("href") !== navHref) a.removeAttribute("aria-current"); else a.setAttribute("aria-current", "page"); });
   if (!KEY || !S.factory) {
-    view.replaceChildren(section("bx-deep bx-section",
-      h("span", { class: "bx-badge" }, "MULTIMODAL"),
-      h("h1", { class: "bx-display bx-mt-5" }, "Binary AI OS"),
-      h("p", { class: "bx-prose bx-mt-5" }, "Console de operação. Informe sua chave de API no topo para entrar."),
-      h("div", { class: "bx-mt-6" }, h("button", { class: "bx-btn", type: "button", onclick: () => $("#apikey").focus() }, "Informar chave"))));
+    view.replaceChildren(...landing());
     return;
   }
   try {

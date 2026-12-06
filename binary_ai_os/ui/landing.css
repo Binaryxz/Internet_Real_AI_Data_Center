@@ -1,0 +1,25 @@
+/* Página de entrada do Binary AI OS. Só tokens do DS. */
+.lp-hero__grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: var(--bx-s7); align-items: center; }
+.lp-lead { max-width: 560px; }
+.lp-shot { margin: 0; }
+.lp-shot img { display: block; width: 100%; height: auto; border: 1px solid var(--bx-line-dark); border-radius: var(--bx-r-sm); box-shadow: 0 24px 60px rgba(0, 0, 0, .35); }
+.lp-numbers { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--bx-s5); }
+.lp-numbers h4 { font-size: 16px; font-weight: 400; margin: var(--bx-s3) 0 var(--bx-s1); }
+.lp-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 var(--bx-s6); }
+.lp-steps li { display: grid; grid-template-columns: 34px 1fr; gap: 4px 12px; padding: 18px 0; border-top: 1px solid var(--bx-line); }
+.lp-steps li .bx-small { grid-column: 2; line-height: 1.5; }
+.lp-steps b { font-weight: 500; }
+.lp-steps__n { font-size: 12px; color: var(--bx-green); font-variant-numeric: tabular-nums; padding-top: 2px; grid-row: span 2; }
+.lp-modules { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.lp-tile--plain { grid-template-columns: 0 1fr; gap: 4px 0; }
+.lp-gifs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--bx-s6); }
+.lp-gif { margin: 0; min-width: 0; }
+.lp-gif img { display: block; width: 100%; height: auto; border: 1px solid var(--bx-line); border-radius: var(--bx-r-sm); background: var(--bx-sage-50); }
+.lp-gif figcaption { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+
+@media (max-width: 980px) {
+  .lp-hero__grid, .lp-gifs { grid-template-columns: 1fr; }
+  .lp-numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lp-steps, .lp-modules { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 600px) { .lp-steps, .lp-modules { grid-template-columns: 1fr; } }
