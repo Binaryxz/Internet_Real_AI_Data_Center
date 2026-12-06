@@ -13,9 +13,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from . import NAME, __version__, catalog
 from .artifacts import ArtifactStore
@@ -31,7 +31,6 @@ from .mcp import McpGate, client_config, load_servers, matrix, role_mcp_problems
 from .sandbox import Sandbox
 from .registry import Registry
 from .store import Store
-from .studio import MEDIA, PREVIEW_CSP, Studio, StudioError
 
 ROLE_RANK = {"viewer": 0, "operator": 1, "admin": 2}
 MAX_UPLOAD = 50 * 1024 * 1024
@@ -56,8 +55,6 @@ class Settings:
     trusted_signers: str = field(default_factory=lambda: os.environ.get("BAIOS_TRUSTED_SIGNERS", ""))
     models_path: Path = field(default_factory=catalog_path)
     mcp_path: Path = REPO_ROOT / "mcp" / "servers.yaml"
-    # segundos entre pedaços transmitidos no Polímata Studio (0 = sem pausa)
-    studio_pace: float = field(default_factory=lambda: float(os.environ.get("BAIOS_STUDIO_PACE", "0.012")))
 
 
 def parse_api_keys(spec: str) -> dict[str, Principal]:
@@ -108,19 +105,6 @@ class McpCheckIn(BaseModel):
     approval_id: str | None = None
 
 
-class StudioIn(BaseModel):
-    prompt: str = Field(min_length=2, max_length=4000)
-    title: str | None = Field(default=None, max_length=80)
-
-
-class StudioMsgIn(BaseModel):
-    prompt: str = Field(min_length=1, max_length=4000)
-
-
-class StudioVersionIn(BaseModel):
-    version: int | None = None
-
-
 class FluxModelsIn(BaseModel):
     models: list[str]
     cpu: float = 8.0
@@ -158,8 +142,6 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     factory = Factory(orch, registry, artifacts, s.blueprints_dir, s.data_dir, agent_signers,
                       sandbox=sandbox, deployer=deployer, brain=brain if brain is not None else brain_from_env())
     api_keys = parse_api_keys(s.api_keys)
-    studio = Studio(s.data_dir, brain=factory.brain, pace=s.studio_pace,
-                    blocked=lambda: orch.global_killed, audit=store.audit)
     forja = forja or LocalForjaStub()
 
     from contextlib import asynccontextmanager
@@ -179,7 +161,6 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     app.state.artifacts = artifacts
     app.state.store = store
     app.state.forja = forja
-    app.state.studio = studio
 
     def lookup(key: str | None) -> Principal | None:
         if not key:
@@ -556,149 +537,6 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
             for t in tasks:
                 t.cancel()
             orch.unsubscribe(pid, q)
-
-    # ------------------------------------------------------------- Polímata Studio
-    def get_studio(sid: str) -> dict:
-        try:
-            return studio.view(sid)
-        except KeyError:
-            raise HTTPException(404, "projeto não encontrado") from None
-
-    def studio_conflict(e: StudioError) -> HTTPException:
-        return HTTPException(409, {"problems": [str(e)]})
-
-    async def studio_turn(sid: str, prompt: str, actor: str) -> None:
-        try:
-            studio.start_turn(sid, prompt, actor)
-        except StudioError as e:
-            raise studio_conflict(e) from None
-        asyncio.get_running_loop().run_in_executor(None, studio.run_turn, sid, prompt)
-
-    def serve_file(files: dict[str, str], path: str) -> Response:
-        path = (path or "index.html").lstrip("/")
-        if path.endswith("/"):
-            path += "index.html"
-        if path not in files:
-            raise HTTPException(404, "arquivo não encontrado")
-        ext = "." + path.rsplit(".", 1)[-1]
-        return Response(files[path], media_type=MEDIA.get(ext, "text/plain; charset=utf-8"), headers={
-            "content-security-policy": PREVIEW_CSP, "x-content-type-options": "nosniff",
-            "referrer-policy": "no-referrer", "cache-control": "no-store"})
-
-    @app.get("/os/studio")
-    def studio_list(_: Principal = Depends(viewer)):
-        return {"projects": studio.list(), "mode": "modelo" if studio.brain else "demonstração",
-                "brain": getattr(studio.brain, "name", None), "team": studio_team()}
-
-    def studio_team():
-        from .studio import TEAM
-        return TEAM
-
-    @app.post("/os/studio", status_code=201)
-    async def studio_create(body: StudioIn, p: Principal = Depends(operator)):
-        try:
-            proj = studio.create(body.prompt, p.name, body.title)
-        except StudioError as e:
-            raise studio_conflict(e) from None
-        await studio_turn(proj["id"], body.prompt, p.name)
-        return studio.view(proj["id"])
-
-    @app.get("/os/studio/{sid}")
-    def studio_get(sid: str, _: Principal = Depends(viewer)):
-        return get_studio(sid) | {"events": studio.events(sid)}
-
-    @app.get("/os/studio/{sid}/files")
-    def studio_files(sid: str, version: int | None = None, _: Principal = Depends(viewer)):
-        get_studio(sid)
-        try:
-            return studio.files(sid, version)
-        except KeyError:
-            raise HTTPException(404, "versão não encontrada") from None
-
-    @app.post("/os/studio/{sid}/messages", status_code=202)
-    async def studio_message(sid: str, body: StudioMsgIn, p: Principal = Depends(operator)):
-        get_studio(sid)
-        await studio_turn(sid, body.prompt, p.name)
-        return {"accepted": True}
-
-    @app.post("/os/studio/{sid}/revert")
-    def studio_revert(sid: str, body: StudioVersionIn, p: Principal = Depends(operator)):
-        get_studio(sid)
-        if body.version is None:
-            raise HTTPException(422, "informe a versão")
-        try:
-            return studio.revert(sid, body.version, p.name)
-        except KeyError:
-            raise HTTPException(404, "versão não encontrada") from None
-        except StudioError as e:
-            raise studio_conflict(e) from None
-
-    @app.post("/os/studio/{sid}/publish")
-    def studio_publish(sid: str, body: StudioVersionIn = StudioVersionIn(), p: Principal = Depends(operator)):
-        get_studio(sid)
-        try:
-            return studio.publish(sid, body.version, p.name)
-        except KeyError:
-            raise HTTPException(404, "versão não encontrada") from None
-        except StudioError as e:
-            raise studio_conflict(e) from None
-
-    @app.delete("/os/studio/{sid}/publish")
-    def studio_unpublish(sid: str, p: Principal = Depends(operator)):
-        get_studio(sid)
-        studio.unpublish(sid, p.name)
-        return {"published": None}
-
-    # A prévia não leva a chave do console: o token do projeto vai no caminho e o
-    # documento roda em sandbox de origem opaca (ver PREVIEW_CSP).
-    @app.get("/os/studio/{sid}/preview/{token}/{version}/{path:path}")
-    def studio_preview(sid: str, token: str, version: int, path: str = ""):
-        try:
-            proj = studio.get(sid)
-            if not hmac.compare_digest(proj["preview_token"], token):
-                raise KeyError(sid)
-            files = studio.files(sid, version)
-        except KeyError:
-            raise HTTPException(404, "não encontrado") from None
-        return serve_file(files, path)
-
-    @app.get("/os/pub/{token}/{path:path}")
-    def studio_public(token: str, path: str = ""):
-        found = studio.find_published(token)
-        if found is None:
-            raise HTTPException(404, "não encontrado")
-        return serve_file(studio.files(*found), path)
-
-    @app.websocket("/os/studio/{sid}/stream")
-    async def studio_stream(ws: WebSocket, sid: str):
-        if lookup(ws.query_params.get("key")) is None:
-            await ws.close(code=4401)
-            return
-        try:
-            studio.get(sid)
-        except KeyError:
-            await ws.close(code=4404)
-            return
-        await ws.accept()
-        q = studio.subscribe(sid)
-
-        async def pump():
-            while True:
-                await ws.send_text(json.dumps(await q.get(), ensure_ascii=False))
-
-        async def until_disconnect():
-            while (await ws.receive())["type"] != "websocket.disconnect":
-                pass
-
-        tasks = [asyncio.create_task(pump()), asyncio.create_task(until_disconnect())]
-        try:
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        except WebSocketDisconnect:
-            pass
-        finally:
-            for t in tasks:
-                t.cancel()
-            studio.unsubscribe(sid, q)
 
     # ----------------------------------------------------------------- UI
     if UI_DIR.is_dir():

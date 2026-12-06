@@ -586,8 +586,7 @@ function closeIdea() {
   $("#drawer").setAttribute("aria-hidden", "true");
   $("#scrim").classList.remove("bx-scrim--open");
 }
-// "Nova ideia" abre o Polímata: pedir e ver o time construindo ao vivo.
-$("#open-idea").addEventListener("click", () => { location.hash = "#/polimata"; });
+$("#open-idea").addEventListener("click", openIdea);
 $("#close-idea").addEventListener("click", closeIdea);
 $("#scrim").addEventListener("click", closeIdea);
 document.addEventListener("keydown", (e) => e.key === "Escape" && closeIdea());
