@@ -9,3 +9,5 @@ htmlcov/
 data/
 workspaces/
 blueprints/*/template/runtime/
+.ollama/
+.data/
