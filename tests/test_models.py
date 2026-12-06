@@ -80,21 +80,29 @@ def test_endpoints_need_credentials_or_opt_in():
 def test_router_falls_back_and_records_model():
     env = {"AWS_BEARER_TOKEN_BEDROCK": "tok", "BAIOS_OLLAMA_URL": "http://ollama:11434"}
     calls = []
+    first = "hf.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF:Q4_K"
 
     def post(url, headers, json, timeout):
         calls.append((url, json["model"], headers.get("authorization")))
-        if json["model"] == "us.moonshotai.kimi-k3":
+        if json["model"] == first:
             return httpx.Response(503, request=httpx.Request("POST", url))
         return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}], "usage": {"total_tokens": 7}},
                               request=httpx.Request("POST", url))
 
     r = RouterBrain(cat(env), "polimata", post=post)
     assert r.complete("s", "p") == ("ok", 7)
-    assert r.last_model == "ergo-1.0"
-    assert calls[0] == ("https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1/chat/completions",
-                        "us.moonshotai.kimi-k3", "Bearer tok")
-    assert calls[1][1] == "us.amazon.ergo-1.0"
+    assert r.last_model == "qwen3.8-27b-abliterated"
+    assert calls[0] == ("http://ollama:11434/v1/chat/completions", first, None)
+    assert calls[1][1] == "hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:UD-IQ4_XS"
     assert [a["ok"] for a in r.attempts] == [False, True]
+
+
+def test_routing_uses_only_own_models():
+    c = cat()
+    for role, chain in c.routing.items():
+        for mid in chain:
+            assert c.endpoints[c.models[mid].endpoint].where == "self_hosted", (role, mid)
+    assert not any(c.models[m].abliterated for m in c.routing["qa_safety"])
 
 
 def test_router_without_anything_configured():
@@ -105,8 +113,9 @@ def test_router_without_anything_configured():
 
 
 def test_brain_from_env_builds_router():
-    b = brain_from_env("polimata", env={"AWS_BEARER_TOKEN_BEDROCK": "t"})
-    assert isinstance(b, RouterBrain) and b.name == "polimata: kimi-k3 → ergo-1.0"
+    assert brain_from_env("polimata", env={"AWS_BEARER_TOKEN_BEDROCK": "t"}) is None   # só API de terceiros: não liga
+    b = brain_from_env("polimata", env={"BAIOS_OLLAMA_URL": "http://ollama:11434"})
+    assert isinstance(b, RouterBrain) and b.name.startswith("polimata: qwen3.6-35b-a3b-abliterated → qwen3.8-27b-abliterated")
 
 
 def test_k3c_invokes_binary_and_cleans_up(tmp_path):
@@ -168,7 +177,9 @@ def test_api_models(client, monkeypatch):
     assert body["problems"] == [] and body["flux_limits"]["ram_mb"] == 59000
     assert all("key" not in e or e.get("key") is None for e in body["endpoints"])
     k3 = next(m for m in body["models"] if m["id"] == "kimi-k3")
-    assert set(k3["roles"]) == {"polimata", "llm_engineer", "qa_safety"}
+    assert k3["roles"] == []  # API de terceiros fica fora do time
+    own = next(m for m in body["models"] if m["id"] == "qwen3.6-35b-a3b-abliterated")
+    assert set(own["roles"]) == {"polimata", "llm_engineer", "mlops"}
 
     r = client.post("/os/models/resolve", json={"ref": "hf:a/b-abliterated-GGUF:Q4_K_M"}, headers={"x-api-key": VIEW})
     assert r.json()["abliterated"] is True and r.json()["configured"] is False

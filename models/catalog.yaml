@@ -154,9 +154,11 @@ models:
     abliterated: true
     notes: Não cabe num nó do Flux. Só em servidor próprio.
 
-# Quem usa o quê. A lista é a ordem de fallback: o primeiro com credencial e no ar responde.
+# Quem usa o quê. A lista é a ordem de fallback: o primeiro no ar responde.
+# Só modelos próprios (pesos abertos hospedados pela Binary no Flux): nenhum papel depende de API de terceiros.
+# O papel de segurança não usa obliterado (regra do catálogo).
 routing:
-  polimata: [kimi-k3, ergo-1.0, kimi-k3-distill-9b]
-  llm_engineer: [ergo-1.0, kimi-k3, qwen3.6-35b-a3b-abliterated]
-  mlops: [kimi-k3-distill-9b, ergo-1.0]
-  qa_safety: [kimi-k3, ergo-1.0]
+  polimata: [qwen3.6-35b-a3b-abliterated, qwen3.8-27b-abliterated, kimi-k3-distill-9b]
+  llm_engineer: [qwen3.6-35b-a3b-abliterated, qwen3.8-27b-abliterated]
+  mlops: [qwen3.6-35b-a3b-abliterated, kimi-k3-distill-9b]
+  qa_safety: [kimi-k3-distill-9b]

@@ -220,7 +220,7 @@ VIEWS.overview = () => {
   return [
     section("bx-sage bx-section--tight",
       pagehead("Um time de IA.\nUm só sistema.", "Visão de operação: o que está em montagem, o que espera sua decisão e o que está no ar.",
-        [h("button", { class: "bx-btn", type: "button", onclick: () => (location.hash = "#/polimata") }, "Nova ideia")]),
+        [h("button", { class: "bx-btn", type: "button", onclick: () => (location.hash = "#/polimata") }, "Criar IA")]),
       h("div", { class: "bx-panel" },
         h("div", { class: "bx-panel__main" },
           h("div", { class: "bx-label" }, "Pipelines por etapa"),
@@ -234,7 +234,7 @@ VIEWS.overview = () => {
           h("a", { class: "bx-btn", href: "#/aprovacoes" }, "Ver aprovações")))),
     section("bx-cream bx-section--tight",
       focus ? stateCard(focus) : h("div", { class: "bx-card-deep" }, h("div", {}, h("h3", { class: "bx-h3" }, "Nenhum pipeline ainda"), stepper(null)),
-        h("div", { class: "bx-card-deep__side" }, h("div", {}, "Envie a primeira ideia."), h("div", {}, h("button", { class: "bx-btn", type: "button", onclick: () => (location.hash = "#/polimata") }, "Nova ideia")))),
+        h("div", { class: "bx-card-deep__side" }, h("div", {}, "Peça ao Polímata a primeira IA."), h("div", {}, h("button", { class: "bx-btn", type: "button", onclick: () => (location.hash = "#/polimata") }, "Criar IA")))),
       h("div", { class: "bx-eyebrow bx-mt-7" }, "Atividade recente"),
       h("div", { class: "bx-list bx-mt-4" }, S.pipelines.slice(0, 6).map(pipelineItem),
         S.pipelines.length ? null : h("div", { class: "bx-empty" }, "Sem atividade."))),
@@ -252,7 +252,7 @@ VIEWS.pipelines = () => {
   const list = S.pipelines.filter(filters[S.filter]);
   return section("bx-cream bx-section--tight",
     pagehead("Pipelines", "Cada linha é uma ideia a caminho de virar app. Clique para ver evidências, custo e ações.",
-      [h("button", { class: "bx-btn", type: "button", onclick: () => (location.hash = "#/polimata") }, "Nova ideia")]),
+      [h("button", { class: "bx-btn", type: "button", onclick: () => (location.hash = "#/polimata") }, "Criar IA")]),
     h("div", { class: "bx-tags" }, Object.keys(filters).map((k) =>
       h("button", { class: `bx-tag${S.filter === k ? " bx-tag--deep" : ""}`, type: "button", style: "border:0;cursor:pointer",
         onclick: () => { S.filter = k; render(); } }, `${k} (${S.pipelines.filter(filters[k]).length})`))),

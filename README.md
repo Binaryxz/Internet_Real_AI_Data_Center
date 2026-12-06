@@ -2,7 +2,7 @@
 
 **MULTIMODAL** · Binary Tech Operations
 
-Um time de IA de elite em um só sistema → aplicações prontas, testadas e no ar.
+A IA que cria IAs: um time de IA de elite em um só sistema → novas IAs 100% proprietárias (pesos, dados e infra da Binary), prontas, testadas e no ar.
 
 O **Binary AI OS** é a plataforma principal. O **Abliterated** (`services/abliterated_api`) é um módulo debaixo dele: a API de modelos obliterados, com site, console do cliente e painel do operador. No ar, tudo roda numa porta só: o AI OS em `/` e o Abliterated em `/abliterated` (a API dele continua em `/v1`).
 
@@ -79,6 +79,8 @@ O cérebro dos agentes liga sozinho quando há credencial no ambiente:
 | `BAIOS_BRAIN_URL` | Gateway fixo; tem prioridade sobre os outros |
 
 Sem nenhuma delas, os passos usam templates determinísticos.
+
+O time usa só modelos próprios (`routing` em `models/catalog.yaml`): os obliterados Qwen 3.6 35B-A3B e Qwen 3.8 27B no Ollama do próprio nó; o QA e segurança usa o 9B não obliterado, porque o catálogo proíbe obliterado no papel de segurança. Bedrock e Hugging Face continuam no catálogo, mas nenhum papel depende deles.
 
 Dados de demonstração, com evidências sintéticas rotuladas DEMO:
 

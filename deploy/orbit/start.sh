@@ -23,7 +23,7 @@ OLLAMA_DIR="$DATA/ollama-bin"
   "$OLLAMA_DIR/bin/ollama" serve > "$DATA/ollama.log" 2>&1 &
   for _ in $(seq 1 60); do python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:11434/api/version',timeout=2)" 2>/dev/null && break; sleep 1; done
   if [ "${BX_PULL:-1}" = "1" ]; then
-    for m in ${BX_MODELS:-hf.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF:Q4_K hf.co/mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF:Q4_K_M}; do
+    for m in ${BX_MODELS:-hf.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF:Q4_K hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:UD-IQ4_XS hf.co/mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF:Q4_K_M}; do
       echo "baixando $m"; "$OLLAMA_DIR/bin/ollama" pull "$m" || echo "falhou: $m"
     done
   fi

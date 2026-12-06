@@ -121,7 +121,7 @@ def test_models_server_tools():
     def post(url, headers, json, timeout):
         return httpx.Response(200, json={"choices": [{"message": {"content": "olá"}}], "usage": {"total_tokens": 3}},
                               request=httpx.Request("POST", url))
-    srv = mcp_servers.models_server(env={"AWS_BEARER_TOKEN_BEDROCK": "t"}, post=post)
+    srv = mcp_servers.models_server(env={"AWS_BEARER_TOKEN_BEDROCK": "t", "BAIOS_OLLAMA_URL": "http://ollama:11434"}, post=post)
     models = json.loads(run(call(srv, "list_models")))
     assert any(m["id"] == "kimi-k3" and m["configured"] for m in models)
     r = json.loads(run(call(srv, "resolve_model", {"ref": "hf:a/b-abliterated-GGUF:Q4_K"})))
@@ -129,7 +129,7 @@ def test_models_server_tools():
     spec = json.loads(run(call(srv, "flux_inference_spec", {"models": ["kimi-k3-distill-9b"]})))
     assert spec["sent"] is False and spec["estimate"]["usd_per_month"] > 0
     a = json.loads(run(call(srv, "ask_model", {"role": "polimata", "prompt": "oi"})))
-    assert a == {"ok": True, "model": "kimi-k3", "tokens": 3, "provenance": "brain_output", "text": "olá"}
+    assert a == {"ok": True, "model": "qwen3.6-35b-a3b-abliterated", "tokens": 3, "provenance": "brain_output", "text": "olá"}
     off = mcp_servers.models_server(env={})
     assert json.loads(run(call(off, "ask_model", {"role": "polimata", "prompt": "oi"})))["ok"] is False
 

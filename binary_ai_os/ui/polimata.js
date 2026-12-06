@@ -15,7 +15,7 @@ const pmShort = (id) => ({ polimata: "Polímata", llm_engineer: "Engenheiro de L
 VIEWS.polimata = () => {
   pmClose();
   const box = h("textarea", { class: "bx-textarea", id: "pm-prompt", maxlength: 4000,
-    placeholder: "Descreva a ideia. Ex.: perguntas em linguagem natural sobre as vendas do mês, com resposta em gráfico." });
+    placeholder: "Descreva a IA que você quer criar. Ex.: uma IA que responde perguntas sobre as vendas do mês e mostra o gráfico." });
   const fileIn = h("input", { type: "file", accept: "audio/*,image/*,video/*" });
   const fileLabel = h("span", {}, "+ anexar áudio, imagem ou vídeo");
   fileIn.addEventListener("change", () => { fileLabel.textContent = fileIn.files[0] ? fileIn.files[0].name : "+ anexar áudio, imagem ou vídeo"; });
@@ -41,8 +41,8 @@ VIEWS.polimata = () => {
   return [
     h("section", { class: "bx-deep pm-start" }, h("div", { class: "bx-wrap" },
       h("span", { class: "bx-badge" }, "POLÍMATA"),
-      h("h1", { class: "bx-display bx-mt-5" }, "Qual app vamos construir?"),
-      h("p", { class: "bx-prose bx-mt-4" }, "Descreva a ideia e acompanhe o time ao vivo: o Polímata escolhe o app de referência, o Engenheiro de LLM escreve a spec e roda os testes, o MLOps monta e publica, o QA prova qualidade e segurança. Nada vai ao ar sem a sua aprovação."),
+      h("h1", { class: "bx-display bx-mt-5" }, "Qual IA vamos criar?"),
+      h("p", { class: "bx-prose bx-mt-4" }, "O Polímata é a IA que cria IAs. Descreva a sua e acompanhe o time ao vivo: o Polímata escolhe o AI app de referência, o Engenheiro de LLM escreve a spec e roda os testes, o MLOps monta e publica, o QA prova qualidade e segurança. Cada IA criada é 100% proprietária: roda nos modelos próprios da Binary, sem API de terceiros. Nada vai ao ar sem a sua aprovação."),
       form)),
     section("bx-section",
       pagehead("Sessões", "Cada ideia é um pipeline. Abra para ver a conversa e a construção ao vivo."),
