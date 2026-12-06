@@ -514,6 +514,23 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                  "downloaded": m["served"] in present or f"{m['served']}:latest" in present}
                 for mid, m in models.items()]
 
+    @app.get("/admin/models/log", dependencies=[Depends(require_admin)])
+    def models_log(lines: int = 80):
+        """Fim do log de download dos modelos e do Ollama (BX_MODELS_LOG / BX_OLLAMA_LOG), para diagnóstico."""
+        lines = max(1, min(lines, 400))
+        out = {}
+        for key, env in (("models", "BX_MODELS_LOG"), ("ollama", "BX_OLLAMA_LOG")):
+            path = os.environ.get(env)
+            if not path or not os.path.isfile(path):
+                out[key] = None
+                continue
+            with open(path, "rb") as f:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - 200_000))
+                tail = f.read().decode("utf-8", "replace").replace("\r", "\n").splitlines()
+            out[key] = [ln[:300] for ln in tail if ln.strip()][-lines:]
+        return out
+
     @app.get("/admin/policies", dependencies=[Depends(require_admin)])
     def list_policies():
         rows = store.q("SELECT id, name, question, kind, pattern, evaluates, mode, state, applies_to, projects "

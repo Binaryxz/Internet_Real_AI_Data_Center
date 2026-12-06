@@ -9,7 +9,7 @@ mkdir -p "$DATA/ollama" "$DATA/os" "$DATA/api"
 echo "dados em $DATA"
 
 cd "$ROOT"
-BAIOS_DATA_DIR="$DATA/os" BAIOS_OLLAMA_URL=http://127.0.0.1:11434 \
+BAIOS_DATA_DIR="$DATA/os" BAIOS_OLLAMA_URL=http://127.0.0.1:11434 BX_MODELS_LOG="$DATA/models.log" BX_OLLAMA_LOG="$DATA/ollama.log" \
 ABLIT_DATA_DIR="$DATA/api" ABLIT_UPSTREAM_URL=http://127.0.0.1:11434/v1 \
   python -m uvicorn --factory combined:create_app --app-dir "$ROOT/deploy/orbit" \
     --host 0.0.0.0 --port "${PORT:-8080}" --no-access-log &
@@ -22,9 +22,11 @@ OLLAMA_DIR="$DATA/ollama-bin"
   python "$ROOT/deploy/orbit/get_ollama.py" "$OLLAMA_DIR" || { echo "falhou o download do Ollama"; exit 1; }
   "$OLLAMA_DIR/bin/ollama" serve > "$DATA/ollama.log" 2>&1 &
   for _ in $(seq 1 60); do python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:11434/api/version',timeout=2)" 2>/dev/null && break; sleep 1; done
-  if [ "${BX_PULL:-1}" = "1" ]; then
-    for m in ${BX_MODELS:-hf.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF:Q4_K hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:UD-IQ4_XS hf.co/mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF:Q4_K_M}; do
-      echo "baixando $m"; "$OLLAMA_DIR/bin/ollama" pull "$m" || echo "falhou: $m"
+  # O download não depende mais de BX_PULL (contêineres antigos ainda têm BX_PULL=0); só BX_SKIP_PULL=1 desliga.
+  if [ "${BX_SKIP_PULL:-0}" != "1" ]; then
+    MODELS="$( (grep -v '^\s*#' "$ROOT/deploy/orbit/models.txt" 2>/dev/null; tr ' ' '\n' <<<"${BX_MODELS:-}") | sed '/^\s*$/d' | awk '!s[$0]++')"
+    for m in $MODELS; do
+      echo "$(date -u +%FT%TZ) baixando $m"; "$OLLAMA_DIR/bin/ollama" pull "$m" && echo "$(date -u +%FT%TZ) pronto: $m" || echo "$(date -u +%FT%TZ) falhou: $m"
     done
   fi
   wait

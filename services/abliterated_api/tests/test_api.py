@@ -284,3 +284,14 @@ def test_admin_pull_and_status(tmp_path):
     assert down.get("/admin/models/status", headers=A).status_code == 502
     none = make(tmp_path / "n", handler, upstream_url="")
     assert none.get("/admin/models/status", headers=A).status_code == 503
+
+
+def test_admin_models_log(tmp_path, monkeypatch):
+    c = make(tmp_path, lambda r: httpx.Response(200, json={"models": []}))
+    log = tmp_path / "models.log"
+    log.write_text("baixando a\npulling 10%\rpulling 50%\rpulling 100%\npronto: a\n")
+    monkeypatch.setenv("BX_MODELS_LOG", str(log))
+    monkeypatch.delenv("BX_OLLAMA_LOG", raising=False)
+    assert c.get("/admin/models/log").status_code == 401
+    r = c.get("/admin/models/log?lines=3", headers=A).json()
+    assert r == {"models": ["pulling 50%", "pulling 100%", "pronto: a"], "ollama": None}
