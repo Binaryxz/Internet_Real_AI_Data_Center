@@ -112,18 +112,29 @@ class Runtime:
         if not self.ready():
             log("criando o ambiente de treino (torch CPU, transformers, peft): leva alguns minutos na primeira vez")
             venv = self.root / "venv"
-            subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True, timeout=600)
-            pip = [self.python, "-m", "pip", "install", "-q", "--no-cache-dir"]
-            subprocess.run([*pip, "--index-url", TORCH_INDEX, "torch"], check=True, timeout=3600)
-            subprocess.run([*pip, *TRAIN_PKGS], check=True, timeout=3600)
+            if not (venv / "bin" / "python").exists():
+                _run([sys.executable, "-m", "venv", "--clear", str(venv)], 600)
+            # --isolated: ignora PIP_* e configs da imagem (o Orbit liga opções que quebram dentro do venv)
+            pip = [self.python, "-m", "pip", "--isolated", "install", "-q", "--no-cache-dir"]
+            _run([*pip, "--index-url", TORCH_INDEX, "torch"], 3600)
+            _run([*pip, *TRAIN_PKGS], 3600)
         if self._convert is None and self.convert is None:
             log(f"baixando o conversor GGUF do llama.cpp ({LLAMA_CPP[1]})")
             dst = self.root / "llama.cpp"
             subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", LLAMA_CPP[1], "--filter=blob:none",
                             "--sparse", LLAMA_CPP[0], str(dst)], check=True, timeout=900)
             subprocess.run(["git", "-C", str(dst), "sparse-checkout", "set", "gguf-py", "conversion"], check=False, timeout=300)
-            subprocess.run([self.python, "-m", "pip", "install", "-q", "--no-cache-dir", str(dst / "gguf-py"),
-                            "mistral-common"], check=True, timeout=1800)  # o conversor importa mistral_common
+            _run([self.python, "-m", "pip", "--isolated", "install", "-q", "--no-cache-dir", str(dst / "gguf-py"),
+                  "mistral-common"], 1800)  # o conversor importa mistral_common
+
+
+def _run(cmd: list[str], timeout: int) -> None:
+    """Roda um passo de instalação; se falhar, a mensagem leva o fim da saída (para o log e o chat)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PIP_", "PYTHONUSERBASE", "VIRTUAL_ENV"))}
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+    if r.returncode != 0:
+        tail = (r.stderr or r.stdout or "").strip().splitlines()[-6:]
+        raise RuntimeError(f"{' '.join(cmd[:4])}… saiu com {r.returncode}: " + " | ".join(tail)[-600:])
 
 
 class CpuForja:
