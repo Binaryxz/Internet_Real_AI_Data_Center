@@ -305,3 +305,23 @@ def test_thinking_off_by_default_and_opt_in(tmp_path, up):
     assert b["enable_thinking"] is False and b["chat_template_kwargs"] == {"enable_thinking": False}
     assert chat(c, auth, enable_thinking=True).status_code == 200
     assert up.calls[-1]["body"]["enable_thinking"] is True
+
+
+def test_forja_models_join_catalog_with_their_system(tmp_path, up, monkeypatch):
+    reg = tmp_path / "registry.json"
+    monkeypatch.setenv("ABLIT_FORJA_REGISTRY", str(reg))
+    c = make(tmp_path, up)
+    _, auth = new_key(c)
+    assert chat(c, auth, model="ia-cafe").status_code == 404  # ainda não existe
+    reg.write_text(json.dumps([{"id": "ia-cafe", "base": "Qwen/Qwen3-0.6B", "system": "Você atende a loja de café."},
+                               {"id": "binary-abliterated", "system": "não pode sobrescrever"}]))
+    ids = {m["id"]: m for m in c.get("/v1/models", headers=auth).json()["data"]}
+    assert ids["ia-cafe"]["status"] == "available" and "Forja" in ids["ia-cafe"]["description"]
+    assert chat(c, auth, model="ia-cafe").status_code == 200
+    b = up.calls[-1]["body"]
+    assert b["model"] == "ia-cafe" and b["messages"][0] == {"role": "system", "content": "Você atende a loja de café."}
+    assert chat(c, auth, model="binary-abliterated").status_code == 200
+    assert up.calls[-1]["body"]["messages"][0]["role"] == "user"  # o catálogo não foi tocado
+    c.post("/v1/chat/completions", headers=auth, json={"model": "ia-cafe", "messages": [
+        {"role": "system", "content": "meu"}, {"role": "user", "content": "oi"}]})
+    assert [m["content"] for m in up.calls[-1]["body"]["messages"]] == ["meu", "oi"]  # o do cliente vale

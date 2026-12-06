@@ -201,6 +201,9 @@ def message_text(content: Any) -> str:
 
 
 # --------------------------------------------------------------------- app
+FORJA_PRICE = {"input": 0.05, "output": 0.15}  # USD por 1M tokens: modelos pequenos da Forja
+
+
 def load_models(path: Path) -> dict[str, dict]:
     raw = yaml.safe_load(path.read_text()) or {}
     return {m["id"]: m for m in raw.get("models", [])}
@@ -218,6 +221,36 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     if judge is None and env.get("ABLIT_JUDGE_URL") and env.get("ABLIT_JUDGE_MODEL"):
         judge = Judge(env["ABLIT_JUDGE_URL"], env["ABLIT_JUDGE_MODEL"], env.get("ABLIT_JUDGE_KEY"))
     store = Store(data_dir / "ablit.db")
+    forja_reg = Path(env["ABLIT_FORJA_REGISTRY"]) if env.get("ABLIT_FORJA_REGISTRY") else None
+    forja_seen: dict = {"mtime": None, "ids": set()}
+
+    def sync_forja() -> None:
+        """As IAs criadas na Forja entram no catálogo (mesmo dict, então contas e chaves as veem também)."""
+        if forja_reg is None:
+            return
+        try:
+            mtime = forja_reg.stat().st_mtime
+        except OSError:
+            return
+        if mtime == forja_seen["mtime"]:
+            return
+        try:
+            reg = json.loads(forja_reg.read_text())
+        except (OSError, ValueError):
+            return
+        for old in forja_seen["ids"]:
+            models.pop(old, None)
+        ids = set()
+        for r in reg if isinstance(reg, list) else []:
+            mid = str(r.get("id") or "")
+            if not mid or (mid in models and not models[mid].get("forja")):
+                continue  # nunca sobrescreve um modelo do catálogo
+            models[mid] = {"id": mid, "served": mid, "status": "available", "forja": True,
+                           "system": r.get("system") or "", "price": dict(FORJA_PRICE),
+                           "description": f"IA própria criada na Forja (base {r.get('base', '?')})."}
+            ids.add(mid)
+        forja_seen.update(mtime=mtime, ids=ids)
+
     client = httpx.Client(timeout=600, transport=transport)
     windows: dict[str, deque] = defaultdict(deque)
     win_lock = threading.Lock()
@@ -339,6 +372,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             log(status, error=code)
             return HTTPException(status, {"code": code, **extra})
 
+        sync_forja()
         m = models.get(req.model)
         if m is None or not allowed(key, req.model):
             raise fail(404, "model_not_found")
@@ -360,6 +394,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             raise fail(503, "no_upstream", message="defina ABLIT_UPSTREAM_URL")
         payload = {"model": m["served"], "max_tokens": max_out,
                    "messages": [{"role": msg.role, "content": message_text(msg.content)} for msg in req.messages]}
+        if m.get("system") and not any(x["role"] == "system" for x in payload["messages"]):
+            payload["messages"].insert(0, {"role": "system", "content": m["system"]})  # o papel com que a IA foi treinada
         extras = req.model_extra or {}
         payload.update({k: extras[k] for k in PASSTHROUGH if k in extras})
         # Raciocínio desligado por padrão (em CPU ele come o max_tokens antes da resposta); o cliente liga com
@@ -401,6 +437,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     # ------------------------------------------------------------- rotas públicas
     @app.get("/health")
     def health():
+        sync_forja()
         return {"ok": True, "app": "abliterated_api", "upstream": bool(upstream_url), "judge": judge is not None,
                 "models": sorted(k for k, m in models.items() if m.get("status") == "available")}
 
@@ -410,6 +447,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
 
     @app.get("/v1/models")
     def list_models(key: dict = Depends(require_key)):
+        sync_forja()
         return {"object": "list", "data": [
             {"id": mid, "object": "model", "owned_by": "binary", "status": m.get("status"),
              "description": m.get("description", ""), "pricing_usd_per_mtok": m["price"]}
@@ -450,6 +488,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     # ------------------------------------------------------------- admin
     @app.post("/admin/keys", dependencies=[Depends(require_admin)], status_code=201)
     def create_key(body: NewKey):
+        sync_forja()
         if body.models is not None and (unknown := set(body.models) - set(models)):
             raise HTTPException(422, {"code": "unknown_model", "models": sorted(unknown)})
         plain = "bx_" + secrets.token_urlsafe(32)
