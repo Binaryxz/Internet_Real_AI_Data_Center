@@ -48,6 +48,15 @@ def test_parse_api_keys_validation():
     assert parse_api_keys("") == {}
 
 
+def test_parse_api_keys_accepts_sha256_form():
+    import hashlib
+    digest = hashlib.sha256(b"chave-do-operador-123").hexdigest()
+    keys = parse_api_keys(f"ops:operator:sha256:{digest.upper()}")
+    assert keys[digest].name == "ops" and keys[digest].role == "operator"
+    with pytest.raises(ValueError, match="hash"):
+        parse_api_keys("ops:operator:sha256:abc")
+
+
 def test_health_public_and_auth_required(client):
     assert client.get("/os/health").json()["name"] == "Binary AI OS"
     assert client.get("/os/meta").status_code == 401

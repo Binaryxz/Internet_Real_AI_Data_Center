@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import re
 import hmac
 import json
 import os
@@ -62,6 +63,13 @@ def parse_api_keys(spec: str) -> dict[str, Principal]:
         name, role, key = item.split(":", 2)
         if role not in ROLE_RANK:
             raise ValueError(f"papel inválido em BAIOS_API_KEYS: {role}")
+        # "nome:papel:sha256:<hex>" guarda só o hash: é a forma para specs públicas (Flux)
+        if key.startswith("sha256:"):
+            digest = key[7:].lower()
+            if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ValueError(f"hash de '{name}' inválido (esperado sha256 em hex)")
+            keys[digest] = Principal(name, role)
+            continue
         if len(key) < 16:
             raise ValueError(f"chave de '{name}' curta demais (mín. 16)")
         keys[hashlib.sha256(key.encode()).hexdigest()] = Principal(name, role)

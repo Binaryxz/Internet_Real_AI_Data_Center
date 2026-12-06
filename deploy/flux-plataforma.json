@@ -1,0 +1,60 @@
+{
+  "version": 8,
+  "name": "binaryplat",
+  "description": "Binary AI OS + Binary Abliterated API + servidor de modelos (Ollama CPU, sem porta publica)",
+  "instances": 1,
+  "compose": [
+    {
+      "name": "os",
+      "description": "Binary AI OS: console de operacao e fabrica",
+      "repotag": "ghcr.io/binaryxz/binary-ai-os@sha256:REPLACE_WITH_OS_IMAGE_DIGEST",
+      "ports": [38800],
+      "containerPorts": [8800],
+      "domains": [""],
+      "environmentParameters": [
+        "BAIOS_API_KEYS=operador:admin:sha256:10d06c784e260ed23ac97d69de9899a512c76d75b7be0bd7a338769d60d55a3b",
+        "BAIOS_OLLAMA_URL=http://fluxollama_binaryplat:11434",
+        "BAIOS_DATA_DIR=/appdata"
+      ],
+      "commands": [],
+      "containerData": "/appdata",
+      "cpu": 1.0,
+      "ram": 2000,
+      "hdd": 10
+    },
+    {
+      "name": "api",
+      "description": "Binary Abliterated API: site, console, gateway OpenAI/Anthropic",
+      "repotag": "ghcr.io/binaryxz/baios-abliterated-api@sha256:86af91596ec4c911d67e9050e2b5bab63e5c2f70e4852da54609b2dbefdd75ca",
+      "ports": [38080],
+      "containerPorts": [8080],
+      "domains": [""],
+      "environmentParameters": [
+        "ABLIT_UPSTREAM_URL=http://fluxollama_binaryplat:11434/v1",
+        "ABLIT_ADMIN_KEY_SHA256=32d07f55a16ea91fb42bd1d4cbd48c4c8e6072ea8a8928aa04c94cba391892bc",
+        "ABLIT_COOKIE_SECURE=1",
+        "ABLIT_SIGNUP_OPEN=0"
+      ],
+      "commands": [],
+      "containerData": "/appdata",
+      "cpu": 1.0,
+      "ram": 1000,
+      "hdd": 5
+    },
+    {
+      "name": "ollama",
+      "description": "modelos obliterados e cerebro dos agentes, em CPU",
+      "repotag": "ollama/ollama:0.40.21",
+      "ports": [],
+      "containerPorts": [],
+      "domains": [],
+      "environmentParameters": ["OLLAMA_HOST=0.0.0.0:11434", "OLLAMA_MAX_LOADED_MODELS=2",
+                                "OLLAMA_KEEP_ALIVE=-1", "OLLAMA_NUM_PARALLEL=2", "OLLAMA_FLASH_ATTENTION=1"],
+      "commands": [],
+      "containerData": "/root/.ollama",
+      "cpu": 12.0,
+      "ram": 40000,
+      "hdd": 60
+    }
+  ]
+}
