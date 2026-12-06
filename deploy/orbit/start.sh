@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Orbit (Flux): sobe o Ollama (só localhost) e, numa porta só, o Binary AI OS (/) e o módulo Abliterated (/abliterated).
-# Os modelos são baixados em segundo plano na primeira subida e ficam no volume persistente.
+# Orbit (Flux): numa porta só, o Binary AI OS (/) e o módulo Abliterated (/abliterated).
+# Modelos: o motor (deploy/orbit/motor.py) fica em 127.0.0.1:11434 e serve os modelos próprios pelo colibri;
+# o Ollama roda atrás dele (127.0.0.1:11435) como reserva e como baixador. Tudo fica no volume persistente.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DATA="${BX_DATA:-/appdata}"
@@ -8,29 +9,34 @@ mkdir -p "$DATA" 2>/dev/null && touch "$DATA/.w" 2>/dev/null || DATA="$ROOT/.dat
 mkdir -p "$DATA/ollama" "$DATA/os" "$DATA/api"
 echo "dados em $DATA"
 
+# Uma nova versão do código reinicia este script: encerra o motor, os modelos e o Ollama da versão anterior.
+pkill -f "deploy/orbit/motor.py" 2>/dev/null; pkill -f "coli serve" 2>/dev/null; pkill -f "ollama serve" 2>/dev/null
+sleep 1
+
 cd "$ROOT"
-BAIOS_DATA_DIR="$DATA/os" BAIOS_OLLAMA_URL=http://127.0.0.1:11434 BX_MODELS_LOG="$DATA/models.log" BX_OLLAMA_LOG="$DATA/ollama.log" \
+BAIOS_DATA_DIR="$DATA/os" BAIOS_OLLAMA_URL=http://127.0.0.1:11434 BAIOS_FORJA="${BAIOS_FORJA:-cpu}" BX_MODELS_LOG="$DATA/models.log" BX_OLLAMA_LOG="$DATA/ollama.log" \
 ABLIT_DATA_DIR="$DATA/api" ABLIT_UPSTREAM_URL=http://127.0.0.1:11434/v1 \
   python -m uvicorn --factory combined:create_app --app-dir "$ROOT/deploy/orbit" \
     --host 0.0.0.0 --port "${PORT:-8080}" --no-access-log &
 PIDS=($!)
-trap 'kill "${PIDS[@]}" 2>/dev/null' EXIT INT TERM
-export OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS="$DATA/ollama" OLLAMA_KEEP_ALIVE=-1 \
-       OLLAMA_MAX_LOADED_MODELS="${OLLAMA_MAX_LOADED_MODELS:-2}" OLLAMA_NUM_PARALLEL="${OLLAMA_NUM_PARALLEL:-2}"
+trap 'kill "${PIDS[@]}" 2>/dev/null; pkill -f "coli serve" 2>/dev/null' EXIT INT TERM
+export OLLAMA_HOST=127.0.0.1:11435 OLLAMA_MODELS="$DATA/ollama" OLLAMA_KEEP_ALIVE=-1 \
+       OLLAMA_MAX_LOADED_MODELS="${OLLAMA_MAX_LOADED_MODELS:-1}" OLLAMA_NUM_PARALLEL="${OLLAMA_NUM_PARALLEL:-2}"
 OLLAMA_DIR="$DATA/ollama-bin"
 (
-  python "$ROOT/deploy/orbit/get_ollama.py" "$OLLAMA_DIR" || { echo "falhou o download do Ollama"; exit 1; }
-  "$OLLAMA_DIR/bin/ollama" serve > "$DATA/ollama.log" 2>&1 &
-  for _ in $(seq 1 60); do python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:11434/api/version',timeout=2)" 2>/dev/null && break; sleep 1; done
-  # O download não depende mais de BX_PULL (contêineres antigos ainda têm BX_PULL=0); só BX_SKIP_PULL=1 desliga.
+  python "$ROOT/deploy/orbit/get_ollama.py" "$OLLAMA_DIR" || echo "falhou o download do Ollama; o motor baixa direto do Hugging Face"
+  [ -x "$OLLAMA_DIR/bin/ollama" ] && "$OLLAMA_DIR/bin/ollama" serve > "$DATA/ollama.log" 2>&1 &
+  for _ in $(seq 1 60); do python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:11435/api/version',timeout=2)" 2>/dev/null && break; sleep 1; done
+  # Modelos extras só pelo Ollama (os próprios estão em models.json e são do motor). BX_SKIP_PULL=1 desliga.
   if [ "${BX_SKIP_PULL:-0}" != "1" ]; then
-    MODELS="$( (grep -v '^\s*#' "$ROOT/deploy/orbit/models.txt" 2>/dev/null; tr ' ' '\n' <<<"${BX_MODELS:-}") | sed '/^\s*$/d' | awk '!s[$0]++')"
-    for m in $MODELS; do
-      echo "$(date -u +%FT%TZ) baixando $m"; "$OLLAMA_DIR/bin/ollama" pull "$m" && echo "$(date -u +%FT%TZ) pronto: $m" || echo "$(date -u +%FT%TZ) falhou: $m"
+    for m in $( (grep -v '^\s*#' "$ROOT/deploy/orbit/models.txt" 2>/dev/null; tr ' ' '\n' <<<"${BX_OLLAMA_EXTRA:-}") | sed '/^\s*$/d' | awk '!s[$0]++'); do
+      echo "$(date -u +%FT%TZ) Ollama: baixando $m"
+      "$OLLAMA_DIR/bin/ollama" pull "$m" 2>&1 | tr '\r' '\n' | grep -v -E '^\s*$|pulling [0-9a-f]{12}:' || true
     done
   fi
   wait
-) > "$DATA/models.log" 2>&1 &
+) > "$DATA/ollama-pull.log" 2>&1 &
+BX_DATA_DIR="$DATA" BX_OLLAMA_UPSTREAM=http://127.0.0.1:11435 python "$ROOT/deploy/orbit/motor.py" >> "$DATA/models.log" 2>&1 &
 wait "${PIDS[0]}"
 echo "o servidor web parou; encerrando para o Orbit reiniciar"
 exit 1

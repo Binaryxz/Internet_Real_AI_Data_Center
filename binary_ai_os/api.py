@@ -109,6 +109,16 @@ class MessageIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 
 
+class ForjaIn(BaseModel):
+    pipeline_id: str | None = None
+    name: str | None = Field(default=None, max_length=80)
+    topic: str | None = Field(default=None, max_length=4000)
+    system: str | None = Field(default=None, max_length=4000)
+    examples: list[dict] = Field(default_factory=list, max_length=2000)
+    n: int = Field(default=24, ge=0, le=400)
+    min_gain: float = 0.0
+
+
 class FluxModelsIn(BaseModel):
     models: list[str]
     cpu: float = 8.0
@@ -146,6 +156,16 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     factory = Factory(orch, registry, artifacts, s.blueprints_dir, s.data_dir, agent_signers,
                       sandbox=sandbox, deployer=deployer, brain=brain if brain is not None else brain_from_env())
     api_keys = parse_api_keys(s.api_keys)
+    if forja is None and os.environ.get("BAIOS_FORJA") == "cpu":
+        from .forja_cpu import CpuForja
+
+        def teacher(system: str, prompt: str) -> str:
+            if factory.brain is None:
+                raise RuntimeError("professor indisponível: nenhum modelo próprio configurado")
+            text, _ = factory.brain.complete(system, prompt, max_tokens=700)
+            return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+
+        forja = CpuForja(s.data_dir, teacher, live=factory.live.emit, say=factory.live.say)
     forja = forja or LocalForjaStub()
 
     from contextlib import asynccontextmanager
@@ -565,6 +585,50 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     @app.get("/os/engine")
     def engine(_: Principal = Depends(viewer)):
         return forja.engine_status()
+
+    # ------------------------------------------------------------------ Forja (ensinar IAs próprias)
+    def cpu_forja():
+        if not hasattr(forja, "list"):
+            raise HTTPException(409, "Forja não conectada neste servidor (BAIOS_FORJA=cpu liga a Forja em CPU)")
+        return forja
+
+    def job_view(j, full: bool = False) -> dict:
+        from dataclasses import asdict
+        d = asdict(j)
+        if full:
+            jd = cpu_forja().job_dir(j)
+            log = jd / "forja.log"
+            d["log"] = log.read_text().splitlines()[-200:] if log.exists() else []
+            for tag in ("eval_before", "eval_after"):
+                f = jd / "out" / f"{tag}.json"
+                d[tag] = json.loads(f.read_text())["rows"][:8] if f.exists() else []
+        return d
+
+    @app.get("/os/forja/jobs")
+    def forja_jobs(_: Principal = Depends(viewer)):
+        return [job_view(j) for j in cpu_forja().list()]
+
+    @app.get("/os/forja/jobs/{job_id}")
+    def forja_job(job_id: str, _: Principal = Depends(viewer)):
+        try:
+            return job_view(cpu_forja().get(job_id), full=True)
+        except KeyError:
+            raise HTTPException(404, "job não encontrado") from None
+
+    @app.post("/os/forja/jobs", status_code=202)
+    def forja_submit(body: ForjaIn, p: Principal = Depends(operator)):
+        f = cpu_forja()
+        recipe = body.model_dump(exclude={"pipeline_id"})
+        if body.pipeline_id:
+            pl = get_pipeline(body.pipeline_id)
+            recipe["topic"] = recipe.get("topic") or pl.idea.text or pl.title
+            recipe["name"] = recipe.get("name") or pl.title.split(" · iteração")[0]
+            factory.live.emit(pl.id, "message", role="user", text="Ensinar esta IA na Forja.", by=p.name)
+        if not recipe.get("topic") and not recipe.get("examples"):
+            raise HTTPException(422, "informe o tema (topic) ou exemplos")
+        store.audit(p.name, "forja.submit", body.pipeline_id or "-", {"name": recipe.get("name"), "n": body.n})
+        job = f.submit_recipe(recipe, pipeline_id=body.pipeline_id)
+        return {"job_id": job.id, "status": job.status}
 
     # ------------------------------------------------------------- stream
     @app.websocket("/os/stream/{pid}")

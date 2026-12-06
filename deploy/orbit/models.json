@@ -1,0 +1,45 @@
+{
+  "_doc": "Modelos próprios servidos pelo colibri no nó. 'aliases' são os nomes que o resto do sistema já usa (formato do Ollama). Revisão e sha256 fixados; RAM em GB para o motor decidir o que cabe. A ordem é a do download: o 27B primeiro (retoma o que o Ollama já baixou).",
+  "colibri": {
+    "repo": "https://github.com/JustVugg/colibri.git",
+    "commit": "2a89b1db88c2dac71d365c11385522da45e2e3b3"
+  },
+  "models": [
+    {
+      "id": "binary-abliterated",
+      "aliases": [
+        "hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:UD-IQ4_XS"
+      ],
+      "repo": "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF",
+      "revision": "c4b90228246aef7ecc6cb2be9d80575a911a0f3a",
+      "file": "Huihui-Qwen3.8-27B-abliterated-UD-IQ4_XS.gguf",
+      "sha256": "d83adbbbaace8acdfcfe28004f779326176b9df00b4ec99dc6c24d749723d3b9",
+      "size": 14403496864,
+      "ram_gb": 17
+    },
+    {
+      "id": "binary-qa-9b",
+      "aliases": [
+        "hf.co/mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF:Q4_K_M"
+      ],
+      "repo": "mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF",
+      "revision": "5172f92801f0bec7be7a7c309c4acc2331190004",
+      "file": "Qwen3.5-9B-Kimi-k3-Distilled.Q4_K_M.gguf",
+      "sha256": "ff0649d92045b564daf4e0b9b0e6b21c6b83b2b1b59448554cf778ad206695f7",
+      "size": 5780091776,
+      "ram_gb": 7
+    },
+    {
+      "id": "binary-abliterated-flash",
+      "aliases": [
+        "hf.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF:Q4_K"
+      ],
+      "repo": "huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF",
+      "revision": "1fbb5305060b5365c84879612a619d0d2c0b137a",
+      "file": "Huihui-Qwen3.6-35B-A3B-abliterated-ggml-model-Q4_K.gguf",
+      "sha256": "63b75afb4b68fc61059c78115b580037074de88146e0762f4a496081e410cf81",
+      "size": 21712409824,
+      "ram_gb": 20
+    }
+  ]
+}

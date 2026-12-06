@@ -65,13 +65,14 @@ VIEWS.polimataSession = async (pid) => {
   pmClose();
   const [p, live] = await Promise.all([api(`/os/pipelines/${pid}`), api(`/os/pipelines/${pid}/live`)]);
   Object.assign(PM, { pid, p, events: [], next: live.next, running: live.running, tab: "build", docs: [], doc: null,
-    files: [], file: null, nLog: 0 });
+    files: [], file: null, nLog: 0, forja: null });
   PM.root = pmBuild();
   for (const e of live.events) pmApply(e, true);
   PM.running = live.running;
   pmAsks();
   pmHeader();
   pmTabs();
+  pmForja();
   if (PM.files.length) pmFiles();
   PM.refs.chat.scrollTop = PM.refs.chat.scrollHeight;
   pmConnect();
@@ -120,7 +121,7 @@ function pmBuild() {
     r[`tab_${id}`] = b;
     return b;
   };
-  r.tabs = h("div", { class: "pm-tabs", role: "tablist" }, tab("build", "Construção"), tab("files", "Arquivos"), tab("proofs", "Provas"), tab("log", "Atividade"));
+  r.tabs = h("div", { class: "pm-tabs", role: "tablist" }, tab("build", "Construção"), tab("files", "Arquivos"), tab("proofs", "Provas"), tab("forja", "Forja"), tab("log", "Atividade"));
   r.actions = h("div", { class: "bx-hstack" });
   const bar = h("div", { class: "pm-bar" }, r.tabs, h("span", { class: "pm-grow" }), r.actions);
 
@@ -137,7 +138,8 @@ function pmBuild() {
   r.files = h("div", { class: "pm-pane" }, r.fileList, r.fileEmpty, r.fileSrc);
   r.proofs = h("div", { class: "pm-pane pm-scroll" });
   r.log = h("div", { class: "pm-pane pm-scroll" });
-  const stage = h("div", { class: "pm-stage" }, r.steps, bar, h("div", { class: "pm-body" }, r.build, r.files, r.proofs, r.log));
+  r.forja = h("div", { class: "pm-pane pm-scroll" });
+  const stage = h("div", { class: "pm-stage" }, r.steps, bar, h("div", { class: "pm-body" }, r.build, r.files, r.proofs, r.forja, r.log));
 
   const side = h("div", { class: "pm-side" },
     h("div", { class: "pm-head" }, r.title, h("a", { class: "bx-small bx-link", href: "#/polimata" }, "← sessões")),
@@ -164,13 +166,76 @@ function pmHeader() {
 
 function pmTabs() {
   const r = PM.refs;
-  for (const id of ["build", "files", "proofs", "log"]) {
+  for (const id of ["build", "files", "proofs", "forja", "log"]) {
     r[`tab_${id}`].setAttribute("aria-selected", String(PM.tab === id));
     r[id].classList.toggle("pm-pane--on", PM.tab === id);
   }
   r.tab_files.replaceChildren("Arquivos", PM.files.length ? h("b", {}, String(PM.files.length)) : "");
   const proofs = PM.events.filter((e) => e.type === "report");
   r.tab_proofs.replaceChildren("Provas", proofs.length ? h("b", {}, `${proofs.filter((x) => x.passed).length}/${proofs.length}`) : "");
+  const f = PM.forja;
+  r.tab_forja.replaceChildren("Forja", f ? h("b", {}, f.status === "succeeded" ? "✓" : f.status === "failed" ? "✕" : "…") : "");
+}
+
+// ------------------------------------------------------------------ Forja: ensinar a IA própria
+const FORJA_STAGES = [["dados", "Dados", "exemplos e perguntas, sem dados pessoais"], ["destilar", "Destilar", "o professor obliterado responde"],
+  ["ambiente", "Ambiente", "treino em CPU"], ["ensinar", "Ensinar", "LoRA no aluno"], ["provar", "Provar", "antes × depois"],
+  ["registrar", "Registrar", "GGUF próprio no motor"]];
+
+function pmForjaApply(e) {
+  const f = PM.forja && PM.forja.job === e.job ? PM.forja : (PM.forja = { job: e.job, stages: {}, status: "running" });
+  if (e.state) f.stages[e.stage] = e.state;
+  f.stage = e.stage;
+  if (e.done != null) f.distill = `${e.done}/${e.total}`;
+  if (e.step != null) f.train = { step: e.step, steps: e.steps, loss: e.loss };
+  if (e.state === "erro") { f.status = "failed"; f.note = e.note; }
+  if (e.stage === "registrar" && e.state === "feito") f.status = "succeeded";
+  const label = { dados: "Forja · dados", destilar: `Forja · destilando ${f.distill || ""}`, ambiente: "Forja · ambiente",
+    ensinar: f.train ? `Forja · passo ${f.train.step}/${f.train.steps}` : "Forja · ensinando", provar: "Forja · provas", registrar: "Forja · registro" }[e.stage];
+  pmAgent({ role: e.role, state: e.state === "trabalhando" ? "working" : e.state === "erro" ? "error" : "done", action: label });
+}
+
+async function pmForjaStart(btn) {
+  btn.disabled = true;
+  try {
+    await post("/os/forja/jobs", { pipeline_id: PM.pid });
+    PM.tab = "forja"; pmTabs();
+  } catch (err) { toast(err.message, true); }
+  btn.disabled = false;
+}
+
+async function pmForja() {
+  const r = PM.refs, f = PM.forja;
+  const start = h("button", { class: "bx-btn bx-btn--sm", type: "button" }, f && f.status === "running" ? "Ensinando…" : "Ensinar esta IA na Forja");
+  start.disabled = !!(f && f.status === "running");
+  start.onclick = () => pmForjaStart(start);
+  const intro = h("p", { class: "bx-small bx-muted" }, "A Forja transforma esta IA em um modelo próprio: o professor (modelo obliterado da Binary) destila o tema em exemplos, um aluno pequeno aprende com LoRA na CPU, as provas comparam antes e depois e, se melhorar, o GGUF entra no motor do nó.");
+  const rail = h("div", { class: "pm-forja" }, ...FORJA_STAGES.map(([id, t, d]) => {
+    const st = (f && f.stages[id]) || "pendente";
+    const cls = st === "feito" ? "bx-step--done" : st === "trabalhando" ? "bx-step--now" : st === "erro" ? "bx-step--bad" : "";
+    let extra = d;
+    if (id === "destilar" && f && f.distill) extra = `${f.distill} respostas`;
+    if (id === "ensinar" && f && f.train) extra = `passo ${f.train.step}/${f.train.steps} · perda ${fmt(f.train.loss, 3)}`;
+    return h("div", { class: `pm-forja__st ${cls}` }, h("b", {}, t), h("span", { class: "bx-small bx-muted" }, extra));
+  }));
+  const kids = [h("div", { class: "bx-hstack" }, start), intro, rail];
+  if (f && f.job) {
+    try {
+      const j = await api(`/os/forja/jobs/${f.job}`);
+      Object.assign(f, { status: j.status });
+      if (j.metrics && j.metrics.after != null) kids.push(h("div", { class: "pm-forja__m" },
+        h("div", {}, h("div", { class: "bx-numbers__n" }, fmt(j.metrics.before, 3)), h("span", { class: "bx-small bx-muted" }, "ROUGE-L antes")),
+        h("div", {}, h("div", { class: "bx-numbers__n" }, fmt(j.metrics.after, 3)), h("span", { class: "bx-small bx-muted" }, "ROUGE-L depois")),
+        h("div", {}, h("div", { class: "bx-numbers__n" }, `${j.metrics.gain >= 0 ? "+" : ""}${fmt(j.metrics.gain, 3)}`), h("span", { class: "bx-small bx-muted" }, "ganho"))));
+      if (j.model) kids.push(h("p", { class: "bx-prose" }, `IA registrada: `, h("b", {}, j.model.id),
+        j.model.sha256 ? ` · GGUF ${fmt(j.model.size / 1048576, 0)} MB · sha256 ${j.model.sha256.slice(0, 12)}…` : ` · ${j.model.note || ""}`));
+      if (j.status === "failed") kids.push(h("p", { class: "bx-prose pm-proof__bad" }, j.message));
+      for (const row of (j.eval_after || []).slice(0, 3)) kids.push(h("div", { class: "pm-proof" }, h("span", {}, "›"), h("b", {}, row.prompt),
+        h("span", { class: "bx-small bx-muted" }, row.output), h("span", { class: "bx-tag" }, `ROUGE-L ${fmt(row.rouge_l, 2)}`)));
+    } catch (err) { /* Forja não conectada neste servidor */ }
+  }
+  r.forja.replaceChildren(...kids);
+  pmTabs();
 }
 
 function pmMsg(e) {
@@ -217,6 +282,7 @@ function pmEvRow(e) {
     case "report": text = `${e.passed ? "✓" : "✕"} prova ${e.name} (${e.kind})`; break;
     case "files": text = `workspace com ${e.files.length} arquivos`; break;
     case "run_started": text = "time em ação"; break;
+    case "forja": if (!e.state || e.state === "trabalhando" && (e.done != null || e.step != null)) return null; text = `Forja · ${e.stage}: ${e.state}${e.note ? ` (${e.note})` : ""}`; break;
     case "run_done": text = `pausa em ${STAGE_PT[e.stage] || e.stage}`; break;
     default: return null;
   }
@@ -307,6 +373,10 @@ function pmApply(e, replay) {
     case "run_started":
       PM.running = true;
       PM_TEAM.forEach((id) => pmAgent({ role: id, state: "idle", action: "aguardando" }));
+      break;
+    case "forja":
+      pmForjaApply(e);
+      if (!replay) { clearTimeout(pmForja.t); pmForja.t = setTimeout(pmForja, 400); }
       break;
     case "run_done":
       PM.running = false;

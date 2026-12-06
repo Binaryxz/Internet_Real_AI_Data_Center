@@ -1,0 +1,476 @@
+"""Motor de modelos do nó: colibri para os modelos próprios, Ollama como reserva.
+
+Fica na porta que o resto do sistema já usa para o Ollama (127.0.0.1:11434), então o
+Binary AI OS e o Abliterated não mudam:
+  - /v1/*        OpenAI: o campo "model" (id ou alias) escolhe o motor colibri; o resto vai ao Ollama.
+  - /api/tags    modelos prontos (aliases dos do colibri + os do Ollama).
+  - /api/pull    modelo gerenciado: dispara o preparo e diz em que pé está; outro: repassa ao Ollama.
+  - /motor/status estado de cada modelo (baixando, importando, no ar, falta RAM, falhou).
+
+Preparo de cada modelo, em ordem: arquivo já baixado e conferido → blob completo do Ollama
+(o blob é o próprio GGUF, nome = sha256) → pull pelo Ollama → download direto do Hugging Face
+com retomada. Todo arquivo é conferido pelo sha256 fixado em models.json antes de ir ao ar.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import httpx
+
+HERE = Path(__file__).resolve().parent
+CHUNK = 8 << 20
+
+
+def log(msg: str) -> None:
+    print(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {msg}", flush=True)
+
+
+def ram_limit_gb() -> float:
+    """RAM que o contêiner pode usar (limite do cgroup, senão a da máquina)."""
+    for p in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        try:
+            v = Path(p).read_text().strip()
+            if v.isdigit() and int(v) < 1 << 50:
+                return int(v) / 2**30
+        except OSError:
+            pass
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+    except (ValueError, OSError):
+        return 0.0
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while b := f.read(CHUNK):
+            h.update(b)
+    return h.hexdigest()
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@dataclass
+class Model:
+    id: str
+    aliases: list[str]
+    repo: str
+    revision: str
+    file: str
+    sha256: str
+    size: int
+    ram_gb: int
+    local: str | None = None  # IA registrada pela Forja: o arquivo já está no volume
+    state: str = "pendente"
+    detail: str = ""
+    path: str | None = None
+    port: int | None = None
+    proc: subprocess.Popen | None = field(default=None, repr=False)
+
+    def names(self) -> set[str]:
+        return {self.id, *self.aliases}
+
+    def public(self) -> dict:
+        return {"id": self.id, "aliases": self.aliases, "state": self.state, "detail": self.detail,
+                "file": self.file, "ram_gb": self.ram_gb, "engine": "colibri"}
+
+
+class Motor:
+    def __init__(self, data: Path, config: dict, ollama_url: str = "http://127.0.0.1:11435",
+                 hf_url: str = "https://huggingface.co", prebuilt: Path | None = None,
+                 ram_gb: float | None = None, http: httpx.Client | None = None):
+        self.data = data
+        self.cfg = config
+        self.ollama_url = ollama_url.rstrip("/")
+        self.hf_url = hf_url.rstrip("/")
+        self.prebuilt = prebuilt or HERE / "bin" / "qwen36"
+        self.ram_gb = ram_limit_gb() if ram_gb is None else ram_gb
+        self.http = http or httpx.Client(timeout=httpx.Timeout(60, read=600), follow_redirects=True)
+        self.models = [Model(**{k: m[k] for k in ("id", "aliases", "repo", "revision", "file", "sha256", "size", "ram_gb")})
+                       for m in config["models"]]
+        self.colibri_dir = data / "colibri"
+        self.registry = data / "os" / "forja" / "registry.json"
+        self.lock = threading.Lock()
+        self.engine_error: str | None = None
+
+    # ------------------------------------------------------------------ busca
+    def find(self, name: str) -> Model | None:
+        m = next((m for m in self.models if name in m.names()), None)
+        if m is None and name.startswith("ia-"):
+            self.sync_registry()
+            m = next((m for m in self.models if name in m.names()), None)
+        return m
+
+    def sync_registry(self) -> list[Model]:
+        """IAs registradas pela Forja (GGUF com sha256 no volume) entram no motor."""
+        try:
+            reg = json.loads(self.registry.read_text())
+        except (OSError, ValueError):
+            return []
+        new = []
+        with self.lock:
+            known = {m.id for m in self.models}
+            for r in reg:
+                if r.get("file") and r.get("sha256") and r["id"] not in known:
+                    m = Model(id=r["id"], aliases=[], repo="forja", revision=r.get("job", ""), file=Path(r["file"]).name,
+                              sha256=r["sha256"], size=int(r["size"]), ram_gb=int(r.get("ram_gb", 2)), local=r["file"])
+                    self.models.append(m)
+                    new.append(m)
+        for m in new:
+            log(f"{m.id}: IA da Forja registrada; preparando")
+        return new
+
+    def set(self, m: Model, state: str, detail: str = "") -> None:
+        if (m.state, m.detail) != (state, detail) and not state.startswith("baixando"):
+            log(f"{m.id}: {state}{' — ' + detail if detail else ''}")
+        m.state, m.detail = state, detail
+
+    # ------------------------------------------------------------------ colibri
+    def coli(self) -> Path:
+        return self.colibri_dir / "src" / "c" / "coli"
+
+    def ensure_colibri(self) -> bool:
+        src = self.colibri_dir / "src"
+        engine = src / "c" / "qwen36"
+        if engine.exists():
+            return True
+        try:
+            if not (src / ".git").exists():
+                shutil.rmtree(src, ignore_errors=True)
+                src.parent.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["git", "clone", "-q", self.cfg["colibri"]["repo"], str(src)], check=True, timeout=900)
+            subprocess.run(["git", "-C", str(src), "checkout", "-q", self.cfg["colibri"]["commit"]], check=True, timeout=120)
+            if shutil.which("make") and (shutil.which("gcc") or shutil.which("cc")):
+                r = subprocess.run(["make", "-C", str(src / "c"), "-j", str(os.cpu_count() or 2), "qwen36"],
+                                   capture_output=True, text=True, timeout=1800)
+                if r.returncode == 0 and engine.exists():
+                    log("colibri compilado neste nó")
+                    return True
+                log(f"compilação do colibri falhou; usando o binário pronto: {r.stderr[-300:]}")
+            if self.prebuilt.exists():
+                shutil.copy2(self.prebuilt, engine)
+                engine.chmod(0o755)
+                log("colibri: binário pronto (estático, x86-64-v3)")
+                return True
+            self.engine_error = "sem compilador e sem binário pronto"
+        except (subprocess.SubprocessError, OSError) as e:
+            self.engine_error = f"colibri indisponível: {e}"
+        log(self.engine_error)
+        return False
+
+    # ------------------------------------------------------------------ arquivo do modelo
+    def marker(self, m: Model) -> Path:
+        d = self.data / "gguf" / ".conferidos"
+        d.mkdir(parents=True, exist_ok=True)
+        return d / f"{m.sha256}.{m.size}"
+
+    def verified(self, path: Path, m: Model) -> bool:
+        """Tamanho e sha256 conferem. A marca fica fora da pasta do Ollama, que não gosta de arquivos estranhos."""
+        if not path.exists() or path.stat().st_size != m.size:
+            return False
+        if self.marker(m).exists():
+            return True
+        self.set(m, "conferindo", "sha256 do arquivo")
+        if sha256_file(path) != m.sha256:
+            return False
+        self.marker(m).touch()
+        return True
+
+    def link_blob(self, m: Model, blob: Path) -> Path:
+        """O colibri lê o GGUF no lugar: um link com o nome do arquivo aponta para o blob do Ollama (sem cópia)."""
+        dst = self.data / "gguf" / m.file
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if dst.is_symlink() or dst.exists():
+            dst.unlink()
+        dst.symlink_to(blob)
+        return dst
+
+    def ollama_blob(self, m: Model) -> Path:
+        return self.data / "ollama" / "blobs" / f"sha256-{m.sha256}"
+
+    def via_ollama(self, m: Model) -> Path | None:
+        blob = self.ollama_blob(m)
+        if self.verified(blob, m):
+            return self.link_blob(m, blob)
+        try:
+            self.set(m, "baixando", "pelo Ollama")
+            with self.http.stream("POST", f"{self.ollama_url}/api/pull", json={"model": m.aliases[0], "stream": True},
+                                  timeout=httpx.Timeout(60, read=900)) as r:
+                if r.status_code >= 400:
+                    log(f"{m.id}: Ollama recusou o pull ({r.status_code}); vou direto ao Hugging Face")
+                    return None
+                for line in r.iter_lines():
+                    ev = json.loads(line) if line.strip() else {}
+                    if ev.get("error"):
+                        log(f"{m.id}: Ollama: {ev['error']}; vou direto ao Hugging Face")
+                        return None
+                    if ev.get("total"):
+                        self.set(m, "baixando", f"{100 * ev.get('completed', 0) // ev['total']}% (Ollama)")
+        except (httpx.HTTPError, ValueError) as e:
+            log(f"{m.id}: pull pelo Ollama falhou ({type(e).__name__}); vou direto ao Hugging Face")
+            return None
+        return self.link_blob(m, blob) if self.verified(blob, m) else None
+
+    def via_hf(self, m: Model) -> Path | None:
+        dst = self.data / "gguf" / m.file
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if dst.is_symlink():
+            dst.unlink()
+        part = dst.with_name(dst.name + ".part")
+        url = f"{self.hf_url}/{m.repo}/resolve/{m.revision}/{m.file}"
+        for attempt in range(1, 6):
+            have = part.stat().st_size if part.exists() else 0
+            if have > m.size:
+                part.unlink()
+                have = 0
+            if have < m.size:
+                try:
+                    headers = {"range": f"bytes={have}-"} if have else {}
+                    with self.http.stream("GET", url, headers=headers) as r:
+                        if r.status_code not in (200, 206):
+                            raise httpx.HTTPStatusError(f"HTTP {r.status_code}", request=r.request, response=r)
+                        mode = "ab" if r.status_code == 206 else "wb"
+                        done = have if mode == "ab" else 0
+                        with part.open(mode) as f:
+                            for chunk in r.iter_bytes(CHUNK):
+                                f.write(chunk)
+                                done += len(chunk)
+                                self.set(m, "baixando", f"{100 * done // m.size}% (Hugging Face)")
+                except httpx.HTTPError as e:
+                    log(f"{m.id}: download interrompido ({e}); tentativa {attempt}/5")
+                    time.sleep(min(60, 5 * attempt))
+                    continue
+            if part.stat().st_size == m.size:
+                self.set(m, "conferindo", "sha256 do arquivo")
+                if sha256_file(part) == m.sha256:
+                    part.rename(dst)
+                    self.marker(m).touch()
+                    return dst
+                log(f"{m.id}: sha256 não confere; baixando de novo")
+                part.unlink()
+        return None
+
+    def fetch(self, m: Model) -> Path | None:
+        if m.local:
+            p = Path(m.local)
+            return p if self.verified(p, m) else None
+        local = self.data / "gguf" / m.file
+        if self.verified(local, m):
+            return local
+        return self.via_ollama(m) or self.via_hf(m)
+
+    # ------------------------------------------------------------------ no ar
+    def used_ram(self) -> float:
+        return sum(x.ram_gb for x in self.models if x.state in ("no ar", "ligando"))
+
+    def serve(self, m: Model, gguf: Path) -> None:
+        out = self.colibri_dir / "models" / m.id
+        if not (out / "config.json").exists():
+            self.set(m, "importando")
+            r = subprocess.run([str(self.coli()), "import", "--out", str(out), str(gguf)],
+                               capture_output=True, text=True, timeout=1800)
+            if r.returncode != 0:
+                self.set(m, "falhou", f"import: {(r.stderr or r.stdout)[-300:]}")
+                return
+        with self.lock:
+            margin = 4.0  # site, OS e sistema
+            if self.used_ram() + m.ram_gb + margin > self.ram_gb:
+                self.set(m, "falta RAM", f"precisa de {m.ram_gb:g} GB; o contêiner tem {self.ram_gb:.1f} GB "
+                                         f"e {self.used_ram():g} GB já estão em uso")
+                return
+            self.set(m, "ligando")
+        m.port = free_port()
+        logf = (self.data / f"colibri-{m.id}.log").open("ab")
+        m.proc = subprocess.Popen([str(self.coli()), "serve", "--model", str(out), "--host", "127.0.0.1",
+                                   "--port", str(m.port), "--model-id", m.id, "--ram", str(int(m.ram_gb)), "--no-think"],
+                                  stdout=logf, stderr=subprocess.STDOUT)
+        for _ in range(600):
+            if m.proc.poll() is not None:
+                self.set(m, "falhou", f"o motor saiu (código {m.proc.returncode}); ver colibri-{m.id}.log")
+                return
+            try:
+                if httpx.get(f"http://127.0.0.1:{m.port}/v1/models", timeout=2).status_code == 200:  # local, nunca pelo cliente do HF
+                    self.set(m, "no ar", f"porta {m.port}")
+                    return
+            except httpx.HTTPError:
+                pass
+            time.sleep(1)
+        self.set(m, "falhou", "o motor não respondeu em 10 minutos")
+
+    def prepare(self, m: Model) -> None:
+        if m.state in ("no ar", "ligando", "importando") or m.state.startswith("baixando") or m.state == "conferindo":
+            return
+        try:
+            gguf = self.fetch(m)
+            if gguf is None:
+                self.set(m, "falhou", "não consegui baixar o arquivo com o sha256 certo")
+                return
+            m.path = str(gguf)
+            if self.ensure_colibri():
+                self.serve(m, gguf)
+            else:
+                self.set(m, "baixado", self.engine_error or "")
+        except Exception as e:  # noqa: BLE001 — um modelo com problema não derruba os outros
+            self.set(m, "falhou", f"{type(e).__name__}: {e}")
+
+    def wait_ollama(self, seconds: int = 180) -> bool:
+        """O Ollama é o baixador preferido (retoma downloads parciais dele); espera ele subir um pouco."""
+        for _ in range(seconds // 3):
+            try:
+                if self.http.get(f"{self.ollama_url}/api/version", timeout=3).status_code == 200:
+                    return True
+            except httpx.HTTPError:
+                pass
+            time.sleep(3)
+        log("motor: Ollama não subiu; baixando direto do Hugging Face")
+        return False
+
+    def run(self) -> None:
+        log(f"motor: {len(self.models)} modelos, RAM do contêiner {self.ram_gb:.1f} GB")
+        self.wait_ollama()
+        self.sync_registry()
+        for m in list(self.models):  # um de cada vez: disco e rede não aguentam três downloads grandes juntos
+            self.prepare(m)
+
+    def stop(self) -> None:
+        for m in self.models:
+            if m.proc and m.proc.poll() is None:
+                m.proc.terminate()
+
+    def status(self) -> dict:
+        return {"ram_gb": round(self.ram_gb, 1), "engine_error": self.engine_error,
+                "models": [m.public() for m in self.models]}
+
+
+# ---------------------------------------------------------------------- roteador HTTP
+from fastapi import FastAPI, Request  # noqa: E402 — no topo do módulo: as anotações são resolvidas pelo nome
+from fastapi.responses import JSONResponse, Response, StreamingResponse  # noqa: E402
+
+
+def create_app(motor: Motor):
+    app = FastAPI(title="Binary motor")
+    client = httpx.AsyncClient(timeout=httpx.Timeout(30, read=1800))
+
+    async def forward(request: Request, url: str, body: bytes):
+        req = client.build_request(request.method, url, content=body,
+                                   headers={k: v for k, v in request.headers.items() if k.lower() in ("content-type", "accept")})
+        try:
+            r = await client.send(req, stream=True)
+        except httpx.HTTPError as e:
+            return JSONResponse({"error": {"message": f"motor indisponível: {type(e).__name__}: {e}"}}, status_code=502)
+
+        async def body_iter():
+            try:
+                async for chunk in r.aiter_raw():
+                    yield chunk
+            finally:
+                await r.aclose()
+
+        return StreamingResponse(body_iter(), status_code=r.status_code,
+                                 media_type=r.headers.get("content-type", "application/json"))
+
+    @app.get("/api/version")
+    def version():
+        return {"version": "binary-motor"}
+
+    @app.get("/motor/status")
+    def status():
+        return motor.status()
+
+    @app.get("/api/tags")
+    async def tags():
+        out = [{"name": n, "model": n} for m in motor.models if m.state == "no ar" for n in sorted(m.names())]
+        try:
+            r = await client.get(f"{motor.ollama_url}/api/tags", timeout=10)
+            out += r.json().get("models", [])
+        except (httpx.HTTPError, ValueError):
+            pass
+        return {"models": out}
+
+    @app.post("/api/pull")
+    async def pull(request: Request):
+        body = await request.body()
+        try:
+            name = json.loads(body or b"{}").get("model") or json.loads(body or b"{}").get("name") or ""
+        except ValueError:
+            return JSONResponse({"error": "json inválido"}, status_code=400)
+        m = motor.find(name)
+        if m is None:
+            return await forward(request, f"{motor.ollama_url}/api/pull", body)
+        if m.state in ("pendente", "falhou", "falta RAM", "baixado"):
+            threading.Thread(target=motor.prepare, args=(m,), daemon=True).start()
+        return {"status": "success" if m.state == "no ar" else f"{m.state} {m.detail}".strip()}
+
+    @app.post("/motor/reload")
+    def reload():
+        new = motor.sync_registry()
+        for m in new:
+            threading.Thread(target=motor.prepare, args=(m,), daemon=True).start()
+        return {"added": [m.id for m in new]}
+
+    @app.get("/v1/models")
+    async def v1_models():
+        data = [{"id": m.id, "object": "model", "owned_by": "binary"} for m in motor.models if m.state == "no ar"]
+        try:
+            r = await client.get(f"{motor.ollama_url}/v1/models", timeout=10)
+            data += r.json().get("data", [])
+        except (httpx.HTTPError, ValueError):
+            pass
+        return {"object": "list", "data": data}
+
+    @app.api_route("/v1/{path:path}", methods=["POST"])
+    async def v1(path: str, request: Request):
+        body = await request.body()
+        try:
+            payload = json.loads(body or b"{}")
+        except ValueError:
+            return JSONResponse({"error": {"message": "json inválido"}}, status_code=400)
+        m = motor.find(str(payload.get("model", "")))
+        if m is None:
+            return await forward(request, f"{motor.ollama_url}/v1/{path}", body)
+        if m.state != "no ar" or not m.port:
+            return JSONResponse({"error": {"message": f"modelo {m.id} ainda não está no ar: {m.state} {m.detail}".strip(),
+                                           "type": "model_not_ready"}}, status_code=503)
+        payload["model"] = m.id
+        return await forward(request, f"http://127.0.0.1:{m.port}/v1/{path}", json.dumps(payload).encode())
+
+    @app.api_route("/{path:path}", methods=["GET", "POST", "DELETE", "HEAD"])
+    async def rest(path: str, request: Request):
+        if request.method == "HEAD" and path == "":
+            return Response(status_code=200)
+        return await forward(request, f"{motor.ollama_url}/{path}", await request.body())
+
+    return app
+
+
+def main() -> None:
+    import uvicorn
+
+    data = Path(os.environ.get("BX_DATA_DIR", "/appdata"))
+    cfg = json.loads((HERE / "models.json").read_text())
+    motor = Motor(data, cfg, ollama_url=os.environ.get("BX_OLLAMA_UPSTREAM", "http://127.0.0.1:11435"))
+    if os.environ.get("BX_SKIP_PULL") != "1":
+        threading.Thread(target=motor.run, daemon=True).start()
+    try:
+        uvicorn.run(create_app(motor), host="127.0.0.1", port=int(os.environ.get("BX_MOTOR_PORT", "11434")),
+                    log_level="warning")
+    finally:
+        motor.stop()
+
+
+if __name__ == "__main__":
+    main()

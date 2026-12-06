@@ -1,5 +1,2 @@
-# Modelos próprios baixados pelo nó na subida (um por linha). Vem do repositório, então vale mesmo
-# quando as variáveis do Flux ainda não chegaram ao contêiner. BX_MODELS soma a esta lista.
-hf.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF:Q4_K
-hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:UD-IQ4_XS
-hf.co/mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF:Q4_K_M
+# Modelos extras servidos só pelo Ollama (um por linha). Os modelos próprios ficam em models.json
+# e são do motor (colibri). BX_OLLAMA_EXTRA soma a esta lista.

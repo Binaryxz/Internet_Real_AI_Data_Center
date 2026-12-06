@@ -82,10 +82,20 @@
 .pm-proof__ok { color: var(--bx-ok); }
 .pm-proof__bad { color: var(--bx-bad); }
 
+/* Forja */
+.pm-forja { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin: 12px 0; }
+.pm-forja__st { border-top: 2px solid var(--bx-line); padding: 8px 2px; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.pm-forja__st.bx-step--done { border-top-color: var(--bx-ok); }
+.pm-forja__st.bx-step--now { border-top-color: var(--bx-green); }
+.pm-forja__st.bx-step--bad { border-top-color: var(--bx-bad); }
+.pm-forja__m { display: flex; gap: var(--bx-s7); margin: 8px 0 12px; }
+.pm-forja__m .bx-numbers__n { font-size: 36px; }
+
 @media (max-width: 980px) {
   .pm-ws { grid-template-columns: 1fr; height: auto; }
   .pm-stage { height: 80vh; }
   .pm-chat { max-height: 50vh; }
   .pm-team { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pm-list { width: 140px; }
+  .pm-forja { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

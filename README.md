@@ -57,7 +57,21 @@ API: `GET /os/pipelines/{id}/live` (diário), `GET /os/pipelines/{id}/files[/cam
   - um portão de política com auditoria;
   - config de cliente por papel;
   - 3 servidores MCP próprios: `python -m binary_ai_os.mcp_servers baios-os|baios-models|baios-abliterated`.
-- **Forja (motor):** só a interface `ForjaClient`, com um stub declarado. Ver `docs/os/00-forja-audit.md`.
+- **Forja em CPU** (`forja_cpu.py` + `forja_train.py`): ensina uma IA própria destilando um modelo próprio. Ligada com `BAIOS_FORJA=cpu` (padrão no nó); sem isso, fica o stub declarado.
+  1. **Dados:** exemplos do cliente e/ou perguntas geradas pelo professor a partir do tema. Duplicados são removidos e dados pessoais (e-mail, CPF, telefone) também.
+  2. **Destilar:** o professor (obliterado 35B, pelo motor) responde com o papel da IA.
+  3. **Ambiente:** torch CPU + transformers + peft numa venv própria no volume, preparada uma vez.
+  4. **Ensinar:** LoRA em CPU sobre o aluno (Qwen3-0.6B), só nas respostas.
+  5. **Provar:** ROUGE-L contra o professor, antes e depois. O portão exige melhora.
+  6. **Registrar:** merge, GGUF (conversor do llama.cpp) com sha256 e registro. O motor do nó passa a servir a IA nova pelo colibri (`ia-<nome>`).
+
+  No Polímata, a aba **Forja** e o botão "Ensinar esta IA na Forja" mostram tudo isso ao vivo, com os papéis do time acendendo. API: `POST /os/forja/jobs`, `GET /os/forja/jobs[/{id}]`. Treinar a fundo os modelos grandes continua precisando de GPU; ver `docs/os/00-forja-audit.md`.
+- **Motor de modelos do nó** (`deploy/orbit/motor.py`, `models.json`): o [colibri](https://github.com/JustVugg/colibri) serve os modelos próprios na CPU, e o Ollama fica atrás dele como reserva e baixador.
+  - **Porta:** o motor fica na porta de sempre (`127.0.0.1:11434`), então o OS e o Abliterated não mudam.
+  - **Download:** cada GGUF é conferido pelo sha256 fixado. O motor reaproveita o arquivo do Ollama quando ele já existe; senão, baixa do Hugging Face com retomada.
+  - **RAM:** cada modelo só sobe se couber na RAM do contêiner; senão fica como "falta RAM".
+  - **Status:** `GET /motor/status`.
+  - **Binário:** compila o colibri no nó; se não houver compilador, usa o binário estático em `deploy/orbit/bin/`.
 
 ## Rodar
 
