@@ -41,6 +41,10 @@
 .pm-msg__who { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--bx-ink-soft); margin-bottom: 4px; }
 .pm-msg--user .pm-msg__who { color: var(--bx-on-deep-soft); }
 .pm-msg .bx-actions, .pm-msg .bx-hstack { margin-top: 10px; white-space: normal; }
+.pm-msg__text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pm-cursor { display: inline-block; width: 7px; height: 1em; margin-left: 2px; vertical-align: text-bottom; background: var(--bx-green, currentColor); border-radius: 1px; animation: pm-blink 1s steps(2, start) infinite; }
+@keyframes pm-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pm-cursor { animation: none; } }
 .pm-typing { align-self: flex-start; font-size: 12px; color: var(--bx-ink-soft); display: flex; gap: 8px; align-items: center; }
 .pm-typing .bx-dot { background: var(--bx-green); animation: pm-pulse 1s ease-in-out infinite; }
 .pm-compose { display: flex; flex-direction: column; gap: 8px; }

@@ -38,6 +38,64 @@ def _strip_think(t: str) -> str:
     return re.sub(r"<think>.*?</think>", "", t or "", flags=re.S).strip()
 
 
+_THINK_OPEN, _THINK_CLOSE = "<think>", "</think>"
+
+
+def _partial_tag_len(buf: str, *tags: str) -> int:
+    """Quantos caracteres finais de buf podem ser o começo (parcial) de alguma tag — para segurar entre pedaços."""
+    best = 0
+    for tag in tags:
+        for k in range(1, min(len(buf), len(tag) - 1) + 1):  # prefixo parcial, nunca a tag inteira
+            if buf.endswith(tag[:k]):
+                best = max(best, k)
+    return best
+
+
+class _ThinkFilter:
+    """Esconde blocos <think>…</think> num fluxo de deltas, segurando tags partidas entre os pedaços."""
+
+    def __init__(self) -> None:
+        self.buf = ""
+        self.hide = False
+
+    def feed(self, chunk: str) -> str:
+        self.buf += chunk
+        out: list[str] = []
+        progress = True
+        while progress:
+            progress = False
+            if self.hide:
+                i = self.buf.find(_THINK_CLOSE)
+                if i != -1:
+                    self.buf = self.buf[i + len(_THINK_CLOSE):]
+                    self.hide = False
+                    progress = True
+            else:
+                i = self.buf.find(_THINK_OPEN)
+                if i != -1:
+                    out.append(self.buf[:i])
+                    self.buf = self.buf[i + len(_THINK_OPEN):]
+                    self.hide = True
+                    progress = True
+        if self.hide:  # dentro de think: só pode sobrar um prefixo parcial de </think>
+            hold = _partial_tag_len(self.buf, _THINK_CLOSE)
+            self.buf = self.buf[len(self.buf) - hold:] if hold else ""
+        else:  # fora de think: emite o seguro, segura prefixo parcial de <think>
+            hold = _partial_tag_len(self.buf, _THINK_OPEN)
+            if hold:
+                out.append(self.buf[:len(self.buf) - hold])
+                self.buf = self.buf[len(self.buf) - hold:]
+            else:
+                out.append(self.buf)
+                self.buf = ""
+        return "".join(out)
+
+    def flush(self) -> str:
+        out = self.buf if not self.hide else ""
+        self.buf = ""
+        return out
+
+
 class AiHub:
     def __init__(self, data_dir: Path, orch, factory, forja, env=os.environ):
         self.root_dir = data_dir / "ai"
@@ -325,6 +383,98 @@ class AiHub:
                                                  + json.dumps(result, ensure_ascii=False)[:6000]}]
         return {"content": "Não consegui concluir com as ferramentas (limite de passos).", "via": "tools",
                 "tools_used": used}
+
+    # ------------------------------------------------------------ streaming
+    def _motor_stream(self, model: str, messages: list[dict], max_tokens: int):
+        url = (self.env.get("BAIOS_OLLAMA_URL") or "").rstrip("/")
+        if not url:
+            raise RuntimeError("motor de modelos não configurado")
+        body = {"model": model, "messages": messages, "max_tokens": max_tokens, "stream": True}
+        with self.http.stream("POST", f"{url}/v1/chat/completions", json=body, timeout=300) as r:
+            r.raise_for_status()
+            for line in r.iter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                payload = line[5:].strip()
+                if payload == "[DONE]":
+                    break
+                try:
+                    data = json.loads(payload)
+                except ValueError:
+                    continue
+                delta = ((data.get("choices") or [{}])[0].get("delta") or {}).get("content")
+                if delta:
+                    yield delta
+
+    def _brain_stream(self, system: str, messages: list[dict], max_tokens: int):
+        brain = self.factory.brain
+        if brain is None:
+            raise RuntimeError("nenhum modelo próprio configurado")
+        convo = "\n".join(f"{'Usuário' if m['role'] == 'user' else 'Você'}: {m['content']}" for m in messages[-12:]
+                          if m["role"] in ("user", "assistant"))
+        prompt = convo + "\nVocê:"
+        if hasattr(brain, "stream"):
+            yield from brain.stream(system, prompt, max_tokens)
+        else:  # cérebro antigo sem streaming: entrega o texto inteiro de uma vez
+            text, _ = brain.complete(system, prompt, max_tokens)
+            yield _strip_think(text)
+
+    def reply_stream(self, root: str, messages: list[dict], max_tokens: int = 700, use_tools: bool = True):
+        """Resposta em pedaços. Gera eventos {"type":"delta","text":…} e encerra com
+        {"type":"done","via":…,"content":…,"tools_used":…}.
+
+        Mesma ordem do reply(). Caminhos que não transmitem token a token (ferramentas e o
+        endpoint de texto do app) resolvem a resposta inteira e a entregam num pedaço só.
+        """
+        messages = [m for m in messages if m.get("role") in ("system", "user", "assistant") and m.get("content")]
+        tools = [t for t in self.cfg(root)["tools"] if t.get("enabled", True)] if use_tools else []
+        fm = self.forja_model(root)
+        route = self.chat_route(root) if not fm else None
+        if tools or (route and not fm):
+            out = self.reply(root, messages, max_tokens, use_tools=use_tools)
+            yield {"type": "delta", "text": out["content"]}
+            yield {"type": "done", "via": out.get("via"), "content": out["content"],
+                   "tools_used": out.get("tools_used", [])}
+            return
+        system = self.persona(root)
+        if fm and fm.get("system"):
+            system = fm["system"] + "\n\n" + system
+        convo = [m for m in messages if m["role"] != "system"]
+        used_via: list[str] = []
+
+        def backend():
+            if fm:
+                try:
+                    for d in self._motor_stream(fm["id"], [{"role": "system", "content": system}, *convo], max_tokens):
+                        if not used_via:
+                            used_via.append(fm["id"])
+                        yield d
+                    if not used_via:
+                        used_via.append(fm["id"])
+                    return
+                except Exception:  # noqa: BLE001 — só cai para o cérebro da Binary se nada saiu ainda
+                    if used_via:
+                        raise
+            for d in self._brain_stream(system, convo, max_tokens):
+                if not used_via:
+                    used_via.append(getattr(self.factory.brain, "last_model", None) or "binary")
+                yield d
+            if not used_via:
+                used_via.append(getattr(self.factory.brain, "last_model", None) or "binary")
+
+        flt = _ThinkFilter()
+        acc: list[str] = []
+        for chunk in backend():
+            vis = flt.feed(chunk)
+            if vis:
+                acc.append(vis)
+                yield {"type": "delta", "text": vis}
+        tail = flt.flush()
+        if tail:
+            acc.append(tail)
+            yield {"type": "delta", "text": tail}
+        yield {"type": "done", "via": used_via[0] if used_via else "binary",
+               "content": "".join(acc), "tools_used": []}
 
     # ----------------------------------------------------------- ferramentas
     def run_tool(self, root: str, tool: dict, args: dict) -> dict:

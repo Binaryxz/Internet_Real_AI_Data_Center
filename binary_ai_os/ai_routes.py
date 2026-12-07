@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
 import time
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import httpx
 import tempfile
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .ai_hub import AiHub
@@ -100,6 +101,22 @@ def mount(app: FastAPI, hub: AiHub, *, operator, viewer, get_pipeline, audit, da
         if not hub.check_key(root, bearer(request)):
             raise HTTPException(401, {"code": "invalid_key", "message": "use Authorization: Bearer aik_… (crie em Usar → API)"})
 
+    def sse_events(root: str, messages: list[dict], max_tokens: int):
+        """Roda hub.reply_stream (bloqueante, httpx síncrono) num executor e entrega os eventos no laço async."""
+        loop = asyncio.get_running_loop()
+        q: asyncio.Queue = asyncio.Queue()
+
+        def produce() -> None:
+            try:
+                for ev in hub.reply_stream(root, messages, max_tokens):
+                    loop.call_soon_threadsafe(q.put_nowait, ev)
+            except Exception as e:  # noqa: BLE001 — a IA não respondeu
+                loop.call_soon_threadsafe(q.put_nowait, {"type": "error", "message": f"{type(e).__name__}: {str(e)[:200]}"})
+            loop.call_soon_threadsafe(q.put_nowait, None)
+
+        loop.run_in_executor(None, produce)
+        return q
+
     # ------------------------------------------------------------ console
     @app.get("/os/ai/{pid}")
     async def ai_view(pid: str, request: Request, _=Depends(viewer)):
@@ -126,6 +143,25 @@ def mount(app: FastAPI, hub: AiHub, *, operator, viewer, get_pipeline, audit, da
         except Exception as e:  # noqa: BLE001
             raise HTTPException(502, f"a IA não respondeu: {type(e).__name__}: {str(e)[:200]}") from None
         return {**out, "latency_ms": round((time.monotonic() - t0) * 1000)}
+
+    @app.post("/os/ai/{pid}/chat/stream")
+    async def ai_chat_stream(pid: str, body: ChatIn, _=Depends(operator)):
+        root = root_of(pid)
+        msgs = [m.model_dump() for m in body.messages]
+
+        async def gen():
+            t0 = time.monotonic()
+            q = sse_events(root, msgs, body.max_tokens)
+            while True:
+                ev = await q.get()
+                if ev is None:
+                    break
+                if ev.get("type") == "done":
+                    ev = {**ev, "latency_ms": round((time.monotonic() - t0) * 1000)}
+                yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(gen(), media_type="text/event-stream",
+                                 headers={"cache-control": "no-store", "x-accel-buffering": "no"})
 
     @app.post("/os/ai/{pid}/keys", status_code=201)
     def ai_key(pid: str, body: KeyIn, p=Depends(operator)):
@@ -399,11 +435,34 @@ def mount(app: FastAPI, hub: AiHub, *, operator, viewer, get_pipeline, audit, da
     async def ai_completions(root: str, body: OpenAIChatIn, request: Request):
         root = public_root(root)
         need_key(root, request)
-        if body.stream:
-            raise HTTPException(400, {"code": "stream_unsupported", "message": "use stream=false"})
+        msgs = [m.model_dump() for m in body.messages]
+        mx = body.max_tokens or 700
+        if body.stream:  # SSE compatível com OpenAI: chunks chat.completion.chunk + [DONE]
+            created = int(time.time())
+            cid = f"chatcmpl-{created}"
+
+            def chunk(delta: dict, finish=None) -> str:
+                payload = {"id": cid, "object": "chat.completion.chunk", "created": created, "model": root,
+                           "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+                return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+            async def gen():
+                yield chunk({"role": "assistant"})
+                q = sse_events(root, msgs, mx)
+                while True:
+                    ev = await q.get()
+                    if ev is None:
+                        break
+                    if ev.get("type") == "delta":
+                        yield chunk({"content": ev["text"]})
+                yield chunk({}, finish="stop")
+                yield "data: [DONE]\n\n"
+
+            return StreamingResponse(gen(), media_type="text/event-stream",
+                                     headers={"cache-control": "no-store", "x-accel-buffering": "no"})
         t0 = time.time()
         try:
-            out = await asyncio.to_thread(hub.reply, root, [m.model_dump() for m in body.messages], body.max_tokens or 700)
+            out = await asyncio.to_thread(hub.reply, root, msgs, mx)
         except Exception as e:  # noqa: BLE001
             raise HTTPException(502, {"code": "ai_unavailable", "message": type(e).__name__}) from None
         text = out["content"]
