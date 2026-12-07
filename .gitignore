@@ -12,3 +12,6 @@ blueprints/*/template/runtime/
 .ollama/
 .data/
 runtime/
+secrets/*.env
+secrets/*.txt
+*.env

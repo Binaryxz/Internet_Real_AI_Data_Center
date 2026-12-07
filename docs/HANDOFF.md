@@ -3,10 +3,10 @@
 Leia isto primeiro. É o estado do projeto, como ele roda, onde fica cada credencial e o histórico
 das decisões, para qualquer pessoa ou IA continuar de onde parou.
 
-> **Credenciais não ficam neste repositório.** Ele é **público** no GitHub: tudo que for commitado
-> aqui pode ser lido por qualquer pessoa e fica no histórico para sempre. Este documento diz
-> **qual** é cada credencial, **onde** ela está guardada e **como trocar**. Os valores ficam com o dono
-> (gerenciador de senhas) ou no volume do servidor. Veja a [seção 5](#5-credenciais-onde-está-cada-uma).
+> **Credenciais:** ficam só **criptografadas** em `secrets/credenciais.enc` (veja `secrets/README.md`).
+> A senha do cofre fica com o dono, nunca no git. Nada de segredo em claro no repositório: o que é
+> commitado fica no histórico para sempre. A [seção 5](#5-credenciais-onde-está-cada-uma) diz qual é
+> cada credencial, onde ela vive e como trocar.
 
 Atualizado em 2026-12-07.
 
@@ -133,23 +133,25 @@ Abra http://127.0.0.1:8899, entre com `oper-key-0123456789`. Aprovações exigem
 
 ## 5. Credenciais: onde está cada uma
 
-Nenhum valor abaixo está no git. Quem tem os valores é o dono do projeto.
+Os valores das marcadas com 🔒 estão no cofre criptografado `secrets/credenciais.enc`
+(ler: `openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in secrets/credenciais.enc`; a senha está com o dono).
+As outras ficam com o dono ou no volume do servidor.
 
 | Credencial | Para que serve | Onde está guardada | Como trocar |
 |---|---|---|---|
-| Chave admin do console OS ("operador") | entrar no console como admin, criar chaves | valor: com o dono. Servidor: só o hash em `BAIOS_API_KEYS` (Orbit) | gerar uma nova (`python -c "import secrets;print(secrets.token_urlsafe(32))"`), pôr o sha256 em `BAIOS_API_KEYS` com `update_app` (lista inteira) |
-| Chaves do console `bxo_…` | operadores e integrações usando o Polímata | valor: com quem recebeu. Servidor: hash em `/appdata/os/console_keys.json` | admin: `POST /os/keys` cria, `POST /os/keys/<id>/revoke` revoga |
-| Chaves das IAs `aik_…` | chamar uma IA criada (`/ai/<id>/v1/chat/completions`) | valor: com quem recebeu. Servidor: hash em `/appdata/os/ai/<id>/` | aba **Usar e API** da IA, ou página `#/ia/<id>` |
-| Chave admin do Abliterated | painel do operador do Abliterated | valor: com o dono. Servidor: `ABLIT_ADMIN_KEY_SHA256` | mesmo processo do admin do OS |
+| 🔒 Chave admin do console OS ("operador") | entrar no console como admin, criar chaves | valor: com o dono. Servidor: só o hash em `BAIOS_API_KEYS` (Orbit) | gerar uma nova (`python -c "import secrets;print(secrets.token_urlsafe(32))"`), pôr o sha256 em `BAIOS_API_KEYS` com `update_app` (lista inteira) |
+| 🔒 Chaves do console `bxo_…` | operadores e integrações usando o Polímata | valor: com quem recebeu. Servidor: hash em `/appdata/os/console_keys.json` | admin: `POST /os/keys` cria, `POST /os/keys/<id>/revoke` revoga |
+| 🔒 Chaves das IAs `aik_…` | chamar uma IA criada (`/ai/<id>/v1/chat/completions`) | valor: com quem recebeu. Servidor: hash em `/appdata/os/ai/<id>/` | aba **Usar e API** da IA, ou página `#/ia/<id>` |
+| 🔒 Chave admin do Abliterated | painel do operador do Abliterated | valor: com o dono. Servidor: `ABLIT_ADMIN_KEY_SHA256` | mesmo processo do admin do OS |
 | Pagamentos (Stripe, Bitcoin, Monero, wallet RPC) | receber pagamentos | digitadas no painel `#/admin/pagamentos` do Abliterated → `ablit.db` | pelo painel; a API nunca devolve o valor |
-| Chave da Artificial Analysis | dados do comparativo | painel do admin do Abliterated → `ablit.db` | pelo painel. Atribuição à Artificial Analysis é obrigatória nas telas |
+| 🔒 Chave da Artificial Analysis | dados do comparativo | painel do admin do Abliterated → `ablit.db` | pelo painel. Atribuição à Artificial Analysis é obrigatória nas telas |
 | Tokens dos canais (Telegram, WhatsApp, Slack, e-mail) e cabeçalhos das ferramentas | a IA falar nos canais e chamar APIs | `/appdata/os/ai/<id>/secrets.json` (0600) | aba **Integrações** da IA |
 | `account_pepper` | hash dos números de conta | `/appdata/api/account_pepper`, gerado sozinho | **não trocar** (invalida todas as contas) |
 | Conta Flux / Orbit (dono do app `binaryplat`) | gerenciar e renovar o servidor | com o dono (login no Flux/Orbit) | pelo painel do Flux |
-| Par de chaves Flux gerado para pagar apps (`flux_generate_keys`) | pagar deploys no Flux | com o dono | gerar outro par e financiar só o necessário |
+| 🔒 Par de chaves Flux gerado para pagar apps (`flux_generate_keys`) | pagar deploys no Flux | com o dono | gerar outro par e financiar só o necessário |
 | GitHub | push e imagens no ghcr.io | conta do dono / GitHub App do Claude | configurações do GitHub |
 
-**Para uma IA nova ter acesso** sem pôr nada no git:
+**Para uma IA nova ter acesso:** o dono passa a senha do cofre (ou só a chave necessária) pelo canal dele. Alternativas:
 - Em sessões do Claude Code na nuvem: o dono salva a chave como **segredo do ambiente** (Settings → ambiente → network secrets), e o proxy injeta nas chamadas ao host.
 - Em outra ferramenta: variável de ambiente local ou gerenciador de senhas, nunca commitado.
 - Se uma chave vazar: revogue (tabela acima) e gere outra.
@@ -222,7 +224,7 @@ A fazer:
 
 1. Clone e leia este arquivo, o `README.md` e `docs/os/adr/`.
 2. Rode os testes (seção 3). Precisam passar antes de qualquer mudança.
-3. Peça ao dono as credenciais de que vai precisar (seção 5). Ele passa pelo canal seguro dele, não pelo git.
+3. Peça ao dono a senha do cofre `secrets/credenciais.enc` (seção 5) e leia só as chaves de que vai precisar.
 4. Confira o que está no ar (seção 4) e o que está pendente (seção 8).
 5. Trabalhe no branch `claude/sleepy-hopper-31yodm`: commit, rode os testes, push.
 6. Para publicar: push para `deploy`, espere 3 a 5 minutos e confira no ar.
