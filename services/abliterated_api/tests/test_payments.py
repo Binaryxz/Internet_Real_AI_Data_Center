@@ -1,6 +1,7 @@
 """Contas sem email (número) e pagamentos por cartão, Bitcoin e Monero, com provedores falsos."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -184,6 +185,8 @@ def test_bitcoin_invoice_flow(c, pay):
     inv = c.post("/account/invoices", json={"method": "bitcoin", "usd": 25}, headers=CSRF).json()
     assert inv["address"] == "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu" and inv["coin"] == "BTC"
     assert inv["amount"] == "0.0005" and inv["uri"] == f"bitcoin:{inv['address']}?amount=0.0005"
+    svg = base64.b64decode(inv["qr"].split(",", 1)[1]).decode()  # QR do pagamento com o logo da rede
+    assert inv["qr"].startswith("data:image/svg+xml;base64,") and "#F7931A" in svg
     second = c.post("/account/invoices", json={"method": "bitcoin", "usd": 10}, headers=CSRF).json()
     assert second["address"] == "bc1qnjg0jd8228aq7egyzacy8cys3knf9xvrerkf9g"  # endereço novo por fatura
     pay.chain.by[inv["address"]] = (0, 50_000)  # no mempool
@@ -224,6 +227,7 @@ def test_monero_invoice_flow(c, pay):
     inv = c.post("/account/invoices", json={"method": "monero", "usd": 50}, headers=CSRF).json()
     assert inv["coin"] == "XMR" and inv["amount"] == "0.25" and inv["address"] == "8sub1"
     assert inv["uri"] == "monero:8sub1?tx_amount=0.25"
+    assert "#FF6600" in base64.b64decode(inv["qr"].split(",", 1)[1]).decode()
     pay.wallet.by[1] = (250_000_000_000, 0)
     assert c.get(f"/account/invoices/{inv['id']}").json()["status"] == "paid" and balance(c) == 50
 

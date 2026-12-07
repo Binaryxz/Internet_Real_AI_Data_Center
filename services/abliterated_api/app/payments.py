@@ -36,6 +36,8 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from .qr import qr_data_uri
+
 MICRO = 1_000_000
 QUOTE_MIN = 60
 WATCH_HOURS = 72
@@ -648,6 +650,7 @@ class Payments:
             out.update(coin=coin, amount=amount, received=inv["received"] / s, pending=inv["pending"] / s,
                        uri=(f"bitcoin:{inv['address']}?amount={amount}" if inv["method"] == "bitcoin"
                             else f"monero:{inv['address']}?tx_amount={amount}"))
+            out["qr"] = qr_data_uri(out["uri"], inv["method"])
         return out
 
     def get(self, user_id: str, iid: str, refresh: bool = True) -> dict:

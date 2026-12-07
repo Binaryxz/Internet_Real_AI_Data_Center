@@ -72,3 +72,5 @@
 .st-gif img { display: block; width: 100%; height: auto; border: 1px solid var(--bx-line); border-radius: var(--bx-r-sm); background: var(--bx-sage-50); }
 .st-gif figcaption { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
 .st-account { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 26px; letter-spacing: .06em; font-weight: 600; word-break: break-all; }
+
+.st-qr { display: block; width: 220px; height: 220px; margin: 12px 0 4px; border: 1px solid var(--bx-line); border-radius: 10px; background: #fff; padding: 6px; image-rendering: pixelated; }

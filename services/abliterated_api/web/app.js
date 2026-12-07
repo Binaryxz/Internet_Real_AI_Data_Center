@@ -747,6 +747,7 @@ function invoiceCard(inv) {
       inv.status === "open" && inv.url ? h("div", {}, h("a", { class: "bx-btn", href: inv.url }, "Pagar com cartão")) : null]
     : [h("div", { class: "bx-eyebrow" }, `Envie exatamente`),
       h("div", { class: "st-account" }, `${inv.amount} ${inv.coin}`),
+      inv.qr ? h("img", { class: "st-qr", src: inv.qr, alt: `QR code: ${inv.amount} ${inv.coin} para ${inv.address}`, width: 220, height: 220 }) : null,
       h("div", { class: "bx-eyebrow bx-mt-4" }, `Para o endereço ${inv.coin}`),
       h("div", { class: "st-secret" }, inv.address),
       h("div", { class: "st-ctas" }, copy("Copiar endereço", inv.address), copy("Copiar valor", inv.amount),
