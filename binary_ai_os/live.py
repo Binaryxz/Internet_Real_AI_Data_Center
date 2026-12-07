@@ -50,6 +50,19 @@ class Live:
     def say(self, pid: str, text: str, **extra) -> dict:
         return self.emit(pid, "message", role="polimata", text=text, **extra)
 
+    def inherit(self, src: str, dst: str) -> int:
+        """Copia a conversa de um pipeline para a iteração seguinte: o chat continua de onde parou."""
+        n = 0
+        for ev in self.events(src):
+            if ev.get("type") != "message":
+                continue
+            data = {k: v for k, v in ev.items() if k not in ("event", "type", "ts", "next_pipeline")}
+            data.setdefault("inherited_from", src)
+            data["original_ts"] = ev.get("ts")
+            self.emit(dst, "message", **data)
+            n += 1
+        return n
+
     def events(self, pid: str) -> list[dict]:
         f = self._file(pid)
         if not f.exists():

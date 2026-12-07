@@ -11,7 +11,11 @@ templates do blueprint e dizem isso no próprio artefato.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import subprocess
+import sys
 import re
 import shutil
 import threading
@@ -93,6 +97,48 @@ class Ctx:
     inject_fault: bool = False
 
 
+class WorkspaceEnv:
+    """Ambiente Python de cada projeto gerado: pytest + o requirements.txt do próprio app, como numa CI.
+
+    Um venv por conteúdo de requirements (cache em data_dir/envs/<hash>), criado fora do sandbox
+    (precisa de rede). Desligado (enabled=False) usa o Python do próprio OS, como antes.
+    """
+
+    TEST_PKGS = ["pytest>=8"]
+
+    def __init__(self, root: Path, enabled: bool, fallback: str):
+        self.root, self.enabled, self.fallback = root, enabled, fallback
+        self._lock = threading.Lock()
+
+    def python(self, ws: Path, log=None) -> str:
+        if not self.enabled:
+            return self.fallback
+        req = ws / "requirements.txt"
+        reqs = req.read_text() if req.exists() else ""
+        key = hashlib.sha256((reqs + "|" + ",".join(self.TEST_PKGS) + "|" + sys.version).encode()).hexdigest()[:16]
+        venv = self.root / key
+        py = venv / "bin" / "python"
+        with self._lock:
+            if (venv / ".ok").exists() and py.exists():
+                return str(py)
+            if log:
+                log("preparando o ambiente do projeto (pytest + dependências do app); só na primeira vez")
+            shutil.rmtree(venv, ignore_errors=True)
+            venv.parent.mkdir(parents=True, exist_ok=True)
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("PIP_", "PYTHONUSERBASE", "VIRTUAL_ENV"))}
+            steps = [[sys.executable, "-m", "venv", str(venv)],
+                     [str(py), "-m", "pip", "--isolated", "install", "-q", "--no-cache-dir", *self.TEST_PKGS]]
+            if reqs.strip():
+                steps.append([str(py), "-m", "pip", "--isolated", "install", "-q", "--no-cache-dir", "-r", str(req)])
+            for cmd in steps:
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, env=env)
+                if r.returncode != 0:
+                    tail = " | ".join((r.stderr or r.stdout or "").strip().splitlines()[-4:])[-500:]
+                    raise FactoryError(f"não consegui preparar o ambiente do projeto ({' '.join(cmd[2:5])}): {tail}")
+            (venv / ".ok").write_text(reqs)
+            return str(py)
+
+
 class Factory:
     def __init__(self, orch: Orchestrator, registry: Registry, artifacts: ArtifactStore,
                  blueprints_dir: Path, data_dir: Path, signers: dict[str, Signer],
@@ -107,6 +153,7 @@ class Factory:
         self.running: dict[str, threading.Event] = {}
         self._lock = threading.Lock()
         self.live = Live(data_dir / "live", orch.publish)
+        self.envs = WorkspaceEnv(data_dir / "envs", os.environ.get("BAIOS_WORKSPACE_VENV") == "1", self.sandbox.python)
         orch.on_kill(self._on_kill)
 
     # ------------------------------------------------------------- util
@@ -218,8 +265,13 @@ class Factory:
         ws = self.workspace(p.id)
         if ws.exists():
             shutil.rmtree(ws)
-        shutil.copytree(self.blueprints_dir / p.blueprint / "template", ws,
-                        ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "runtime"))
+        # Iteração continua o projeto anterior (com tudo que já foi construído), não recomeça do template.
+        parent = self.orch.get(p.iteration_of) if p.iteration_of else None
+        src = self.workspace(parent.id) if parent and parent.blueprint == p.blueprint else None
+        if src is None or not src.is_dir():
+            src = self.blueprints_dir / p.blueprint / "template"
+        shutil.copytree(src, ws, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "runtime", ".baios",
+                                                               "deploy.log", "evals_report.json"))
         (ws / "app" / "pipeline.json").write_text(json.dumps(
             {"pipeline_id": p.id, "title": p.title, "blueprint": p.blueprint}, ensure_ascii=False, indent=2))
         manifest = {"pipeline_id": p.id, "blueprint": p.blueprint, "files": self._hashes(ws)}
@@ -231,7 +283,8 @@ class Factory:
         junit = ws / ".baios" / "junit.xml"
         junit.parent.mkdir(exist_ok=True)
         junit.unlink(missing_ok=True)
-        res = self._run(ctx, [self.sandbox.python, "-m", "pytest", "-p", "no:cacheprovider",
+        py = self.envs.python(ws, lambda t: self.live.say(p.id, t))
+        res = self._run(ctx, [py, "-m", "pytest", "-p", "no:cacheprovider",
                               f"--junitxml={junit}", "tests"], ws, live=(p.id, "llm_engineer"))
         log = self._put(res.transcript(), "pytest.log", "test_log")
         passed, failed = _junit_counts(junit)
@@ -245,7 +298,7 @@ class Factory:
 
     def step_evals(self, p: Pipeline, ctx: Ctx) -> EvidenceBundle:
         ws = self.workspace(p.id)
-        res = self._run(ctx, [self.sandbox.python, "evals/run_evals.py", "--out", "evals_report.json"], ws,
+        res = self._run(ctx, [self.envs.python(ws), "evals/run_evals.py", "--out", "evals_report.json"], ws,
                         live=(p.id, "qa_safety"))
         log = self._put(res.transcript(), "evals.log", "eval_log")
         reports: list[Report] = []
@@ -269,7 +322,7 @@ class Factory:
         approved = [a.id for a in self.orch.approvals(p.id) if a.kind == "deploy_live" and a.status == "approved"]
         ws = self.workspace(p.id)
         t0 = time.monotonic()
-        dep = self.deployer.deploy(p.id, ws)
+        dep = self.deployer.deploy(p.id, ws, python=self.envs.python(ws))
         info = {"target": "local-canary", "url": dep.url, "pid": dep.pid, "port": dep.port,
                 "flux_spec_draft": flux_spec(p.blueprint, p.id, ws),
                 "note": "Flux: spec gerada, não enviada (exige chaves e aprovação de gasto)."}
@@ -384,7 +437,9 @@ class Factory:
         elif stage == Stage.PLAN:
             files = self.workspace_files(pid)
             self.live.emit(pid, "files", files=files)
-            self.live.say(pid, f"Montei o projeto a partir do app base: {len(files)} arquivos.")
+            origin = (f"continuando o projeto da iteração anterior ({p.iteration_of})" if p.iteration_of
+                      and self.orch.get(p.iteration_of).blueprint == p.blueprint else "a partir do app base")
+            self.live.say(pid, f"Montei o projeto {origin}: {len(files)} arquivos.")
         elif stage == Stage.BUILD:
             m = reports[0].get("metrics", {}) if reports else {}
             self.live.say(pid, f"Testes verdes: {int(m.get('passed', 0))} passaram, {int(m.get('failed', 0))} falharam.")

@@ -14,7 +14,7 @@ pkill -f "deploy/orbit/motor.py" 2>/dev/null; pkill -f "coli serve" 2>/dev/null;
 sleep 1
 
 cd "$ROOT"
-BAIOS_DATA_DIR="$DATA/os" BAIOS_OLLAMA_URL=http://127.0.0.1:11434 BAIOS_FORJA="${BAIOS_FORJA:-cpu}" BX_MODELS_LOG="$DATA/models.log" BX_OLLAMA_LOG="$DATA/ollama.log" \
+BAIOS_DATA_DIR="$DATA/os" BAIOS_WORKSPACE_VENV=1 BAIOS_OLLAMA_URL=http://127.0.0.1:11434 BAIOS_FORJA="${BAIOS_FORJA:-cpu}" BX_MODELS_LOG="$DATA/models.log" BX_OLLAMA_LOG="$DATA/ollama.log" \
 ABLIT_DATA_DIR="$DATA/api" ABLIT_FORJA_REGISTRY="$DATA/os/forja/registry.json" ABLIT_UPSTREAM_URL=http://127.0.0.1:11434/v1 \
   python -m uvicorn --factory combined:create_app --app-dir "$ROOT/deploy/orbit" \
     --host 0.0.0.0 --port "${PORT:-8080}" --no-access-log &

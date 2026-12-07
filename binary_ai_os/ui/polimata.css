@@ -31,6 +31,8 @@
 .pm-msg { max-width: 92%; padding: 10px 13px; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pm-msg--user { align-self: flex-end; background: var(--bx-deep-900); color: var(--bx-on-deep); }
 .pm-msg--polimata { align-self: flex-start; background: var(--bx-sage-50); border: 1px solid var(--bx-line); }
+.pm-divider { align-self: center; display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.pm-divider::before, .pm-divider::after { content: ""; width: 40px; border-top: 1px solid var(--bx-line); }
 .pm-msg--bad { border-color: var(--bx-bad); }
 .pm-msg__who { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--bx-ink-soft); margin-bottom: 4px; }
 .pm-msg--user .pm-msg__who { color: var(--bx-on-deep-soft); }

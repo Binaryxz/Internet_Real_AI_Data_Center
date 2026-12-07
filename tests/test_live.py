@@ -79,6 +79,13 @@ def test_message_after_finish_opens_iteration(client):
     assert "Ajuste pedido: agora com limite por usuário" in new["idea"]["text"]
     assert client.get(f"/os/pipelines/{pid}/live", headers=H(VIEW)).json()["next"] == [r["pipeline_id"]]
     wait(client, r["pipeline_id"])
+    # continuidade: a conversa anterior vem junto, marcada, e o projeto continua do que foi construído
+    ev = client.get(f"/os/pipelines/{r['pipeline_id']}/live", headers=H(VIEW)).json()["events"]
+    msgs = [e for e in ev if e["type"] == "message"]
+    old = [e for e in msgs if e.get("inherited_from") == pid]
+    assert old and old[0]["role"] == "user" and old[0]["text"] == IDEA
+    assert any("continuando o projeto da iteração anterior" in (e.get("text") or "") for e in msgs)
+    assert any("continuo do que já foi construído" in (e.get("text") or "") for e in msgs)
 
 
 def test_stream_carries_live_events(client):

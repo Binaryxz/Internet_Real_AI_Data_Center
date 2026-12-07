@@ -378,7 +378,10 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
                                   iteration_of=pid)
             except TransitionError as e:
                 raise conflict(e) from None
+            factory.live.inherit(pid, new.id)
             factory.live.emit(new.id, "message", role="user", text=text, by=p.name, iteration_of=pid)
+            why = f" A anterior parou em: {pl.failure_reason}." if pl.failure_reason else ""
+            factory.live.say(new.id, f"Iteração {n}: continuo do que já foi construído, com o seu ajuste.{why}")
             factory.live.say(pid, f"Abri a iteração {n} com o seu ajuste.", next_pipeline=new.id)
             start_run(new.id, p.name)
             return {"pipeline_id": new.id, "iteration": True}

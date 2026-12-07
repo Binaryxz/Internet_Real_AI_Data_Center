@@ -58,7 +58,7 @@ class LocalDeployer:
         self._procs: dict[str, subprocess.Popen] = {}
 
     def deploy(self, pipeline_id: str, workspace: Path, env: dict[str, str] | None = None,
-               ready_timeout: float = 30) -> Deployment:
+               ready_timeout: float = 30, python: str | None = None) -> Deployment:
         self.stop(pipeline_id)
         port = free_port()
         log = open(workspace / "deploy.log", "ab")
@@ -66,7 +66,7 @@ class LocalDeployer:
                     "PYTHONUNBUFFERED": "1", "APP_DATA_DIR": str(workspace / "runtime")}
         proc_env.update(env or {})
         proc = subprocess.Popen(
-            [self.python, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
+            [python or self.python, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
             cwd=workspace, env=proc_env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
         )
         dep = Deployment(pipeline_id, port, proc.pid, str(workspace))

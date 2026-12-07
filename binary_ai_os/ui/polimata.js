@@ -64,7 +64,7 @@ VIEWS.polimataSession = async (pid) => {
   }
   pmClose();
   const [p, live] = await Promise.all([api(`/os/pipelines/${pid}`), api(`/os/pipelines/${pid}/live`)]);
-  Object.assign(PM, { pid, p, events: [], next: live.next, running: live.running, tab: "build", docs: [], doc: null,
+  Object.assign(PM, { pid, p, events: [], inheritedMark: false, newMark: false, next: live.next, running: live.running, tab: "build", docs: [], doc: null,
     files: [], file: null, nLog: 0, forja: null });
   PM.root = pmBuild();
   for (const e of live.events) pmApply(e, true);
@@ -345,6 +345,13 @@ function pmApply(e, replay) {
   if (row) r.log.prepend(row);
   switch (e.type) {
     case "message":
+      if (e.inherited_from && !PM.inheritedMark) { // a conversa que veio da iteração anterior
+        PM.inheritedMark = true;
+        r.chat.append(h("div", { class: "pm-divider bx-small bx-muted" }, h("a", { class: "bx-link", href: `#/polimata/${e.inherited_from}` }, "conversa da iteração anterior")));
+      } else if (!e.inherited_from && PM.inheritedMark && !PM.newMark) {
+        PM.newMark = true;
+        r.chat.append(h("div", { class: "pm-divider bx-small bx-muted" }, "nesta iteração"));
+      }
       r.chat.append(pmMsg(e));
       pmAsks();
       if (!replay) r.chat.scrollTop = r.chat.scrollHeight;
