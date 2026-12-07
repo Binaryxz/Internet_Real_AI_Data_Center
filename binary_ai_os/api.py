@@ -368,23 +368,26 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
         """Conversa com o Polímata. Num pipeline encerrado, o pedido abre uma nova iteração."""
         pl = get_pipeline(pid)
         text = body.text.strip()
-        factory.live.emit(pid, "message", role="user", text=text, by=p.name)
         if pl.terminal or pl.stage.value == "MONITOR":
             base = pl.idea.text or pl.title
             idea = Idea(modality=pl.idea.modality, text=f"{base}\n\nAjuste pedido: {text}", artifact=pl.idea.artifact)
-            n = 2 + sum(1 for _ in _iterations(pid))
+            n, cur = 2, pl  # número da iteração = profundidade da cadeia (1ª, 2ª, 3ª…), não irmãs
+            while cur.iteration_of:
+                n, cur = n + 1, get_pipeline(cur.iteration_of)
             try:
                 new = orch.create(idea, actor=p.name, title=f"{pl.title.split(' · iteração')[0]} · iteração {n}"[:80],
                                   iteration_of=pid)
             except TransitionError as e:
                 raise conflict(e) from None
-            factory.live.inherit(pid, new.id)
+            factory.live.inherit(pid, new.id)  # antes de anotar a mensagem nova: ela não vira "herdada"
+            factory.live.emit(pid, "message", role="user", text=text, by=p.name)
             factory.live.emit(new.id, "message", role="user", text=text, by=p.name, iteration_of=pid)
             why = f" A anterior parou em: {pl.failure_reason}." if pl.failure_reason else ""
             factory.live.say(new.id, f"Iteração {n}: continuo do que já foi construído, com o seu ajuste.{why}")
             factory.live.say(pid, f"Abri a iteração {n} com o seu ajuste.", next_pipeline=new.id)
             start_run(new.id, p.name)
             return {"pipeline_id": new.id, "iteration": True}
+        factory.live.emit(pid, "message", role="user", text=text, by=p.name)
         stage = pl.stage.value.lower()
         if pid in factory.running:
             factory.live.say(pid, f"Anotado. O time está em {stage}; o ajuste entra quando este ciclo terminar "

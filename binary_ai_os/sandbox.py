@@ -58,7 +58,9 @@ def _probe_unshare() -> bool:
 
 @dataclass
 class Sandbox:
-    mem_mb: int = 4096
+    # Limite de memória virtual (RLIMIT_AS). Bibliotecas com uma thread por núcleo (duckdb, BLAS) reservam
+    # muito espaço de endereço numa máquina grande; BAIOS_SANDBOX_MEM_MB ajusta por servidor.
+    mem_mb: int = field(default_factory=lambda: int(os.environ.get("BAIOS_SANDBOX_MEM_MB", "4096")))
     fsize_mb: int = 512
     python: str = sys.executable
     # Sem unshare (ex.: container do Orbit/Flux), só roda se isto estiver ligado de propósito
@@ -87,6 +89,7 @@ class Sandbox:
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONUNBUFFERED": "1",
             "PYTHONHASHSEED": "0",
+            "MALLOC_ARENA_MAX": "2",  # sem isto o glibc reserva 64 MB de endereço por thread e estoura o RLIMIT_AS
         }
         base.update(extra or {})
         return base

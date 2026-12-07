@@ -88,6 +88,15 @@ def test_message_after_finish_opens_iteration(client):
     assert old and old[0]["role"] == "user" and old[0]["text"] == IDEA
     assert any("continuando o projeto da iteração anterior" in (e.get("text") or "") for e in msgs)
     assert any("continuo do que já foi construído" in (e.get("text") or "") for e in msgs)
+    assert sum(1 for e in msgs if e.get("text") == "agora com limite por usuário") == 1  # sem duplicar
+    # mais uma rodada na iteração: vira a 3ª, e a conversa das duas anteriores continua junto
+    client.post(f"/os/pipelines/{r['pipeline_id']}/kill", json={"reason": "teste"}, headers=H(OPER))
+    r3 = client.post(f"/os/pipelines/{r['pipeline_id']}/messages", json={"text": "e agora em inglês"}, headers=H(OPER)).json()
+    assert client.get(f"/os/pipelines/{r3['pipeline_id']}", headers=H(VIEW)).json()["title"].endswith("iteração 3")
+    ev3 = client.get(f"/os/pipelines/{r3['pipeline_id']}/live", headers=H(VIEW)).json()["events"]
+    texts = [e.get("text") for e in ev3 if e["type"] == "message"]
+    assert IDEA in texts and "agora com limite por usuário" in texts and texts.count("e agora em inglês") == 1
+    wait(client, r3["pipeline_id"])
 
 
 def test_stream_carries_live_events(client):
