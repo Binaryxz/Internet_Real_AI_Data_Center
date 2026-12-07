@@ -65,7 +65,9 @@ def test_message_mid_cycle_is_noted(client):
     r = client.post(f"/os/pipelines/{pid}/messages", json={"text": "adiciona limite por usuário"}, headers=H(OPER))
     assert r.status_code == 202 and r.json() == {"pipeline_id": pid, "iteration": False}
     ev = client.get(f"/os/pipelines/{pid}/live", headers=H(VIEW)).json()["events"]
-    assert ev[-2]["role"] == "user" and "Anotado" in ev[-1]["text"]
+    msgs = [e for e in ev if e["type"] == "message"]  # outros eventos podem chegar entre os dois
+    i = max(k for k, e in enumerate(msgs) if e.get("role") == "user" and e["text"] == "adiciona limite por usuário")
+    assert any("Anotado" in e["text"] for e in msgs[i + 1:])
 
 
 def test_message_after_finish_opens_iteration(client):
