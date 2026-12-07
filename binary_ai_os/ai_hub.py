@@ -344,6 +344,13 @@ class AiHub:
                 ans = self._app_chat(root, route, msgs[-1]["content"])
                 if ans is not None:
                     return ans, f"app {route[0]}"
+            # conversa: primeiro o modelo rápido do motor (não disputa o modelo grande com o time do Polímata)
+            fast = self.env.get("BAIOS_CHAT_MODEL", "binary-qa-9b")
+            if fast:
+                try:
+                    return self._motor_chat(fast, [{"role": "system", "content": system}, *msgs[-12:]], min(max_tokens, 500)), fast
+                except Exception:  # noqa: BLE001 — cai para o cérebro do OS
+                    pass
             return self._brain_chat(system, msgs, max_tokens), getattr(self.factory.brain, "last_model", None) or "binary"
 
         convo = [m for m in messages if m["role"] != "system"]
