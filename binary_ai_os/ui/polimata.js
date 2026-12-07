@@ -14,15 +14,18 @@ const pmShort = (id) => ({ polimata: "Polímata", llm_engineer: "Engenheiro de L
 // ------------------------------------------------------------------ início
 VIEWS.polimata = () => {
   pmClose();
+  const nameIn = h("input", { class: "bx-input", id: "pm-name", maxlength: 80,
+    placeholder: "Nome da IA (ex.: Atendente da Loja). Vira o nome do modelo." });
   const box = h("textarea", { class: "bx-textarea", id: "pm-prompt", maxlength: 4000,
     placeholder: "Descreva a IA que você quer criar. Ex.: uma IA que responde perguntas sobre as vendas do mês e mostra o gráfico." });
   const fileIn = h("input", { type: "file", accept: "audio/*,image/*,video/*" });
   const fileLabel = h("span", {}, "+ anexar áudio, imagem ou vídeo");
   fileIn.addEventListener("change", () => { fileLabel.textContent = fileIn.files[0] ? fileIn.files[0].name : "+ anexar áudio, imagem ou vídeo"; });
   const go = h("button", { class: "bx-btn", type: "submit" }, "Começar");
-  const form = h("form", { class: "pm-start__box bx-stack-v" }, box,
+  const form = h("form", { class: "pm-start__box bx-stack-v" }, nameIn, box,
     h("div", { class: "bx-hstack" }, go, h("label", { class: "bx-file" }, fileIn, fileLabel), h("span", { class: "bx-small bx-muted" }, "Enter envia · Shift+Enter quebra linha")));
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
+  nameIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); box.focus(); } });
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!box.value.trim() && !fileIn.files[0]) return;
@@ -30,6 +33,7 @@ VIEWS.polimata = () => {
     try {
       const fd = new FormData();
       fd.append("text", box.value.trim());
+      if (nameIn.value.trim()) fd.append("name", nameIn.value.trim());
       if (fileIn.files[0]) fd.append("file", fileIn.files[0]);
       const r = await api("/os/ideas", { method: "POST", body: fd });
       await post(`/os/pipelines/${r.idea_id}/run`, {});

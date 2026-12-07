@@ -485,19 +485,33 @@ class AiHub:
         convo = [m for m in messages if m["role"] != "system"]
         used_via: list[str] = []
 
+        def stream_motor(model, msgs, mx):
+            """Transmite pelo motor; marca o via no primeiro pedaço. Se nada saiu, deixa cair para o próximo."""
+            for d in self._motor_stream(model, msgs, mx):
+                if not used_via:
+                    used_via.append(model)
+                yield d
+            if not used_via:
+                used_via.append(model)
+
         def backend():
-            if fm:
+            if fm:  # modelo próprio da Forja
                 try:
-                    for d in self._motor_stream(fm["id"], [{"role": "system", "content": system}, *convo], max_tokens):
-                        if not used_via:
-                            used_via.append(fm["id"])
-                        yield d
-                    if not used_via:
-                        used_via.append(fm["id"])
+                    yield from stream_motor(fm["id"], [{"role": "system", "content": system}, *convo], max_tokens)
                     return
-                except Exception:  # noqa: BLE001 — só cai para o cérebro da Binary se nada saiu ainda
+                except Exception:  # noqa: BLE001 — só cai para a próxima opção se nada saiu ainda
                     if used_via:
                         raise
+            else:  # conversa: primeiro o modelo rápido do motor (não disputa o grande com o time do Polímata)
+                fast = self.env.get("BAIOS_CHAT_MODEL", "binary-qa-9b")
+                if fast:
+                    try:
+                        yield from stream_motor(fast, [{"role": "system", "content": system}, *convo[-12:]],
+                                                min(max_tokens, 500))
+                        return
+                    except Exception:  # noqa: BLE001 — cai para o cérebro do OS se nada saiu ainda
+                        if used_via:
+                            raise
             for d in self._brain_stream(system, convo, max_tokens):
                 if not used_via:
                     used_via.append(getattr(self.factory.brain, "last_model", None) or "binary")

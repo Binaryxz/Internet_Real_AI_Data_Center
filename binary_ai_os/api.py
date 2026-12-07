@@ -308,6 +308,7 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     @app.post("/os/ideas", status_code=201)
     async def create_idea(
         text: str = Form(default=""),
+        name: str = Form(default=""),
         file: UploadFile | None = File(default=None),
         p: Principal = Depends(operator),
     ):
@@ -327,7 +328,7 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
         if not idea.text and idea.artifact is None:
             raise HTTPException(422, "envie texto ou um arquivo (áudio, imagem, vídeo)")
         try:
-            pl = orch.create(idea, actor=p.name)
+            pl = orch.create(idea, actor=p.name, title=(name.strip()[:80] or None))
         except TransitionError as e:
             raise conflict(e) from None
         factory.live.emit(pl.id, "message", role="user", text=idea.text or f"(ideia em {idea.modality})",

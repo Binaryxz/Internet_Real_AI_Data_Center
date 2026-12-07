@@ -2,7 +2,7 @@
 // Página da IA no ar: a solução inteira num lugar só. Entregáveis, status, endpoints, documentação,
 // chaves, conversa com a IA, conversa para melhorar a IA (abre iteração sem parar nada), dados e canais.
 
-const IA = { pid: null, latest: null };
+const IA = { pid: null, latest: null, root: null, file: null };
 
 function iaSection(title, sub, ...kids) {
   return h("div", { class: "ia-block" }, h("div", { class: "ia-block__head" }, h("h2", { class: "bx-h3" }, title),
@@ -31,13 +31,21 @@ function iaDeliverables(files, ev, v) {
   const groups = {};
   for (const f of files) (groups[f.path.includes("/") ? f.path.split("/")[0] : "raiz do projeto"] ||= []).push(f);
   const fileBox = h("pre", { class: "pm-src ia-src" }, "Escolha um arquivo para ver.");
+  let buttons = [];
+  const mark = (path) => buttons.forEach((b) => b.setAttribute("aria-selected", String(b.dataset.path === path)));
   const open = async (path) => {
+    IA.file = path; mark(path);  // lembra a escolha: sobrevive a reload e re-render
     try { fileBox.textContent = (await api(`/os/pipelines/${IA.latest}/files/${path.split("/").map(encodeURIComponent).join("/")}`)).text; }
     catch (err) { fileBox.textContent = err.message; }
   };
-  const list = h("div", { class: "ia-files" }, Object.entries(groups).map(([g, fs]) => h("details", { open: fs.length < 8 },
+  const list = h("div", { class: "ia-files" }, Object.entries(groups).map(([g, fs]) => h("details", { open: fs.length < 8 || fs.some((f) => f.path === IA.file) },
     h("summary", {}, `${g} `, h("span", { class: "bx-small bx-muted" }, `${fs.length}`)),
-    fs.map((f) => h("button", { class: "pm-li", type: "button", onclick: () => open(f.path) }, f.path)))));
+    fs.map((f) => {
+      const b = h("button", { class: "pm-li", type: "button", "data-path": f.path, onclick: () => open(f.path) }, f.path);
+      buttons.push(b);
+      return b;
+    }))));
+  if (IA.file && files.some((f) => f.path === IA.file)) open(IA.file);  // reabre o último arquivo escolhido
   return iaSection("Entregáveis", "O que o time construiu e provou nesta versão.",
     h("div", { class: "pm-stgrid" },
       h("div", { class: "pm-stcell" }, h("div", { class: "bx-small bx-muted" }, "Arquivos"), h("b", {}, fmt(files.length))),
@@ -85,6 +93,8 @@ function iaImprove(events) {
 }
 
 VIEWS.ia = async (pid) => {
+  if (IA.pid === pid && IA.root) return IA.root;  // re-render de fundo (WS/poll) não reconstrói: preserva rolagem, conversa e arquivo aberto
+  if (IA.pid !== pid) IA.file = null;
   IA.pid = pid;
   const v = await api(`/os/ai/${pid}`);
   IA.latest = v.chain[v.chain.length - 1];
@@ -116,8 +126,10 @@ VIEWS.ia = async (pid) => {
     h("div", { class: "ia-grid" },
       h("div", { class: "ia-col" }, iaSection("Canais e ferramentas", "Plugue a IA no WhatsApp, Telegram, Slack, e-mail ou num webhook, e dê a ela APIs para chamar.", chans)),
       h("div", { class: "ia-col" }, iaSection("Dados de treino", "Arquivos em massa com peso; a Forja ensina um modelo próprio com eles.", data))));
-  return [hero, body, more];
+  IA.root = [hero, body, more];
+  return IA.root;
 };
-IA.reloadAll = () => { if (location.hash.startsWith("#/ia/")) render(); };
+IA.reloadAll = () => { if (location.hash.startsWith("#/ia/")) { IA.root = null; render(); } };
+window.addEventListener("hashchange", () => { if (!location.hash.startsWith("#/ia/")) IA.root = null; });
 
 ROUTES.unshift([/^#\/ia\/(pl_[a-f0-9]+)$/, "ia", "#/pipelines"]);
