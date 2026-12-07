@@ -97,7 +97,7 @@ function pmBuild() {
   }));
   r.chat = h("div", { class: "pm-chat", "aria-live": "polite" });
   r.typing = h("div", { class: "pm-typing", hidden: true }, h("span", { class: "bx-dot" }), h("span", {}, "o time está trabalhando…"));
-  r.input = h("textarea", { class: "bx-textarea", maxlength: 4000, placeholder: "Peça um ajuste. Ex.: agora com limite de gasto por usuário" });
+  r.input = h("textarea", { class: "bx-textarea", maxlength: 4000, placeholder: "Pergunte qualquer coisa ou peça um ajuste. O time não para: pergunta é respondida na hora, ajuste entra na próxima iteração." });
   r.send = h("button", { class: "bx-btn bx-btn--sm", type: "submit" }, "Enviar");
   const form = h("form", { class: "pm-compose" }, r.input, h("div", { class: "bx-hstack" }, r.send, h("span", { class: "bx-small bx-muted" }, "Ctrl+Enter envia")));
   r.input.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
@@ -107,9 +107,9 @@ function pmBuild() {
     if (!text) return;
     r.send.disabled = true;
     try {
-      const out = await post(`/os/pipelines/${PM.pid}/messages`, { text });
+      const out = await pmSend(text);
       r.input.value = "";
-      if (out.iteration) { toast("Nova iteração aberta."); location.hash = `#/polimata/${out.pipeline_id}`; }
+      if (out.iteration) location.hash = `#/polimata/${out.pipeline_id}`;
     } catch (err) { toast(err.message, true); }
     r.send.disabled = false;
   });
@@ -121,7 +121,7 @@ function pmBuild() {
     r[`tab_${id}`] = b;
     return b;
   };
-  r.tabs = h("div", { class: "pm-tabs", role: "tablist" }, tab("build", "Construção"), tab("files", "Arquivos"), tab("proofs", "Provas"), tab("forja", "Forja"), tab("log", "Atividade"));
+  r.tabs = h("div", { class: "pm-tabs", role: "tablist" }, tab("build", "Construção"), tab("files", "Arquivos"), tab("proofs", "Provas"), tab("forja", "Forja"), tab("usar", "Usar e API"), tab("dados", "Dados"), tab("canais", "Integrações"), tab("log", "Atividade"));
   r.actions = h("div", { class: "bx-hstack" });
   const bar = h("div", { class: "pm-bar" }, r.tabs, h("span", { class: "pm-grow" }), r.actions);
 
@@ -139,7 +139,10 @@ function pmBuild() {
   r.proofs = h("div", { class: "pm-pane pm-scroll" });
   r.log = h("div", { class: "pm-pane pm-scroll" });
   r.forja = h("div", { class: "pm-pane pm-scroll" });
-  const stage = h("div", { class: "pm-stage" }, r.steps, bar, h("div", { class: "pm-body" }, r.build, r.files, r.proofs, r.forja, r.log));
+  r.usar = h("div", { class: "pm-pane pm-scroll" });
+  r.dados = h("div", { class: "pm-pane pm-scroll" });
+  r.canais = h("div", { class: "pm-pane pm-scroll" });
+  const stage = h("div", { class: "pm-stage" }, r.steps, bar, h("div", { class: "pm-body" }, r.build, r.files, r.proofs, r.forja, r.usar, r.dados, r.canais, r.log));
 
   const side = h("div", { class: "pm-side" },
     h("div", { class: "pm-head" }, r.title, h("a", { class: "bx-small bx-link", href: "#/polimata" }, "← sessões")),
@@ -159,16 +162,20 @@ function pmHeader() {
   r.state.replaceChildren(stateTag(p));
   if (S.factory) S.factory.running = was;
   r.steps.replaceChildren(stepper(p));
-  r.typing.hidden = !PM.running;
+  r.typing.hidden = !(PM.running || PM.thinking);
   // aprovar/rejeitar ficam na conversa; a barra guarda executar, rollback e interromper
   r.actions.replaceChildren(...pipelineActions(p).filter((b) => !/^(Aprovar|Rejeitar)/.test(b.textContent)));
 }
 
 function pmTabs() {
   const r = PM.refs;
-  for (const id of ["build", "files", "proofs", "forja", "log"]) {
+  for (const id of ["build", "files", "proofs", "forja", "usar", "dados", "canais", "log"]) {
     r[`tab_${id}`].setAttribute("aria-selected", String(PM.tab === id));
     r[id].classList.toggle("pm-pane--on", PM.tab === id);
+  }
+  if (typeof pmAiShow === "function") {
+    if (!["usar", "dados", "canais"].includes(PM.tab)) PMAI.shown = null;
+    else if (PMAI.shown !== `${PM.pid}:${PM.tab}`) pmAiShow(PM.tab);
   }
   r.tab_files.replaceChildren("Arquivos", PM.files.length ? h("b", {}, String(PM.files.length)) : "");
   const proofs = PM.events.filter((e) => e.type === "report");
@@ -242,10 +249,28 @@ async function pmForja() {
   pmTabs();
 }
 
+async function pmSend(text, intent = "auto") {
+  const out = await post(`/os/pipelines/${PM.pid}/messages`, { text, intent });
+  if (out.iteration) toast("Nova iteração aberta, com tudo que já foi construído.");
+  else if (out.intent === "change") toast(`Ajuste na fila (${out.queued}). O time não parou.`);
+  return out;
+}
+
 function pmMsg(e) {
-  const kids = [h("div", { class: "pm-msg__who" }, e.role === "user" ? `Você${e.by ? ` · ${e.by}` : ""}` : "Polímata"), e.text];
+  const who = e.role === "user" ? `Você${e.by ? ` · ${e.by}` : ""}` : (e.answer ? "Polímata · resposta" : "Polímata");
+  const kids = [h("div", { class: "pm-msg__who" }, who), e.text];
+  if (e.role === "user" && e.intent && !e.inherited_from) {
+    const other = e.intent === "question" ? "change" : "question";
+    kids.push(h("div", { class: "pm-msg__intent bx-small" },
+      h("span", { class: "bx-tag" }, e.intent === "question" ? "pergunta" : "ajuste"),
+      e.intent === "question" ? h("button", { class: "bx-link bx-small", type: "button", onclick: async (ev) => {
+        ev.target.disabled = true;
+        try { const out = await pmSend(e.text, other); if (out.iteration) location.hash = `#/polimata/${out.pipeline_id}`; }
+        catch (err) { toast(err.message, true); ev.target.disabled = false; }
+      } }, "era um ajuste? aplicar") : null));
+  }
   if (e.attachment) kids.push(h("div", { class: "bx-small" }, `anexo: ${e.attachment}`));
-  const box = h("div", { class: `pm-msg pm-msg--${e.role === "user" ? "user" : "polimata"}${e.ok === false ? " pm-msg--bad" : ""}` }, ...kids);
+  const box = h("div", { class: `pm-msg pm-msg--${e.role === "user" ? "user" : "polimata"}${e.answer ? " pm-msg--answer" : ""}${e.ok === false ? " pm-msg--bad" : ""}` }, ...kids);
   if (e.ask) box.append(h("div", { class: "pm-ask" }));
   if (e.next_pipeline) box.append(h("div", { class: "bx-hstack" }, h("a", { class: "bx-link bx-small", href: `#/polimata/${e.next_pipeline}` }, "Abrir a iteração →")));
   return box;
@@ -380,6 +405,11 @@ function pmApply(e, replay) {
       break;
     case "log":
       pmTerm(e);
+      break;
+    case "thinking":
+      PM.thinking = !!e.on && !replay;
+      r.typing.querySelector("span:last-child").textContent = PM.thinking ? "o Polímata está respondendo…" : "o time está trabalhando…";
+      r.typing.hidden = !(PM.running || PM.thinking);
       break;
     case "run_started":
       PM.running = true;

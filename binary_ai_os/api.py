@@ -11,13 +11,14 @@ import os
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import NAME, __version__, catalog
+from . import NAME, __version__, assistant, catalog
 from .artifacts import ArtifactStore
 from .polimata import Idea, Orchestrator, TransitionError
 from .crypto import KeyRing, Signer, canonical_json
@@ -107,6 +108,7 @@ class McpCheckIn(BaseModel):
 
 class MessageIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
+    intent: Literal["auto", "question", "change"] = "auto"
 
 
 class ForjaIn(BaseModel):
@@ -167,12 +169,26 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
 
         forja = CpuForja(s.data_dir, teacher, live=factory.live.emit, say=factory.live.say)
     forja = forja or LocalForjaStub()
+    from .ai_hub import AiHub
+
+    hub = AiHub(s.data_dir, orch, factory, forja)
+    from .ai_data import Datasets
+
+    datasets = Datasets(hub)
+    from .ai_channels import Channels
+
+    channels = Channels(hub)
 
     from contextlib import asynccontextmanager
 
     @asynccontextmanager
     async def lifespan(_app):
+        _app.state.loop = asyncio.get_running_loop()
+        # IAs que estavam no ar voltam depois de um restart (em segundo plano: subir app pode levar um tempo)
+        _app.state.loop.run_in_executor(None, hub.restore)
+        channels.start_mail(lambda: [p.name for p in hub.root_dir.iterdir() if p.is_dir()])
         yield
+        channels._stop.set()
         factory.deployer.stop_all()
 
     app = FastAPI(title=NAME, version=__version__, lifespan=lifespan)
@@ -304,7 +320,9 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
 
     @app.post("/os/pipelines/{pid}/reject")
     def reject(pid: str, body: DecisionIn = DecisionIn(), p: Principal = Depends(operator)):
-        return decide(pid, body, p, False)
+        out = decide(pid, body, p, False)
+        on_idle(pid)  # ajustes na fila viram iteração (no laço: abrir iteração agenda trabalho)
+        return out
 
     @app.post("/os/pipelines/{pid}/rollback")
     def rollback(pid: str, body: KillIn, p: Principal = Depends(operator)):
@@ -363,39 +381,140 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
         except ValueError as e:
             raise HTTPException(413, str(e)) from None
 
+    # ------------------------------------------------- conversa e iterações
+    queue_file = s.data_dir / "queued_changes.json"
+
+    def queued() -> dict[str, list[str]]:
+        try:
+            return json.loads(queue_file.read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def set_queued(pid: str, items: list[str]) -> None:
+        q = queued()
+        if items:
+            q[pid] = items
+        else:
+            q.pop(pid, None)
+        queue_file.write_text(json.dumps(q, ensure_ascii=False))
+
+    def open_iteration(pid: str, text: str, actor: str, *, echo: bool = True) -> str:
+        """Ajuste num ciclo encerrado: nova iteração que já nasce com o projeto e o app base da anterior."""
+        pl = get_pipeline(pid)
+        base = pl.idea.text or pl.title
+        idea = Idea(modality=pl.idea.modality, text=f"{base}\n\nAjuste pedido: {text}", artifact=pl.idea.artifact)
+        n, cur = 2, pl  # número da iteração = profundidade da cadeia (1ª, 2ª, 3ª…), não irmãs
+        while cur.iteration_of:
+            n, cur = n + 1, get_pipeline(cur.iteration_of)
+        try:
+            new = orch.create(idea, actor=actor, title=f"{pl.title.split(' · iteração')[0]} · iteração {n}"[:80],
+                              iteration_of=pid)
+        except TransitionError as e:
+            raise conflict(e) from None
+        factory.live.inherit(pid, new.id)  # antes de anotar a mensagem nova: ela não vira "herdada"
+        if echo:
+            factory.live.emit(pid, "message", role="user", text=text, by=actor, intent="change")
+        factory.live.emit(new.id, "message", role="user", text=text, by=actor, iteration_of=pid, intent="change")
+        files = factory.carry_workspace(pid, new.id)  # os arquivos aparecem já, não só depois do plano
+        if files:
+            factory.live.emit(new.id, "files", files=files)
+        why = f" A anterior parou em: {pl.failure_reason}." if pl.failure_reason else ""
+        factory.live.say(new.id, f"Iteração {n}: continuo do que já foi construído ({len(files)} arquivos), "
+                                 f"com o seu ajuste.{why}")
+        factory.live.say(pid, f"Abri a iteração {n} com o seu ajuste.", next_pipeline=new.id)
+        start_run(new.id, actor)
+        return new.id
+
+    def deploy_info(pid: str) -> dict | None:
+        dep = factory.deployer.deployments.get(pid)
+        if dep is None:
+            return None
+        return {"alive": factory.deployer.alive(pid), "public_url": f"/ai/{hub.root(pid)}/"}
+
+    def answer_question(pid: str, text: str) -> None:
+        pl = get_pipeline(pid)
+        pl._approvals = [a for a in orch.approvals(pid) if a.status == "pending"]
+        ctx = assistant.context(pl, running=pid in factory.running, events=factory.live.events(pid),
+                                files=factory.workspace_files(pid), deploy=deploy_info(pid), question=text,
+                                read_file=lambda rel: factory.workspace_file(pid, rel))
+        out, source = assistant.answer(factory.brain, ctx, text)
+        factory.live.say(pid, out, answer=True, source=source)
+
+    def flush_queue(pid: str) -> None:
+        """Chamado quando o time para: ajustes que chegaram no meio do ciclo viram a próxima iteração."""
+        items = queued().get(pid)
+        if not items:
+            return
+        pl = orch.get(pid)
+        if pl.terminal or pl.stage.value == "MONITOR":
+            set_queued(pid, [])
+            open_iteration(pid, "\n".join(f"- {t}" for t in items) if len(items) > 1 else items[0],
+                           "polimata", echo=False)
+        elif pl.stage.value == "APPROVAL":
+            factory.live.say(pid, f"Tenho {len(items)} ajuste(s) na fila. Aprove para publicar esta versão e eu abro "
+                                  "a próxima iteração com eles, ou rejeite e eu abro agora.")
+
+    def on_idle(pid: str) -> None:
+        try:
+            if orch.get(pid).stage.value == "MONITOR":
+                hub.record_live(pid)  # volta sozinha depois de restart; versões antigas da cadeia saem do ar
+        except Exception as e:  # noqa: BLE001
+            store.audit("polimata", "record_live_error", pid, {"error": str(e)})
+        loop = getattr(app.state, "loop", None)
+        if loop is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(lambda: _safe_flush(pid))
+
+    def _safe_flush(pid: str) -> None:
+        try:
+            flush_queue(pid)
+        except Exception as e:  # noqa: BLE001 — não derruba o laço
+            store.audit("polimata", "queue_flush_error", pid, {"error": str(e)})
+
+    factory.on_idle = on_idle
+    app.state.ai_hub = hub
+    from . import ai_routes
+
+    ai_routes.mount(app, hub, operator=operator, viewer=viewer, get_pipeline=get_pipeline, audit=store.audit,
+                    datasets=datasets, channels=channels)
+
     @app.post("/os/pipelines/{pid}/messages", status_code=202)
     async def message(pid: str, body: MessageIn, p: Principal = Depends(operator)):
-        """Conversa com o Polímata. Num pipeline encerrado, o pedido abre uma nova iteração."""
+        """Conversa com o Polímata em qualquer momento, sem interromper o time.
+
+        Pergunta: respondida na hora com o estado real. Ajuste: ciclo encerrado → nova iteração;
+        time trabalhando → fila (vira a próxima iteração quando o ciclo terminar).
+        """
         pl = get_pipeline(pid)
         text = body.text.strip()
-        if pl.terminal or pl.stage.value == "MONITOR":
-            base = pl.idea.text or pl.title
-            idea = Idea(modality=pl.idea.modality, text=f"{base}\n\nAjuste pedido: {text}", artifact=pl.idea.artifact)
-            n, cur = 2, pl  # número da iteração = profundidade da cadeia (1ª, 2ª, 3ª…), não irmãs
-            while cur.iteration_of:
-                n, cur = n + 1, get_pipeline(cur.iteration_of)
-            try:
-                new = orch.create(idea, actor=p.name, title=f"{pl.title.split(' · iteração')[0]} · iteração {n}"[:80],
-                                  iteration_of=pid)
-            except TransitionError as e:
-                raise conflict(e) from None
-            factory.live.inherit(pid, new.id)  # antes de anotar a mensagem nova: ela não vira "herdada"
-            factory.live.emit(pid, "message", role="user", text=text, by=p.name)
-            factory.live.emit(new.id, "message", role="user", text=text, by=p.name, iteration_of=pid)
-            why = f" A anterior parou em: {pl.failure_reason}." if pl.failure_reason else ""
-            factory.live.say(new.id, f"Iteração {n}: continuo do que já foi construído, com o seu ajuste.{why}")
-            factory.live.say(pid, f"Abri a iteração {n} com o seu ajuste.", next_pipeline=new.id)
-            start_run(new.id, p.name)
-            return {"pipeline_id": new.id, "iteration": True}
-        factory.live.emit(pid, "message", role="user", text=text, by=p.name)
-        stage = pl.stage.value.lower()
+        kind = assistant.intent(text) if body.intent == "auto" else body.intent
+        if kind == "question":
+            factory.live.emit(pid, "message", role="user", text=text, by=p.name, intent="question")
+            factory.live.emit(pid, "thinking", on=True)
+
+            async def reply():
+                try:
+                    await asyncio.to_thread(answer_question, pid, text)
+                finally:
+                    factory.live.emit(pid, "thinking", on=False)
+
+            asyncio.get_running_loop().create_task(reply())
+            return {"pipeline_id": pid, "iteration": False, "intent": "question"}
+        if pl.terminal or (pl.stage.value == "MONITOR" and pid not in factory.running):
+            return {"pipeline_id": open_iteration(pid, text, p.name), "iteration": True, "intent": "change"}
+        factory.live.emit(pid, "message", role="user", text=text, by=p.name, intent="change")
+        items = queued().get(pid, []) + [text]
+        set_queued(pid, items)
+        stage = assistant.STAGE_PT.get(pl.stage.value, pl.stage.value)
         if pid in factory.running:
-            factory.live.say(pid, f"Anotado. O time está em {stage}; o ajuste entra quando este ciclo terminar "
-                                  "(mande de novo ao final e eu abro uma iteração).")
+            factory.live.say(pid, f"Anotado na fila ({len(items)}). O time segue em {stage} sem parar; quando o ciclo "
+                                  "terminar eu abro a próxima iteração com o ajuste, mantendo tudo que foi construído.",
+                             queued=len(items))
         else:
-            factory.live.say(pid, "Anotado. Este ciclo ainda não terminou: use os botões de aprovação ou "
-                                  "execução, ou mande o ajuste ao final para abrir uma iteração.")
-        return {"pipeline_id": pid, "iteration": False}
+            flush_queue(pid)
+            if pl.stage.value != "APPROVAL":
+                factory.live.say(pid, f"Anotado na fila ({len(items)}). Assim que este ciclo andar, o ajuste entra "
+                                      "na próxima iteração.", queued=len(items))
+        return {"pipeline_id": pid, "iteration": False, "intent": "change", "queued": len(items)}
 
     def _iterations(pid: str):
         for d in store.list_pipelines():
@@ -630,6 +749,13 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
             recipe["topic"] = recipe.get("topic") or pl.idea.text or pl.title
             recipe["name"] = recipe.get("name") or pl.title.split(" · iteração")[0]
             factory.live.emit(pl.id, "message", role="user", text="Ensinar esta IA na Forja.", by=p.name)
+            mat = datasets.sample(hub.root(pl.id))  # dados do dono, com peso
+            if mat["examples"] or mat["documents"]:
+                recipe["examples"] = recipe["examples"] + [{"prompt": e["prompt"], "response": e.get("response", "")}
+                                                           for e in mat["examples"]]
+                recipe["documents"] = [{"text": d["text"]} for d in mat["documents"]]
+                factory.live.say(pl.id, f"Vou ensinar com os seus dados: {len(mat['examples'])} exemplos e "
+                                        f"{len(mat['documents'])} trechos de conhecimento, já com os pesos que você deu.")
         if not recipe.get("topic") and not recipe.get("examples"):
             raise HTTPException(422, "informe o tema (topic) ou exemplos")
         store.audit(p.name, "forja.submit", body.pipeline_id or "-", {"name": recipe.get("name"), "n": body.n})

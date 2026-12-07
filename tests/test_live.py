@@ -57,17 +57,84 @@ def test_live_session_from_idea_to_approval(client):
     assert client.get(f"/os/pipelines/{pid}/files/nao/existe.py", headers=H(VIEW)).status_code == 404
 
 
-def test_message_mid_cycle_is_noted(client):
+def msgs_of(client, pid):
+    return [e for e in client.get(f"/os/pipelines/{pid}/live", headers=H(VIEW)).json()["events"] if e["type"] == "message"]
+
+
+def wait_for(fn, timeout=30):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        out = fn()
+        if out:
+            return out
+        time.sleep(0.1)
+    raise AssertionError("condição não aconteceu")
+
+
+def test_intent_question_vs_change():
+    from binary_ai_os.assistant import intent
+    for q in ("qual é a URL da API?", "os testes passaram?", "como funciona o guard", "cadê os arquivos",
+              "o que falta pra ir pro ar", "status"):
+        assert intent(q) == "question", q
+    for c in ("adiciona limite por usuário", "agora com limite de gasto por usuário", "troca o modelo para o 27b",
+              "pode adicionar suporte a whatsapp?", "quero que responda em inglês também", "e agora em inglês"):
+        assert intent(c) == "change", c
+
+
+def test_question_is_answered_without_touching_the_flow(client):
+    pid = start(client)
+    # pergunta no meio do trabalho: responde e o time segue
+    r = client.post(f"/os/pipelines/{pid}/messages", json={"text": "em que etapa vocês estão?"}, headers=H(OPER))
+    assert r.status_code == 202 and r.json() == {"pipeline_id": pid, "iteration": False, "intent": "question"}
+    live = wait(client, pid)
+    assert live["next"] == []  # nenhuma iteração
+    ans = wait_for(lambda: [e for e in msgs_of(client, pid) if e.get("answer")])
+    assert ans[0]["role"] == "polimata" and ans[0]["text"].startswith("Agora:") and ans[0]["source"] == "estado"
+    stage = client.get(f"/os/pipelines/{pid}", headers=H(VIEW)).json()["stage"]
+    assert stage == "APPROVAL"  # o fluxo chegou onde chegaria sem a pergunta
+    # pergunta citando um arquivo: a resposta usa o projeto de verdade
+    client.post(f"/os/pipelines/{pid}/messages", json={"text": "o que tem no pipeline.json?"}, headers=H(OPER))
+    ans = wait_for(lambda: [e for e in msgs_of(client, pid) if e.get("answer") and "pipeline.json" in e["text"]])
+    assert ans and client.get(f"/os/pipelines/{pid}", headers=H(VIEW)).json()["stage"] == "APPROVAL"
+    assert client.post(f"/os/pipelines/{pid}/messages", json={"text": "status?"}, headers=H(VIEW)).status_code == 403
+
+
+def test_change_mid_cycle_is_queued_then_becomes_iteration(client):
+    pid = start(client)
+    wait(client, pid)  # parado em aprovação
+    r = client.post(f"/os/pipelines/{pid}/messages", json={"text": "adiciona limite por usuário"}, headers=H(OPER))
+    assert r.status_code == 202 and r.json() == {"pipeline_id": pid, "iteration": False, "intent": "change", "queued": 1}
+    assert any("ajuste(s) na fila" in e["text"] for e in msgs_of(client, pid))
+    assert client.get(f"/os/pipelines/{pid}/live", headers=H(VIEW)).json()["next"] == []
+    # rejeitar a versão atual abre a iteração com o ajuste da fila, já com os arquivos
+    appr = client.get(f"/os/pipelines/{pid}", headers=H(VIEW)).json()["approvals"]
+    aid = next(a["id"] for a in appr if a["status"] == "pending")
+    client.post(f"/os/pipelines/{pid}/reject", json={"approval_id": aid, "reason": "quero o ajuste"}, headers=H(OPER))
+    nxt = wait_for(lambda: client.get(f"/os/pipelines/{pid}/live", headers=H(VIEW)).json()["next"])
+    new = nxt[0]
+    ev = client.get(f"/os/pipelines/{new}/live", headers=H(VIEW)).json()["events"]
+    first_files = next(e for e in ev if e["type"] == "files")
+    assert any(f["path"] == "app/main.py" for f in first_files["files"])
+    assert "Ajuste pedido: adiciona limite por usuário" in client.get(f"/os/pipelines/{new}", headers=H(VIEW)).json()["idea"]["text"]
+    wait(client, new)
+
+
+def test_iteration_keeps_blueprint_and_files_even_if_text_would_reclassify(client):
     pid = start(client)
     wait(client, pid)
-    assert client.post(f"/os/pipelines/{pid}/messages", json={"text": "adiciona limite por usuário"},
-                       headers=H(VIEW)).status_code == 403
-    r = client.post(f"/os/pipelines/{pid}/messages", json={"text": "adiciona limite por usuário"}, headers=H(OPER))
-    assert r.status_code == 202 and r.json() == {"pipeline_id": pid, "iteration": False}
-    ev = client.get(f"/os/pipelines/{pid}/live", headers=H(VIEW)).json()["events"]
-    msgs = [e for e in ev if e["type"] == "message"]  # outros eventos podem chegar entre os dois
-    i = max(k for k, e in enumerate(msgs) if e.get("role") == "user" and e["text"] == "adiciona limite por usuário")
-    assert any("Anotado" in e["text"] for e in msgs[i + 1:])
+    client.post(f"/os/pipelines/{pid}/kill", json={"reason": "teste"}, headers=H(OPER))
+    # o texto do ajuste puxaria outro app base (dados, vendas, sql, dashboard): tem que continuar o mesmo projeto
+    r = client.post(f"/os/pipelines/{pid}/messages", json={"text": "adiciona dashboard de vendas com sql e métricas"},
+                    headers=H(OPER)).json()
+    assert r["iteration"]
+    new = r["pipeline_id"]
+    ev = client.get(f"/os/pipelines/{new}/live", headers=H(VIEW)).json()["events"]
+    assert any(e["type"] == "files" and e["files"] for e in ev)  # arquivos na hora em que a iteração nasce
+    wait(client, new)
+    d = client.get(f"/os/pipelines/{new}", headers=H(VIEW)).json()
+    assert d["blueprint"] == "llm_gateway"
+    paths = {f["path"] for f in client.get(f"/os/pipelines/{new}/files", headers=H(VIEW)).json()}
+    assert "app/main.py" in paths
 
 
 def test_message_after_finish_opens_iteration(client):

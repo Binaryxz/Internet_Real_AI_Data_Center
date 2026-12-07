@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API da IA · Binary</title>
+<style>
+  :root { --ink:#13201a; --soft:#5b6b62; --line:#dfe6e1; --bg:#f6f8f6; --card:#fff; --green:#008a17; --bad:#c8331f; --warn:#b76e00; --deep:#0f2a1d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--deep); color:#eaf3ee; padding:28px 24px; }
+  header .wrap, main { max-width: 980px; margin: 0 auto; }
+  h1 { margin:6px 0 4px; font-size: 26px; }
+  .eyebrow { font-size:11px; letter-spacing:.12em; text-transform:uppercase; opacity:.75; }
+  .base { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; background: rgba(255,255,255,.08); padding: 6px 10px; display:inline-block; margin-top:10px; overflow-wrap:anywhere; }
+  main { padding: 24px; }
+  section { background:var(--card); border:1px solid var(--line); padding:18px 20px; margin-bottom:18px; }
+  h2 { font-size: 17px; margin: 0 0 12px; }
+  .status { display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:12px; }
+  .st { border:1px solid var(--line); padding:12px; }
+  .st b { display:block; font-size:12px; color:var(--soft); font-weight:500; margin-bottom:4px; }
+  .pill { display:inline-flex; align-items:center; gap:6px; font-weight:600; }
+  .pill::before { content:""; width:9px; height:9px; border-radius:50%; background: var(--c, var(--soft)); }
+  .ok { --c: var(--green); } .bad { --c: var(--bad); } .warn { --c: var(--warn); }
+  .ep { border-top:1px solid var(--line); padding: 14px 0; }
+  .ep:first-of-type { border-top: 0; }
+  .m { font: 600 12px ui-monospace, monospace; padding: 2px 8px; color:#fff; background:#257de0; margin-right:8px; }
+  .m.post { background: var(--green); } .m.delete { background: var(--bad); } .m.put, .m.patch { background: var(--warn); }
+  .path { font-family: ui-monospace, monospace; font-size: 14px; overflow-wrap:anywhere; }
+  .sum { color: var(--soft); margin: 4px 0 8px; }
+  pre { background:#0f1a14; color:#d8eadf; padding: 12px 14px; overflow:auto; font-size: 12.5px; margin: 8px 0 0; }
+  .muted { color: var(--soft); font-size: 13px; }
+  .tag { font-size: 11px; border:1px solid var(--line); padding: 1px 7px; margin-left: 8px; color: var(--soft); }
+  footer { text-align:center; color:var(--soft); font-size:12px; padding: 10px 0 30px; }
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div class="eyebrow">API REST · criada no Polímata</div>
+  <h1 id="title">Carregando…</h1>
+  <div id="desc" class="muted" style="color:#b9cfc3"></div>
+  <div class="base" id="base"></div>
+</div></header>
+<main>
+  <section aria-labelledby="h-status">
+    <h2 id="h-status">Status <span class="tag" id="checked"></span></h2>
+    <div class="status" id="status"></div>
+  </section>
+  <section aria-labelledby="h-auth">
+    <h2 id="h-auth">Autenticação</h2>
+    <p class="muted">Toda chamada leva <code>Authorization: Bearer aik_…</code>. O dono da IA cria as chaves no Polímata, aba Usar → API. O endpoint de conversa é compatível com os SDKs da OpenAI: basta trocar a <code>base_url</code>.</p>
+    <pre id="sdk"></pre>
+  </section>
+  <section aria-labelledby="h-ep">
+    <h2 id="h-ep">Endpoints</h2>
+    <div id="eps"></div>
+  </section>
+</main>
+<footer>Binary AI OS · <a href="openapi.json">openapi.json</a> · status atualiza a cada 30 s</footer>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const el = (tag, attrs = {}, ...kids) => { const n = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); for (const k of kids.flat()) if (k != null) n.append(k); return n; };
+const STATE = { "operacional": "ok", "sem versão no ar": "warn", "registrado": "ok", "degradado": "warn", "fora do ar": "bad", "com erro": "bad", "sem modelo": "bad" };
+const pill = (t) => el("span", { class: `pill ${STATE[t] || "warn"}` }, t);
+
+function example(path, method, op, base) {
+  const body = (((op.requestBody || {}).content || {})["application/json"] || {});
+  let ex = body.example;
+  if (!ex && body.schema) {
+    const props = (body.schema.properties || {});
+    ex = {}; for (const [k, v] of Object.entries(props)) ex[k] = v.type === "integer" || v.type === "number" ? 1 : v.type === "array" ? [] : v.type === "boolean" ? true : "texto";
+  }
+  let s = `curl ${method !== "get" ? `-X ${method.toUpperCase()} ` : ""}${base}${path} \\\n  -H "Authorization: Bearer aik_SUA_CHAVE"`;
+  if (ex) s += ` -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(ex)}'`;
+  return s;
+}
+
+async function status() {
+  try {
+    const st = await (await fetch("status", { cache: "no-store" })).json();
+    $("checked").textContent = `verificado ${new Date(st.checked_at * 1000).toLocaleTimeString("pt-BR")}`;
+    const cards = [
+      ["Geral", pill(st.overall)],
+      ["Conversa", el("span", {}, pill(st.chat.state), el("div", { class: "muted" }, `via ${st.chat.via}`))],
+      ["App", el("span", {}, pill(st.app.state), st.app.latency_ms != null ? el("div", { class: "muted" }, `${st.app.latency_ms} ms`) : null)],
+    ];
+    if (st.model) cards.push(["Modelo próprio", el("span", {}, pill(st.model.state), el("div", { class: "muted" }, st.model.id))]);
+    for (const [k, v] of Object.entries(st.channels || {})) if (v.enabled) cards.push([`Canal · ${k}`, pill(v.last_error ? "com erro" : "operacional")]);
+    $("status").replaceChildren(...cards.map(([t, v]) => el("div", { class: "st" }, el("b", {}, t), v)));
+  } catch (e) { $("status").replaceChildren(el("div", { class: "st" }, el("b", {}, "Geral"), pill("fora do ar"))); }
+}
+
+(async () => {
+  const spec = await (await fetch("openapi.json", { cache: "no-store" })).json();
+  const base = spec.servers[0].url;
+  document.title = spec.info.title;
+  $("title").textContent = spec.info.title;
+  $("desc").textContent = spec.info.description || "";
+  $("base").textContent = base;
+  $("sdk").textContent = `from openai import OpenAI\nc = OpenAI(base_url="${base}/v1", api_key="aik_SUA_CHAVE")\nr = c.chat.completions.create(model="ia", messages=[{"role": "user", "content": "Olá"}])\nprint(r.choices[0].message.content)`;
+  const eps = [];
+  for (const [path, ops] of Object.entries(spec.paths)) for (const [m, op] of Object.entries(ops)) {
+    eps.push(el("div", { class: "ep" },
+      el("div", {}, el("span", { class: `m ${m}` }, m.toUpperCase()), el("span", { class: "path" }, path), el("span", { class: "tag" }, (op.tags || [])[0] || "")),
+      el("div", { class: "sum" }, op.summary || op.description || ""),
+      path === "/status" ? el("pre", {}, `curl ${base}${path}`) : el("pre", {}, example(path, m, op, base))));
+  }
+  $("eps").replaceChildren(...eps);
+  status();
+  setInterval(status, 30000);
+})().catch((e) => { $("title").textContent = "Documentação indisponível"; $("desc").textContent = String(e); });
+</script>
+</body>
+</html>

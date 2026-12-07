@@ -153,6 +153,7 @@ class Factory:
         self.running: dict[str, threading.Event] = {}
         self._lock = threading.Lock()
         self.live = Live(data_dir / "live", orch.publish)
+        self.on_idle = lambda pid: None  # a API liga: ajustes na fila viram iteração quando o time para
         self.envs = WorkspaceEnv(data_dir / "envs", os.environ.get("BAIOS_WORKSPACE_VENV") == "1", self.sandbox.python)
         orch.on_kill(self._on_kill)
 
@@ -247,6 +248,14 @@ class Factory:
                             cost=Cost(tokens=tokens))
 
     def step_spec(self, p: Pipeline, ctx: Ctx) -> EvidenceBundle:
+        parent = self.orch.get(p.iteration_of) if p.iteration_of else None
+        if parent is not None and parent.blueprint:
+            # Iteração é ajuste do mesmo projeto: não reclassifica (o texto do ajuste mudaria a escolha
+            # e o projeto recomeçaria do template, perdendo o que foi construído).
+            choice = {"blueprint": parent.blueprint, "method": f"herdado da iteração anterior ({parent.id})",
+                      "ranking": []}
+            art = self._put(canonical_json(choice), "blueprint_choice.json", "blueprint_choice", "application/json")
+            return self._bundle(p, "polimata", artifacts=[art], notes=f"mantido {parent.blueprint}")
         choice = self.classify(p)
         if choice["blueprint"] is None:
             raise FactoryError("nenhum app base com template disponível corresponde a esta ideia; "
@@ -261,17 +270,31 @@ class Factory:
         tasks = self._put(head + (spec_dir / "tasks.md").read_text(), "tasks.md", "tasks", "text/markdown")
         return self._bundle(p, "llm_engineer", artifacts=[plan, tasks])
 
+    WS_IGNORE = ("__pycache__", ".pytest_cache", "runtime", ".baios", "deploy.log", "evals_report.json")
+
+    def carry_workspace(self, src_pid: str, dst_pid: str) -> list[dict]:
+        """Copia o projeto de uma iteração para a próxima na hora em que ela nasce."""
+        src, dst = self.workspace(src_pid), self.workspace(dst_pid)
+        if not src.is_dir():
+            return []
+        if dst.exists():
+            shutil.rmtree(dst)
+        shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*self.WS_IGNORE))
+        return self.workspace_files(dst_pid)
+
     def step_plan(self, p: Pipeline, ctx: Ctx) -> EvidenceBundle:
         ws = self.workspace(p.id)
-        if ws.exists():
-            shutil.rmtree(ws)
         # Iteração continua o projeto anterior (com tudo que já foi construído), não recomeça do template.
         parent = self.orch.get(p.iteration_of) if p.iteration_of else None
         src = self.workspace(parent.id) if parent and parent.blueprint == p.blueprint else None
-        if src is None or not src.is_dir():
+        if src is not None and src.is_dir() and ws.is_dir():
+            src = None  # já veio junto quando a iteração nasceu (e pode ter sido ajustado desde então)
+        elif src is None or not src.is_dir():
             src = self.blueprints_dir / p.blueprint / "template"
-        shutil.copytree(src, ws, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "runtime", ".baios",
-                                                               "deploy.log", "evals_report.json"))
+        if src is not None:
+            if ws.exists():
+                shutil.rmtree(ws)
+            shutil.copytree(src, ws, ignore=shutil.ignore_patterns(*self.WS_IGNORE))
         (ws / "app" / "pipeline.json").write_text(json.dumps(
             {"pipeline_id": p.id, "title": p.title, "blueprint": p.blueprint}, ensure_ascii=False, indent=2))
         manifest = {"pipeline_id": p.id, "blueprint": p.blueprint, "files": self._hashes(ws)}
@@ -406,6 +429,10 @@ class Factory:
                 self.running.pop(pid, None)
             self._narrate_stop(pid)
             self.live.emit(pid, "run_done", stage=self.orch.get(pid).stage.value)
+            try:
+                self.on_idle(pid)
+            except Exception:  # noqa: BLE001
+                pass
 
     # ------------------------------------------------------------ narração
     def _narrate_bundle(self, pid: str, role: str, bundle: EvidenceBundle) -> None:

@@ -4,6 +4,7 @@ O Binary AI OS é a plataforma principal; o Abliterated é um módulo debaixo de
 
 - /                         → console do Binary AI OS
 - /os/*, /ui/*              → Binary AI OS (API e arquivos do console)
+- /ai/*, /hooks/*           → IAs criadas no Polímata (API pública, docs, status, webhooks dos canais)
 - /console                  → mesmo que / (endereço antigo)
 - /abliterated              → site e console do cliente do Abliterated
 - /v1, /account, /admin, /public, /static, /health, /messages …
@@ -17,7 +18,7 @@ for p in (ROOT, ROOT / "services" / "abliterated_api"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-OS_PREFIXES = ("/os/", "/ui/")
+OS_PREFIXES = ("/os/", "/ui/", "/ai/", "/hooks/")
 OS_INDEX = ("/", "/console", "/console/")
 ABLIT_INDEX = ("/abliterated", "/abliterated/")
 

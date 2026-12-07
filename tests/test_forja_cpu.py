@@ -158,3 +158,33 @@ def test_api_without_cpu_forja_says_so(tmp_path):
     with TestClient(app) as c:
         r = c.get("/os/forja/jobs", headers={"x-api-key": "admin-key-0123456789"})
         assert r.status_code == 409 and "BAIOS_FORJA=cpu" in r.text
+
+
+def test_owner_documents_become_grounded_examples(forja):
+    seen = []
+
+    def grounded(system, prompt):
+        seen.append(system)
+        if "trecho responde" in prompt:
+            return "Qual o prazo de troca?\nPreciso de nota fiscal para trocar?"
+        return "30 dias, com nota fiscal." if "<trecho>" in system else "sem trecho"
+
+    docs = [{"text": f"Loja {i}: aceita trocas em até 30 dias com nota fiscal. Fale com joao@exemplo.com."} for i in range(3)]
+    n = iter(range(100))
+    grounded_q = grounded
+
+    def grounded(system, prompt):  # noqa: F811 — perguntas diferentes por trecho
+        out = grounded_q(system, prompt)
+        return out.replace("?", f" {next(n)}?") if "trecho responde" in prompt else out
+
+    forja.teacher = grounded
+    j = forja.submit_recipe({"name": "Trocas", "examples": [{"prompt": "Vocês entregam?", "response": "Sim, em 2 dias."}],
+                             "documents": docs, "n": 4}, pipeline_id="pl_0123456789ab", wait=True)
+    job = forja.get(j.id)
+    assert job.status == "succeeded", job.message
+    assert job.data["documents"] == 3 and job.data["from_owner"] == 1
+    rows = [json.loads(x) for d in ("train.jsonl", "eval.jsonl") for x in (forja.job_dir(job) / d).read_text().splitlines()]
+    assert {r["response"] for r in rows} == {"30 dias, com nota fiscal.", "Sim, em 2 dias."}
+    assert all("context" not in r for r in rows)  # o trecho guia o professor, não vai para o treino
+    assert seen and not any("joao@exemplo.com" in s for s in seen)  # dado pessoal não chega ao professor
+    assert forja.registry()[0]["pipeline_id"] == "pl_0123456789ab"
