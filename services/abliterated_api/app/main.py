@@ -618,6 +618,16 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 f.seek(max(0, f.tell() - 200_000))
                 tail = f.read().decode("utf-8", "replace").replace("\r", "\n").splitlines()
             out[key] = [ln[:300] for ln in tail if ln.strip()][-lines:]
+        # processos do colibri (um log por modelo, na mesma pasta do log do motor)
+        base = os.environ.get("BX_MODELS_LOG")
+        if base and os.path.isdir(os.path.dirname(base)):
+            for name in sorted(os.listdir(os.path.dirname(base))):
+                if name.startswith("colibri-") and name.endswith(".log"):
+                    with open(os.path.join(os.path.dirname(base), name), "rb") as f:
+                        f.seek(0, 2)
+                        f.seek(max(0, f.tell() - 50_000))
+                        tail = f.read().decode("utf-8", "replace").replace("\r", "\n").splitlines()
+                    out[name[:-4]] = [ln[:300] for ln in tail if ln.strip()][-min(lines, 40):]
         return out
 
     @app.get("/admin/policies", dependencies=[Depends(require_admin)])

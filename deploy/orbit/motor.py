@@ -345,6 +345,40 @@ class Motor:
         self.sync_registry()
         for m in list(self.models):  # um de cada vez: disco e rede não aguentam três downloads grandes juntos
             self.prepare(m)
+        threading.Thread(target=self.watchdog, daemon=True).start()
+
+    def dead(self, m: Model) -> bool:
+        """Modelo marcado como no ar, mas o processo do colibri já saiu."""
+        return m.state == "no ar" and m.proc is not None and m.proc.poll() is not None
+
+    def revive(self, m: Model) -> None:
+        """Religa um modelo cujo processo morreu (um de cada vez; o motivo vai para o log)."""
+        with self.lock:
+            if not self.dead(m):
+                return
+            code = m.proc.returncode
+            m.proc, m.port = None, None
+            tail = ""
+            try:
+                tail = (self.data / f"colibri-{m.id}.log").read_text(errors="replace").strip().splitlines()[-3:]
+                tail = " | ".join(x[:200] for x in tail)
+            except OSError:
+                pass
+            self.set(m, "religando", f"o processo saiu (código {code}); {tail}".strip())
+        if m.path:
+            self.serve(m, Path(m.path))
+        else:
+            self.prepare(m)
+
+    def watchdog(self, every: float = 20) -> None:
+        while True:
+            for m in list(self.models):
+                if self.dead(m):
+                    try:
+                        self.revive(m)
+                    except Exception as e:  # noqa: BLE001 — o vigia nunca para
+                        self.set(m, "falhou", f"ao religar: {type(e).__name__}: {e}")
+            time.sleep(every)
 
     def stop(self) -> None:
         for m in self.models:
@@ -442,6 +476,10 @@ def create_app(motor: Motor):
         m = motor.find(str(payload.get("model", "")))
         if m is None:
             return await forward(request, f"{motor.ollama_url}/v1/{path}", body)
+        if motor.dead(m):
+            threading.Thread(target=motor.revive, args=(m,), daemon=True).start()
+            return JSONResponse({"error": {"message": f"modelo {m.id} caiu e está sendo religado; tente de novo em instantes",
+                                           "type": "model_not_ready"}}, status_code=503)
         if m.state != "no ar" or not m.port:
             return JSONResponse({"error": {"message": f"modelo {m.id} ainda não está no ar: {m.state} {m.detail}".strip(),
                                            "type": "model_not_ready"}}, status_code=503)

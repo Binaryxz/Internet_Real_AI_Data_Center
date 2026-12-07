@@ -174,3 +174,24 @@ def test_forja_registry_models_are_served(tmp_path):
         assert c.post("/motor/reload").json() == {"added": []}
     finally:
         m.stop()
+
+
+def test_dead_model_process_is_revived(tmp_path):
+    m = make(tmp_path)
+    m.prepare(m.models[0])
+    try:
+        mod = m.models[0]
+        assert mod.state == "no ar"
+        old = mod.proc.pid
+        mod.proc.kill()
+        mod.proc.wait()
+        c = TestClient(motor_mod.create_app(m))
+        r = c.post("/v1/chat/completions", json={"model": "binary-abliterated", "messages": [{"role": "user", "content": "oi"}]})
+        assert r.status_code == 503  # avisa e religa em segundo plano
+        wait_state(m, "no ar")
+        assert mod.proc.pid != old and mod.proc.poll() is None
+        r = c.post("/v1/chat/completions", json={"model": "binary-abliterated", "messages": [{"role": "user", "content": "oi"}]})
+        assert r.status_code == 200
+        assert "religando" in (tmp_path / "models.log").read_text() if (tmp_path / "models.log").exists() else True
+    finally:
+        m.stop()
