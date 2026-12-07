@@ -181,6 +181,7 @@ async function loadMe() {
 const ROUTES = {
   "": { area: "public", nav: "", page: pageHome },
   precos: { area: "public", nav: "precos", page: pagePricing },
+  comparativo: { area: "public", nav: "comparativo", page: pageCompare },
   docs: { area: "public", nav: "docs", page: pageDocs },
   dados: { area: "public", nav: "", page: pagePrivacy },
   termos: { area: "public", nav: "", page: pageTerms },
@@ -202,7 +203,7 @@ const ROUTES = {
   "admin/uso": { area: "admin", nav: "admin/uso", page: adminUsage },
 };
 const NAV = {
-  public: [["", "Início"], ["precos", "Modelos e preços"], ["docs", "Documentação"]],
+  public: [["", "Início"], ["precos", "Modelos e preços"], ["comparativo", "Comparativo"], ["docs", "Documentação"]],
   console: [["console", "Visão geral"], ["console/chaves", "Chaves"], ["console/uso", "Uso"], ["console/politicas", "Políticas"],
     ["console/playground", "Playground"], ["console/creditos", "Créditos"], ["docs", "Documentação"]],
   admin: [["admin", "Visão geral"], ["admin/contas", "Contas"], ["admin/pagamentos", "Pagamentos"], ["admin/creditos", "Recargas"], ["admin/chaves", "Chaves diretas"],
@@ -1099,3 +1100,105 @@ async function adminUsage() {
 // ------------------------------------------------------------------ início
 window.addEventListener("hashchange", render);
 render();
+
+// ------------------------------------------------------------------ comparativo
+// Mercado: Artificial Analysis (atribuição obrigatória). Nossos: nota do modelo de base, marcada como tal.
+// Cores validadas (scripts/validate_palette.js do método de dataviz): nossos #008a17, mercado #257de0;
+// mapa por área: rampa azul de 7 passos, com o número escrito em cada célula.
+const CMP_TIP = h("div", { class: "cmp-tip", role: "tooltip", hidden: true });
+function cmpTip(el, lines) {
+  el.setAttribute("tabindex", "0");
+  el.setAttribute("aria-label", lines.join(" · "));
+  const show = (x, y) => {
+    CMP_TIP.replaceChildren(...lines.map((l, i) => h(i ? "div" : "b", {}, l)));
+    CMP_TIP.hidden = false;
+    CMP_TIP.style.left = `${Math.min(x + 14, window.innerWidth - 260)}px`;
+    CMP_TIP.style.top = `${y + 14}px`;
+  };
+  el.addEventListener("mousemove", (e) => show(e.clientX, e.clientY));
+  el.addEventListener("focus", () => { const r = el.getBoundingClientRect(); show(r.left, r.bottom); });
+  ["mouseleave", "blur"].forEach((ev) => el.addEventListener(ev, () => { CMP_TIP.hidden = true; }));
+}
+function cmpBars(rows, unit, digits = 0) {
+  const show = (v) => (unit === "US$" ? usd(v, digits) : `${fmt(v, digits)}${unit ? ` ${unit}` : ""}`);
+  // rows: [{name, value, ours, sub}] — barras horizontais da base zero, rótulo do valor no fim
+  const max = Math.max(...rows.map((r) => r.value), 0) || 1;
+  const list = h("div", { class: "cmp-bars", role: "list" }, rows.map((r) => {
+    const fill = h("i", { class: r.ours ? "cmp-ours" : "cmp-mkt" });
+    fill.style.width = `${Math.max(0.5, (r.value / max) * 100)}%`;
+    const row = h("div", { class: "cmp-row", role: "listitem" },
+      h("span", { class: `cmp-name${r.ours ? " cmp-name--ours" : ""}` }, r.name),
+      h("span", { class: "cmp-track" }, fill),
+      h("span", { class: "cmp-val" }, show(r.value)));
+    cmpTip(row, [r.name, show(r.value), r.sub || (r.ours ? "Binary" : "Mercado")]);
+    return row;
+  }));
+  const tbl = h("details", { class: "cmp-table" }, h("summary", { class: "bx-small" }, "Ver como tabela"),
+    table([{ label: "Modelo", get: (r) => r.name }, { label: "Origem", get: (r) => r.sub || (r.ours ? "Binary" : "Mercado") },
+      { label: unit || "Valor", num: true, get: (r) => fmt(r.value, digits) }], rows));
+  return h("div", {}, list, tbl);
+}
+const CMP_LEGEND = () => h("div", { class: "cmp-legend bx-small" },
+  h("span", {}, h("i", { class: "cmp-ours" }), "Binary (nossos)"), h("span", {}, h("i", { class: "cmp-mkt" }), "Mercado"));
+function cmpHeat(rows, domains) {
+  const best = Object.fromEntries(domains.map((d) => [d, Math.max(...rows.map((r) => r.domains[d] ?? -1))]));
+  const all = rows.flatMap((r) => domains.map((d) => r.domains[d])).filter((v) => v != null);
+  const lo = Math.min(...all), hi = Math.max(...all);
+  const cell = (r, d) => {
+    const v = r.domains[d];
+    if (v == null) return h("td", { class: "cmp-cell cmp-na" }, "—");
+    const step = Math.min(6, Math.floor(((v - lo) / Math.max(1, hi - lo)) * 7));  // escala na faixa real dos dados
+    const td = h("td", { class: `cmp-cell cmp-s${step}${v === best[d] ? " cmp-best" : ""}` }, `${v}${v === best[d] ? " ★" : ""}`);
+    cmpTip(td, [r.name, `${d}: ${v}`, v === best[d] ? "melhor nesta área" : (r.sub || "")]);
+    return td;
+  };
+  return h("div", { class: "st-scroll" }, h("table", { class: "st-table cmp-heat" },
+    h("thead", {}, h("tr", {}, h("th", {}, "Modelo"), domains.map((d) => h("th", { class: "num" }, d)))),
+    h("tbody", {}, rows.map((r) => h("tr", {}, h("td", { class: r.ours ? "cmp-name--ours" : null }, r.name), domains.map((d) => cell(r, d)))))));
+}
+async function pageCompare() {
+  const b = await get("/public/benchmarks");
+  if (!document.body.contains(CMP_TIP)) document.body.append(CMP_TIP);
+  const attribution = h("p", { class: "bx-small bx-muted" }, "Dados de mercado: ",
+    h("a", { class: "bx-link", href: b.source.url, target: "_blank", rel: "noopener" }, b.source.name),
+    b.fetched_at ? ` · atualizado em ${new Date(b.fetched_at * 1000).toLocaleDateString("pt-BR")}` : "",
+    b.index_version ? ` · Intelligence Index v${b.index_version}` : "");
+  const head = pagehead("Comparativo", "Onde cada IA é melhor",
+    "Nota geral e por área, velocidade e preço, lado a lado com os melhores modelos do mercado. Nos nossos modelos, a nota é a do modelo de base medida pela Artificial Analysis; a velocidade é a medida aqui, nas chamadas reais.");
+  if (!b.market.length) return wrap(head, h("div", { class: "st-card" }, h("p", { class: "bx-prose" }, "Os dados de mercado ainda não foram carregados.")));
+  const ours = b.ours.filter((m) => m.base && m.base.intelligence != null);
+  const noScore = b.ours.filter((m) => !m.base || m.base.intelligence == null);
+  const asRow = (m) => ({ name: m.name, domains: m.domains, value: m.intelligence, sub: `${m.creator} · mercado` });
+  const ourRow = (m) => ({ name: m.name, domains: m.base.domains, value: m.base.intelligence, ours: true, sub: `nota do modelo de base: ${m.base.name}` });
+  const iiRows = [...b.market.map(asRow), ...ours.map(ourRow)].sort((x, y) => y.value - x.value);
+  const speed = [...b.market.filter((m) => m.tps).map((m) => ({ name: m.name, value: m.tps, sub: "média da Artificial Analysis" })),
+    ...b.ours.filter((m) => m.measured).map((m) => ({ name: m.name, value: m.measured.tps, ours: true, sub: `medido aqui, ${m.measured.calls} chamadas, em CPU` }))]
+    .sort((x, y) => y.value - x.value);
+  const price = [...b.market.filter((m) => m.price_out != null).map((m) => ({ name: m.name, value: m.price_out, sub: "preço público" })),
+    ...b.ours.filter((m) => m.status === "available").map((m) => ({ name: m.name, value: m.price_out, ours: true, sub: "nosso preço" }))]
+    .sort((x, y) => x.value - y.value);
+  const forja = b.forja.filter((m) => m.eval);
+  return wrap(head, attribution,
+    h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Índice de inteligência"),
+      h("p", { class: "bx-small bx-muted" }, "Artificial Analysis Intelligence Index: quanto maior, melhor. Uma variante por modelo (a melhor)."),
+      CMP_LEGEND(), cmpBars(iiRows, "", 0),
+      noScore.length ? h("p", { class: "bx-small bx-muted bx-mt-4" }, `Sem nota publicada para a base: ${noScore.map((m) => m.name).join(", ")}.`) : null),
+    h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Por área"),
+      h("p", { class: "bx-small bx-muted" }, "Índices por área da Artificial Analysis. Cor mais escura, nota mais alta (escala da menor à maior nota da tabela). ★ marca o melhor de cada coluna."),
+      cmpHeat(iiRows, b.domains)),
+    h("div", { class: "cmp-grid bx-mt-5" },
+      h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Velocidade"),
+        h("p", { class: "bx-small bx-muted" }, "Tokens de saída por segundo: quanto maior, melhor. Mercado: média da AA em GPU; nossos: medido aqui, ponta a ponta, em CPU."),
+        CMP_LEGEND(), cmpBars(speed, "tok/s", 0)),
+      h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Preço"),
+        h("p", { class: "bx-small bx-muted" }, "US$ por 1 milhão de tokens de saída: quanto menor, melhor."),
+        CMP_LEGEND(), cmpBars(price, "US$", 2))),
+    forja.length ? h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "IAs criadas na Forja"),
+      h("p", { class: "bx-small bx-muted" }, "Nota da prova de cada IA (ROUGE-L nas perguntas de teste, antes e depois do treino). É outra escala: não compare com o índice acima."),
+      table([{ label: "IA", get: (m) => m.name }, { label: "Base", get: (m) => m.base || "—" },
+        { label: "Antes", num: true, get: (m) => fmt(m.eval.before, 3) }, { label: "Depois", num: true, get: (m) => fmt(m.eval.after, 3) },
+        { label: "Velocidade", num: true, get: (m) => (m.measured ? `${fmt(m.measured.tps)} tok/s` : "—") },
+        { label: "Preço saída", num: true, get: (m) => usd(m.price_out) }], forja)) : null,
+    h("p", { class: "bx-small bx-muted bx-mt-5" }, "Fonte dos dados de mercado: ",
+      h("a", { class: "bx-link", href: b.source.url, target: "_blank", rel: "noopener" }, "artificialanalysis.ai"), "."));
+}

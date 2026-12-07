@@ -74,3 +74,36 @@
 .st-account { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 26px; letter-spacing: .06em; font-weight: 600; word-break: break-all; }
 
 .st-qr { display: block; width: 220px; height: 220px; margin: 12px 0 4px; border: 1px solid var(--bx-line); border-radius: 10px; background: #fff; padding: 6px; image-rendering: pixelated; }
+
+/* ---------------------------------------------------------------- comparativo
+   Cores validadas: nossos #008a17, mercado #257de0 (categóricas); mapa: rampa azul de 7 passos. */
+.cmp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px; }
+.cmp-legend { display: flex; gap: 16px; margin: 8px 0 12px; color: var(--bx-ink-soft); }
+.cmp-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.cmp-legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.cmp-ours { background: #008a17; }
+.cmp-mkt { background: #257de0; }
+.cmp-bars { display: flex; flex-direction: column; gap: 2px; }
+.cmp-row { display: grid; grid-template-columns: minmax(120px, 34%) 1fr auto; align-items: center; gap: 10px; padding: 3px 4px; border-radius: 4px; cursor: default; }
+.cmp-row:hover, .cmp-row:focus-visible { background: var(--bx-sage-100); outline: none; }
+.cmp-name { font-size: 12.5px; color: var(--bx-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmp-name--ours { font-weight: 700; }
+.cmp-track { height: 14px; display: block; }
+.cmp-track i { display: block; height: 100%; border-radius: 0 4px 4px 0; }
+.cmp-val { font-size: 12px; color: var(--bx-ink-soft); font-variant-numeric: tabular-nums; min-width: 64px; text-align: right; }
+.cmp-table { margin-top: 10px; }
+.cmp-table summary { cursor: pointer; color: var(--bx-ink-soft); }
+.cmp-heat td, .cmp-heat th { white-space: nowrap; }
+.cmp-cell { text-align: center; font-variant-numeric: tabular-nums; font-size: 12.5px; border: 2px solid #fff; }
+.cmp-s0 { background: #cce3fd; color: var(--bx-ink); }
+.cmp-s1 { background: #9dc8f7; color: var(--bx-ink); }
+.cmp-s2 { background: #6aabf1; color: var(--bx-ink); }
+.cmp-s3 { background: #338ced; color: #fff; }
+.cmp-s4 { background: #2370cd; color: #fff; }
+.cmp-s5 { background: #1757ac; color: #fff; }
+.cmp-s6 { background: #0e3d7e; color: #fff; }
+.cmp-best { font-weight: 700; }
+.cmp-na { color: var(--bx-ink-faint); background: var(--bx-sage-50); }
+.cmp-tip { position: fixed; z-index: 50; pointer-events: none; max-width: 250px; padding: 8px 10px; border-radius: 6px;
+  background: var(--bx-deep-900); color: var(--bx-on-deep); font-size: 12px; line-height: 1.4; box-shadow: 0 4px 16px rgba(0,0,0,.18); }
+.cmp-tip b { display: block; margin-bottom: 2px; }

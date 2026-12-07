@@ -267,6 +267,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             if not mid or (mid in models and not models.get(mid).get("forja")):
                 continue  # nunca sobrescreve um modelo do catálogo
             models[mid] = {"id": mid, "served": mid, "status": "available", "forja": True,
+                           "base": r.get("base"), "metrics": r.get("metrics"),
                            "system": r.get("system") or "", "price": dict(FORJA_PRICE),
                            "description": f"IA própria criada na Forja (base {r.get('base', '?')})."}
             ids.add(mid)
@@ -641,7 +642,9 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         store.q("DELETE FROM policies WHERE id=?", (pid,))
         return {"id": pid, "deleted": True}
 
-    from . import accounts
+    from . import accounts, bench
+    bench.mount(app, store=store, require_admin=require_admin, data_dir=data_dir, models=models,
+                sync_models=sync_forja, env=env)
     accounts.mount(app, store=store, models=models, run_chat=run_chat, require_admin=require_admin,
                    load_key=load_key, policy_model=NewPolicy, patch_model=PolicyPatch,
                    chat_model=ChatRequest, env=env, data_dir=data_dir)
