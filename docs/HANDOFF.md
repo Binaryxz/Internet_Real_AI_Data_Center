@@ -212,11 +212,10 @@ Esperando o dono:
 - **Kimi K3 obliterado** (via kimi-k3-in-c): precisa de servidor dedicado, cerca de US$ 700/mês + US$ 350 de instalação. Nada contratado.
 - **Modelo de 35B** (`qwen3.6-binary-35b-a3b`) provavelmente responde 503 por falta de RAM. Decidir: tirar, trocar ou servidor maior.
 - **Chaves do Stripe** no painel `#/admin/pagamentos`.
-- **IA "monitorar dados públicos"** (`pl_dc482ea46330`, versão no ar `pl_699c0e8194e0`): o app estava "fora do ar"
-  depois de reiniciar. A partir da versão com o botão **Religar app** ele volta sozinho ou pelo botão.
+- **IA "monitorar dados públicos"** (`pl_dc482ea46330`, versão no ar `pl_699c0e8194e0`): app voltou sozinho após o reinício (status operacional).
 
 A fazer:
-- Testar o **Religar app** no servidor com a IA acima.
+- Testar o botão **Religar app** no servidor quando um app cair.
 - Tela no console para criar e revogar chaves `bxo_` (hoje só pela API).
 - Ciclo completo do Polímata no servidor até o ar com uma ideia nova, de ponta a ponta.
 
