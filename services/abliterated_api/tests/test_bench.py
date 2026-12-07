@@ -42,10 +42,11 @@ def test_benchmarks_compare_market_ours_and_forja(tmp_path, up, monkeypatch):
     assert chat(c, auth, model="qwen3.8-binary-27b").status_code == 200
     b = c.get("/public/benchmarks").json()
     assert b["source"]["url"] == "https://artificialanalysis.ai/" and b["index_version"] == 5
-    assert [m["name"] for m in b["market"]] == ["Top (Max)", "Qwen3.8 27B (Non-reasoning)"]  # uma variante por modelo
-    ours = {m["id"]: m for m in b["ours"]}
-    assert ours["qwen3.8-binary-27b"]["base"]["intelligence"] == 10
-    assert ours["qwen3.8-binary-27b"]["base"]["domains"]["Jurídico"] == 11
-    assert ours["qwen3.6-binary-35b-a3b"]["base"] is None  # sem dado na AA: não inventa
-    f = b["forja"][0]
-    assert f["id"] == "ia-cafe" and f["eval"]["after"] == 0.33
+    # mercado completo para o seletor (sem nota por último) e sugestão com uma variante por modelo
+    assert [m["slug"] for m in b["market"]][-1] == "semnota" and len(b["market"]) == 4
+    assert b["default_market"] == ["top-max", "qwen3-8-27b-non-reasoning"]
+    assert b["market"][2]["domains"]["Jurídico"] == 11
+    assert "ours" not in b and "forja" not in b  # nosso catálogo não entra na comparação
+    card = c.app.state.bench.ai_card("ia-cafe")
+    assert card["eval"]["after"] == 0.33 and card["price_out"] == 0.15
+    assert c.app.state.bench.measured()["qwen3.8-binary-27b"]["calls"] == 1

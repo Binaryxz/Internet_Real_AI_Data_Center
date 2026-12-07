@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -437,6 +438,11 @@ class CpuForja:
         model = {"id": f"ia-{job.name}", "job": job.id, "base": self.base, "metrics": job.metrics,
                  "system": job.data.get("system"),
                  "train_sha256": job.data.get("train_sha256"), "created_at": now(), "file": None}
+        # Código de posse: o criador cola no Abliterated ("Minhas IAs") para ser o dono, publicar na
+        # comunidade e receber a parte da receita. O registro guarda só o hash.
+        claim = "bxc_" + secrets.token_urlsafe(12)
+        model["claim_sha256"] = hashlib.sha256(claim.encode()).hexdigest()
+        job.data["claim_code"] = claim
         if gguf and Path(gguf).exists():
             p = Path(gguf)
             model.update({"file": str(p), "size": p.stat().st_size,

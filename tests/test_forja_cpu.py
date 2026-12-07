@@ -1,6 +1,7 @@
 """Forja em CPU: etapas, portões e registro, com professor e treinador de teste."""
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import textwrap
@@ -52,6 +53,9 @@ def test_full_job_registers_model(forja):
     assert job.metrics == {"metric": "rouge_l", "before": 0.2, "after": 0.6, "gain": 0.4, "min_gain": 0.0}
     reg = forja.registry()
     assert reg[0]["id"] == "ia-vendas-mes" and len(reg[0]["sha256"]) == 64 and reg[0]["file"].endswith(".gguf")
+    code = job.data["claim_code"]  # código de posse para o Abliterated: só o hash fica no registro
+    assert code.startswith("bxc_") and code not in json.dumps(reg)
+    assert reg[0]["claim_sha256"] == hashlib.sha256(code.encode()).hexdigest()
     rows = [json.loads(x) for x in (forja.job_dir(job) / "train.jsonl").read_text().splitlines()]
     assert all(r["response"].startswith("Resposta do professor") and r["provenance"] == "teacher_output" for r in rows)
     stages = [(d["stage"], d["state"]) for _, t, d in forja.events if t == "forja" and "state" in d]

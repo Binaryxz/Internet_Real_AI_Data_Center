@@ -130,33 +130,33 @@ class Bench:
 
     # -- página
     def public(self) -> dict:
+        """Mercado completo (para o usuário montar a visualização) + IAs publicadas da comunidade.
+
+        Os modelos do nosso catálogo não entram: a comparação é da IA do usuário com o mercado.
+        """
         self.sync_models()
         c = self.cached() or {}
-        aa = c.get("models") or []
-        by_slug = {m["slug"]: m for m in aa}
-        seen, market = set(), []
-        for m in sorted((m for m in aa if m["intelligence"] is not None), key=lambda m: -m["intelligence"]):
+        aa = sorted(c.get("models") or [], key=lambda m: (m["intelligence"] is None, -(m["intelligence"] or 0)))
+        seen, default = set(), []
+        for m in aa:
             fam = _family(m["name"])
-            if fam in seen:
-                continue  # uma variante por modelo (a melhor), como no ranking da AA
+            if m["intelligence"] is None or fam in seen:
+                continue
             seen.add(fam)
-            market.append(m)
-            if len(market) >= MARKET_TOP:
+            default.append(m["slug"])  # sugestão inicial: os melhores, uma variante por modelo
+            if len(default) >= 6:
                 break
-        meas = self.measured()
-        ours, forja = [], []
-        for mid, m in self.models.items():
-            row = {"id": mid, "name": m.get("name", mid), "status": m.get("status"),
-                   "price_in": m["price"]["input"], "price_out": m["price"]["output"],
-                   "measured": meas.get(mid)}
-            if m.get("forja"):
-                row.update(base=m.get("base"), eval=m.get("metrics"), community=bool(m.get("community")))
-                forja.append(row)
-            else:
-                row["base"] = by_slug.get(m.get("aa_slug")) if m.get("aa_slug") else None
-                ours.append(row)
         return {"source": SOURCE, "fetched_at": c.get("fetched_at"), "index_version": c.get("index_version"),
-                "domains": [label for _, label in DOMAINS], "market": market, "ours": ours, "forja": forja}
+                "domains": [label for _, label in DOMAINS], "market": aa, "default_market": default}
+
+    def ai_card(self, mid: str) -> dict | None:
+        """Dados comparáveis de uma IA da Forja: preço, velocidade medida aqui e a nota da prova dela."""
+        m = self.models.get(mid)
+        if m is None:
+            return None
+        return {"id": mid, "base": m.get("base"), "eval": m.get("metrics"),
+                "price_in": m["price"]["input"], "price_out": m["price"]["output"],
+                "measured": self.measured().get(mid)}
 
 
 def mount(app: FastAPI, *, store, require_admin, data_dir: Path, models, sync_models, env) -> Bench:

@@ -229,6 +229,10 @@ async function pmForja() {
         h("div", {}, h("div", { class: "bx-numbers__n" }, `${j.metrics.gain >= 0 ? "+" : ""}${fmt(j.metrics.gain, 3)}`), h("span", { class: "bx-small bx-muted" }, "ganho"))));
       if (j.model) kids.push(h("p", { class: "bx-prose" }, `IA registrada: `, h("b", {}, j.model.id),
         j.model.sha256 ? ` · GGUF ${fmt(j.model.size / 1048576, 0)} MB · sha256 ${j.model.sha256.slice(0, 12)}…` : ` · ${j.model.note || ""}`));
+      if (j.model && j.data && j.data.claim_code) kids.push(h("div", { class: "pm-claim" },
+        h("div", { class: "bx-eyebrow" }, "Código de posse"),
+        h("code", { class: "pm-claim__code" }, j.data.claim_code),
+        h("p", { class: "bx-small bx-muted" }, "Cole em Abliterated → Console → Minhas IAs para ser o dono desta IA: ela fica só nas suas chaves até você publicar na Comunidade, e cada uso por outra pessoa credita a sua parte da receita.")));
       if (j.status === "failed") kids.push(h("p", { class: "bx-prose pm-proof__bad" }, j.message));
       for (const row of (j.eval_after || []).slice(0, 3)) kids.push(h("div", { class: "pm-proof" }, h("span", {}, "›"), h("b", {}, row.prompt),
         h("span", { class: "bx-small bx-muted" }, row.output), h("span", { class: "bx-tag" }, `ROUGE-L ${fmt(row.rouge_l, 2)}`)));

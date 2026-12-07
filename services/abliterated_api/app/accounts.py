@@ -455,7 +455,9 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
             out["balance_usd"] = credit_user(rows[0][0], int(round(rows[0][1] * MICRO)), f"recarga {tid}")
         return out
 
-    from . import payments
+    from . import community, payments
+    community.mount(app, store=store, models=models, sync_models=app.state.sync_models, current_user=current_user,
+                    csrf=csrf, require_admin=require_admin)
     pay = payments.mount(app, store=store, require_admin=require_admin, current_user=current_user, csrf=csrf,
                          credit_user=credit_user, data_dir=data_dir, env=env)
 

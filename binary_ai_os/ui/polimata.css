@@ -101,3 +101,6 @@
   .pm-list { width: 140px; }
   .pm-forja { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+.pm-claim { margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--bx-green); border-radius: 6px; background: var(--bx-sage-50); }
+.pm-claim__code { display: block; margin: 4px 0 6px; font-size: 14px; font-weight: 700; user-select: all; overflow-wrap: anywhere; }

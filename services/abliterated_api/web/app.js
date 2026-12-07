@@ -33,6 +33,12 @@ function toast(msg, err = false) {
 }
 
 const ERR = {
+  claim_not_found: "Código de posse não encontrado. Confira se copiou inteiro.",
+  already_claimed: "Esta IA já tem dono.",
+  not_owner: "Só o dono da IA pode fazer isso.",
+  aa_key_missing: "Cadastre a chave da Artificial Analysis.",
+  aa_key_rejected: "A Artificial Analysis recusou a chave.",
+  aa_rate_limited: "Limite diário da Artificial Analysis atingido; tente amanhã.",
   not_logged_in: "Entre na sua conta para continuar.",
   bad_credentials: "Email ou senha incorretos.",
   too_many_attempts: "Muitas tentativas. Tente de novo em 15 minutos.",
@@ -182,6 +188,9 @@ const ROUTES = {
   "": { area: "public", nav: "", page: pageHome },
   precos: { area: "public", nav: "precos", page: pagePricing },
   comparativo: { area: "public", nav: "comparativo", page: pageCompare },
+  comunidade: { area: "public", nav: "comunidade", page: pageCommunity },
+  "console/ias": { area: "console", nav: "console/ias", page: pageMyModels },
+  "admin/comunidade": { area: "admin", nav: "admin/comunidade", page: adminCommunity },
   docs: { area: "public", nav: "docs", page: pageDocs },
   dados: { area: "public", nav: "", page: pagePrivacy },
   termos: { area: "public", nav: "", page: pageTerms },
@@ -203,16 +212,17 @@ const ROUTES = {
   "admin/uso": { area: "admin", nav: "admin/uso", page: adminUsage },
 };
 const NAV = {
-  public: [["", "Início"], ["precos", "Modelos e preços"], ["comparativo", "Comparativo"], ["docs", "Documentação"]],
+  public: [["", "Início"], ["precos", "Modelos e preços"], ["comunidade", "Comunidade"], ["comparativo", "Comparativo"], ["docs", "Documentação"]],
   console: [["console", "Visão geral"], ["console/chaves", "Chaves"], ["console/uso", "Uso"], ["console/politicas", "Políticas"],
-    ["console/playground", "Playground"], ["console/creditos", "Créditos"], ["docs", "Documentação"]],
+    ["console/playground", "Playground"], ["console/ias", "Minhas IAs"], ["console/creditos", "Créditos"], ["docs", "Documentação"]],
   admin: [["admin", "Visão geral"], ["admin/contas", "Contas"], ["admin/pagamentos", "Pagamentos"], ["admin/creditos", "Recargas"], ["admin/chaves", "Chaves diretas"],
-    ["admin/politicas", "Políticas globais"], ["admin/modelos", "Modelos"], ["admin/uso", "Uso"]],
+    ["admin/politicas", "Políticas globais"], ["admin/modelos", "Modelos"], ["admin/comunidade", "Comunidade"], ["admin/uso", "Uso"]],
 };
 
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, "");
-  const [path, sub] = raw.startsWith("docs/") ? ["docs", raw.slice(5)] : [raw, ""];
+  const [path, sub] = raw.startsWith("docs/") ? ["docs", raw.slice(5)]
+    : raw.startsWith("comparativo/") ? ["comparativo", raw.slice(12)] : [raw, ""];
   return { path: ROUTES[path] ? path : "", sub };
 }
 
@@ -1138,8 +1148,8 @@ function cmpBars(rows, unit, digits = 0) {
       { label: unit || "Valor", num: true, get: (r) => fmt(r.value, digits) }], rows));
   return h("div", {}, list, tbl);
 }
-const CMP_LEGEND = () => h("div", { class: "cmp-legend bx-small" },
-  h("span", {}, h("i", { class: "cmp-ours" }), "Binary (nossos)"), h("span", {}, h("i", { class: "cmp-mkt" }), "Mercado"));
+const CMP_LEGEND = (mineName) => h("div", { class: "cmp-legend bx-small" },
+  mineName ? h("span", {}, h("i", { class: "cmp-ours" }), mineName) : null, h("span", {}, h("i", { class: "cmp-mkt" }), "Mercado"));
 function cmpHeat(rows, domains) {
   const best = Object.fromEntries(domains.map((d) => [d, Math.max(...rows.map((r) => r.domains[d] ?? -1))]));
   const all = rows.flatMap((r) => domains.map((d) => r.domains[d])).filter((v) => v != null);
@@ -1156,49 +1166,171 @@ function cmpHeat(rows, domains) {
     h("thead", {}, h("tr", {}, h("th", {}, "Modelo"), domains.map((d) => h("th", { class: "num" }, d)))),
     h("tbody", {}, rows.map((r) => h("tr", {}, h("td", { class: r.ours ? "cmp-name--ours" : null }, r.name), domains.map((d) => cell(r, d)))))));
 }
-async function pageCompare() {
+async function pageCompare(sub) {
   const b = await get("/public/benchmarks");
   if (!document.body.contains(CMP_TIP)) document.body.append(CMP_TIP);
-  const attribution = h("p", { class: "bx-small bx-muted" }, "Dados de mercado: ",
-    h("a", { class: "bx-link", href: b.source.url, target: "_blank", rel: "noopener" }, b.source.name),
-    b.fetched_at ? ` · atualizado em ${new Date(b.fetched_at * 1000).toLocaleDateString("pt-BR")}` : "",
-    b.index_version ? ` · Intelligence Index v${b.index_version}` : "");
-  const head = pagehead("Comparativo", "Onde cada IA é melhor",
-    "Nota geral e por área, velocidade e preço, lado a lado com os melhores modelos do mercado. Nos nossos modelos, a nota é a do modelo de base medida pela Artificial Analysis; a velocidade é a medida aqui, nas chamadas reais.");
-  if (!b.market.length) return wrap(head, h("div", { class: "st-card" }, h("p", { class: "bx-prose" }, "Os dados de mercado ainda não foram carregados.")));
-  const ours = b.ours.filter((m) => m.base && m.base.intelligence != null);
-  const noScore = b.ours.filter((m) => !m.base || m.base.intelligence == null);
-  const asRow = (m) => ({ name: m.name, domains: m.domains, value: m.intelligence, sub: `${m.creator} · mercado` });
-  const ourRow = (m) => ({ name: m.name, domains: m.base.domains, value: m.base.intelligence, ours: true, sub: `nota do modelo de base: ${m.base.name}` });
-  const iiRows = [...b.market.map(asRow), ...ours.map(ourRow)].sort((x, y) => y.value - x.value);
-  const speed = [...b.market.filter((m) => m.tps).map((m) => ({ name: m.name, value: m.tps, sub: "média da Artificial Analysis" })),
-    ...b.ours.filter((m) => m.measured).map((m) => ({ name: m.name, value: m.measured.tps, ours: true, sub: `medido aqui, ${m.measured.calls} chamadas, em CPU` }))]
-    .sort((x, y) => y.value - x.value);
-  const price = [...b.market.filter((m) => m.price_out != null).map((m) => ({ name: m.name, value: m.price_out, sub: "preço público" })),
-    ...b.ours.filter((m) => m.status === "available").map((m) => ({ name: m.name, value: m.price_out, ours: true, sub: "nosso preço" }))]
-    .sort((x, y) => x.value - y.value);
-  const forja = b.forja.filter((m) => m.eval);
-  return wrap(head, attribution,
-    h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Índice de inteligência"),
-      h("p", { class: "bx-small bx-muted" }, "Artificial Analysis Intelligence Index: quanto maior, melhor. Uma variante por modelo (a melhor)."),
-      CMP_LEGEND(), cmpBars(iiRows, "", 0),
-      noScore.length ? h("p", { class: "bx-small bx-muted bx-mt-4" }, `Sem nota publicada para a base: ${noScore.map((m) => m.name).join(", ")}.`) : null),
-    h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Por área"),
-      h("p", { class: "bx-small bx-muted" }, "Índices por área da Artificial Analysis. Cor mais escura, nota mais alta (escala da menor à maior nota da tabela). ★ marca o melhor de cada coluna."),
-      cmpHeat(iiRows, b.domains)),
-    h("div", { class: "cmp-grid bx-mt-5" },
+  const [mine, community] = await Promise.all([
+    S.me ? get("/account/models").then((r) => r.models).catch(() => []) : Promise.resolve([]),
+    get("/public/community").then((r) => r.models).catch(() => [])]);
+  const ais = [...mine.map((m) => ({ ...m, group: "Minhas IAs" })),
+    ...community.filter((m) => !mine.some((x) => x.id === m.id)).map((m) => ({ ...m, group: "Comunidade" }))];
+  const bySlug = Object.fromEntries(b.market.map((m) => [m.slug, m]));
+  // estado: vem do endereço (#/comparativo/ia=…&m=…&a=…), senão a sugestão inicial
+  const q = new URLSearchParams(sub || "");
+  const st = {
+    ia: q.get("ia") && ais.some((a) => a.id === q.get("ia")) ? q.get("ia") : (ais[0] ? ais[0].id : ""),
+    m: (q.get("m") ? q.get("m").split(",") : b.default_market).filter((x) => bySlug[x]),
+    a: q.get("a") ? q.get("a").split(",").filter((x) => b.domains.includes(x)) : [...b.domains],
+  };
+  const out = h("div", { class: "bx-mt-5" });
+  const save = () => history.replaceState(null, "", `#/comparativo/${new URLSearchParams({ ia: st.ia, m: st.m.join(","), a: st.a.join(",") })}`);
+
+  // seletor: sua IA
+  const iaSel = select([["", "Nenhuma (só mercado)"], ...ais.map((a) => [a.id, `${a.title} · ${a.group}`])], { value: st.ia });
+  iaSel.addEventListener("change", () => { st.ia = iaSel.value; draw(); });
+  // seletor: modelos de mercado (busca nos 778)
+  const search = input({ type: "search", placeholder: "Buscar modelo: Claude, GPT, Gemini, Qwen…", autocomplete: "off" });
+  const results = h("div", { class: "cmp-results" });
+  const chips = h("div", { class: "cmp-chips" });
+  const drawChips = () => chips.replaceChildren(...st.m.map((slug) => h("button", { class: "cmp-chip", type: "button", title: "Tirar da comparação",
+    onclick: () => { st.m = st.m.filter((x) => x !== slug); draw(); } }, bySlug[slug].name, " ×")));
+  const drawResults = () => {
+    const t = search.value.trim().toLowerCase();
+    const hits = b.market.filter((m) => !t || `${m.name} ${m.creator}`.toLowerCase().includes(t)).slice(0, 12);
+    results.replaceChildren(...hits.map((m) => h("label", { class: "st-check" },
+      h("input", { type: "checkbox", checked: st.m.includes(m.slug) || undefined, onchange: (e) => {
+        st.m = e.target.checked ? [...st.m, m.slug].slice(-12) : st.m.filter((x) => x !== m.slug); draw(); } }),
+      h("span", {}, m.name, h("span", { class: "bx-muted" }, ` · ${m.creator}${m.intelligence != null ? ` · índice ${m.intelligence}` : " · sem índice"}`)))));
+  };
+  search.addEventListener("input", drawResults);
+  // seletor: áreas
+  const areas = h("div", { class: "cmp-areas" }, b.domains.map((d) => h("label", { class: "st-check" },
+    h("input", { type: "checkbox", checked: st.a.includes(d) || undefined, onchange: (e) => {
+      st.a = e.target.checked ? b.domains.filter((x) => x === d || st.a.includes(x)) : st.a.filter((x) => x !== d); draw(); } }), h("span", {}, d))));
+
+  function draw() {
+    save(); drawChips(); drawResults();
+    const ai = ais.find((a) => a.id === st.ia);
+    const mkt = st.m.map((x) => bySlug[x]);
+    const aiName = ai ? ai.title : null;
+    const kids = [];
+    if (!mkt.length) { out.replaceChildren(h("div", { class: "st-card" }, h("p", { class: "bx-prose" }, "Escolha pelo menos um modelo de mercado."))); return; }
+    if (st.a.length) {
+      const rows = mkt.filter((m) => st.a.some((d) => m.domains[d] != null))
+        .map((m) => ({ name: m.name, domains: m.domains, sub: m.creator }));
+      kids.push(h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, `Por área: ${st.a.join(", ")}`),
+        h("p", { class: "bx-small bx-muted" }, "Índices por área da Artificial Analysis: cor mais escura, nota mais alta. ★ marca o melhor de cada coluna."),
+        rows.length ? cmpHeat(rows, st.a) : h("p", { class: "bx-small" }, "Nenhum dos modelos escolhidos tem nota publicada nessas áreas."),
+        st.a.length === 1 && rows.length ? cmpBars(rows.map((r) => ({ name: r.name, value: r.domains[st.a[0]], sub: r.sub })).filter((r) => r.value != null)
+          .sort((x, y) => y.value - x.value), "", 0) : null));
+    }
+    const ii = mkt.filter((m) => m.intelligence != null).map((m) => ({ name: m.name, value: m.intelligence, sub: m.creator })).sort((x, y) => y.value - x.value);
+    if (ii.length) kids.push(h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Índice geral"),
+      h("p", { class: "bx-small bx-muted" }, "Artificial Analysis Intelligence Index: quanto maior, melhor."), cmpBars(ii, "", 0)));
+    const speed = [...mkt.filter((m) => m.tps).map((m) => ({ name: m.name, value: m.tps, sub: "média da Artificial Analysis" })),
+      ...(ai && ai.measured ? [{ name: ai.title, value: ai.measured.tps, ours: true, sub: `medido aqui, ${ai.measured.calls} chamadas` }] : [])].sort((x, y) => y.value - x.value);
+    const price = [...mkt.filter((m) => m.price_out != null).map((m) => ({ name: m.name, value: m.price_out, sub: "preço público" })),
+      ...(ai ? [{ name: ai.title, value: ai.pricing_usd_per_mtok.output, ours: true, sub: "preço da sua IA" }] : [])].sort((x, y) => x.value - y.value);
+    kids.push(h("div", { class: "cmp-grid bx-mt-5" },
       h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Velocidade"),
-        h("p", { class: "bx-small bx-muted" }, "Tokens de saída por segundo: quanto maior, melhor. Mercado: média da AA em GPU; nossos: medido aqui, ponta a ponta, em CPU."),
-        CMP_LEGEND(), cmpBars(speed, "tok/s", 0)),
+        h("p", { class: "bx-small bx-muted" }, "Tokens de saída por segundo: quanto maior, melhor."), CMP_LEGEND(aiName),
+        speed.length ? cmpBars(speed, "tok/s", 0) : h("p", { class: "bx-small" }, "Sem dado de velocidade."),
+        ai && !ai.measured ? h("p", { class: "bx-small bx-muted bx-mt-4" }, `${ai.title}: a velocidade aparece depois das primeiras chamadas.`) : null),
       h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Preço"),
-        h("p", { class: "bx-small bx-muted" }, "US$ por 1 milhão de tokens de saída: quanto menor, melhor."),
-        CMP_LEGEND(), cmpBars(price, "US$", 2))),
-    forja.length ? h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "IAs criadas na Forja"),
-      h("p", { class: "bx-small bx-muted" }, "Nota da prova de cada IA (ROUGE-L nas perguntas de teste, antes e depois do treino). É outra escala: não compare com o índice acima."),
-      table([{ label: "IA", get: (m) => m.name }, { label: "Base", get: (m) => m.base || "—" },
-        { label: "Antes", num: true, get: (m) => fmt(m.eval.before, 3) }, { label: "Depois", num: true, get: (m) => fmt(m.eval.after, 3) },
-        { label: "Velocidade", num: true, get: (m) => (m.measured ? `${fmt(m.measured.tps)} tok/s` : "—") },
-        { label: "Preço saída", num: true, get: (m) => usd(m.price_out) }], forja)) : null,
-    h("p", { class: "bx-small bx-muted bx-mt-5" }, "Fonte dos dados de mercado: ",
-      h("a", { class: "bx-link", href: b.source.url, target: "_blank", rel: "noopener" }, "artificialanalysis.ai"), "."));
+        h("p", { class: "bx-small bx-muted" }, "US$ por 1 milhão de tokens de saída: quanto menor, melhor."), CMP_LEGEND(aiName), cmpBars(price, "US$", 2))));
+    if (ai) kids.push(h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, `Qualidade de ${ai.title}`),
+      ai.eval ? h("div", { class: "st-kpis" }, kpi("Antes do treino", fmt(ai.eval.before, 3), `${(ai.eval.metric || "").toUpperCase()} · ${ai.base || ""}`),
+        kpi("Depois do treino", fmt(ai.eval.after, 3), `ganho ${fmt(ai.eval.after - ai.eval.before, 3)}`)) : h("p", { class: "bx-small" }, "Sem prova registrada."),
+      h("p", { class: "bx-small bx-muted" }, "Nota da prova da sua IA, nas perguntas do tema dela. É outra régua: não dá para pôr no mesmo eixo do índice da Artificial Analysis, por isso fica separada. Velocidade e preço, acima, são comparáveis.")));
+    out.replaceChildren(...kids);
+  }
+
+  const builder = h("div", { class: "st-card cmp-builder" },
+    h("div", { class: "cmp-builder__col" }, field("Sua IA", iaSel),
+      !ais.length ? h("p", { class: "bx-small bx-muted" }, S.me ? "Você ainda não tem IAs. Crie uma no Polímata e cole o código de posse em Minhas IAs." : "Entre na sua conta para comparar as suas IAs.") : null,
+      h("div", { class: "bx-eyebrow bx-mt-4" }, "Áreas"), areas),
+    h("div", { class: "cmp-builder__col" }, field("Comparar com", search), chips, results));
+  draw();
+  return wrap(pagehead("Comparativo", "Compare a sua IA com o mercado",
+    "Escolha a sua IA, os modelos de mercado e as áreas que importam para você. O endereço da página guarda a visualização: é só copiar e compartilhar."),
+  h("p", { class: "bx-small bx-muted" }, "Dados de mercado: ", h("a", { class: "bx-link", href: b.source.url, target: "_blank", rel: "noopener" }, b.source.name),
+    b.fetched_at ? ` · atualizado em ${new Date(b.fetched_at * 1000).toLocaleDateString("pt-BR")}` : "", b.index_version ? ` · Intelligence Index v${b.index_version}` : ""),
+  b.market.length ? builder : h("div", { class: "st-card" }, h("p", { class: "bx-prose" }, "Os dados de mercado ainda não foram carregados.")),
+  b.market.length ? out : null,
+  h("p", { class: "bx-small bx-muted bx-mt-5" }, "Fonte dos dados de mercado: ", h("a", { class: "bx-link", href: b.source.url, target: "_blank", rel: "noopener" }, "artificialanalysis.ai"), "."));
+}
+
+// ------------------------------------------------------------------ comunidade
+async function pageMyModels() {
+  const r = await get("/account/models");
+  const code = input({ placeholder: "bxc_…", autocomplete: "off", spellcheck: "false" });
+  const go = h("button", { class: "bx-btn", type: "submit" }, "Ser o dono");
+  const form = h("form", { class: "st-form st-form--row" }, field("Código de posse (aparece na Forja, quando a IA é registrada)", code), h("div", {}, go));
+  form.addEventListener("submit", busy(go, async (e) => {
+    e?.preventDefault?.();
+    const out = await get("/account/models/claim", { method: "POST", body: { code: code.value.trim() } });
+    toast(`Agora ${out.id} é sua.`); render();
+  }));
+  const card = (m) => {
+    const title = input({ value: m.title === m.id ? "" : m.title, placeholder: m.id, maxlength: 80 });
+    const desc = h("textarea", { class: "bx-textarea", id: `f${++uid}`, rows: 2, maxlength: 600, placeholder: "O que esta IA faz, para quem é" }, m.description || "");
+    const pub = (published) => async () => {
+      await get(`/account/models/${m.id}/publish`, { method: "POST", body: { published, title: title.value.trim() || null, description: desc.value.trim() || null } });
+      toast(published ? "Publicada na Comunidade." : "Tirada da Comunidade."); render();
+    };
+    return h("div", { class: "st-card bx-stack-v" },
+      h("div", { class: "bx-hstack" }, h("h3", { class: "bx-h3" }, m.title), tag(m.published ? "na Comunidade" : "privada", m.published ? "ok" : "")),
+      h("div", { class: "bx-hash" }, `modelo: ${m.id}`),
+      h("div", { class: "st-kpis" }, kpi("Chamadas", fmt(m.calls)), kpi("Receita gerada", usdTiny(m.revenue_usd)), kpi("Sua parte", usdTiny(m.creator_earned_usd), `${fmt(r.share * 100)}% de cada uso por outra conta`),
+        m.eval ? kpi("Prova", `${fmt(m.eval.before, 2)} → ${fmt(m.eval.after, 2)}`, (m.eval.metric || "").toUpperCase()) : null),
+      h("div", { class: "st-form" }, field("Nome na Comunidade", title), field("Descrição", desc)),
+      h("div", { class: "st-ctas" }, m.published ? btn("Tirar da Comunidade", pub(false), "bx-btn--ghost") : btn("Publicar na Comunidade", pub(true)),
+        btn("Salvar texto", pub(m.published), "bx-btn--ghost bx-btn--plain"),
+        h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: `#/comparativo/ia=${encodeURIComponent(m.id)}` }, "Comparar com o mercado")));
+  };
+  return wrap(pagehead("Console", "Minhas IAs", `As IAs que você criou na Forja. Privadas: só as suas chaves usam. Publicadas: entram na Comunidade, e ${fmt(r.share * 100)}% do valor de cada uso por outra conta vira saldo seu.`),
+    h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Adicionar uma IA"), form),
+    ...(r.models.length ? r.models.map(card).map((c) => h("div", { class: "bx-mt-5" }, c)) : [h("div", { class: "bx-empty bx-mt-5" }, "Nenhuma IA ainda. Crie no Polímata (Forja) e cole o código de posse acima.")]));
+}
+
+async function pageCommunity() {
+  const r = await get("/public/community");
+  const card = (m) => h("div", { class: "st-card bx-stack-v" },
+    h("h3", { class: "bx-h3" }, m.title), m.description ? h("p", { class: "bx-prose" }, m.description) : null,
+    h("div", { class: "bx-hash" }, m.id),
+    h("div", { class: "st-kpis" }, kpi("Preço (1M tokens)", `${usd(m.pricing_usd_per_mtok.input)} / ${usd(m.pricing_usd_per_mtok.output)}`, "entrada / saída"),
+      kpi("Chamadas", fmt(m.calls)), m.measured ? kpi("Velocidade", `${fmt(m.measured.tps)} tok/s`, "medida aqui") : null,
+      m.eval ? kpi("Prova", `${fmt(m.eval.before, 2)} → ${fmt(m.eval.after, 2)}`, `antes → depois · base ${m.base || "—"}`) : null),
+    code(`curl ${BASE}/v1/chat/completions \\\n  -H "Authorization: Bearer bx_SUA_CHAVE" -H "Content-Type: application/json" \\\n  -d '{"model":"${m.id}","messages":[{"role":"user","content":"Olá"}]}'`),
+    h("div", { class: "st-ctas" }, h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: `#/comparativo/ia=${encodeURIComponent(m.id)}` }, "Comparar com o mercado")));
+  return wrap(pagehead("Comunidade", "Modelos da comunidade",
+    `IAs criadas por pessoas na Forja e publicadas aqui. Use pela mesma API e com a mesma chave; ${fmt(r.share * 100)}% do valor de cada uso vai para quem criou.`,
+    [h("a", { class: "bx-btn", href: S.me ? "#/console/ias" : "#/criar-conta" }, S.me ? "Publicar a minha" : "Criar conta")]),
+    ...(r.models.length ? r.models.map((m) => h("div", { class: "bx-mt-5" }, card(m))) : [h("div", { class: "bx-empty" }, "Nenhuma IA publicada ainda.")]));
+}
+
+async function adminCommunity() {
+  const [c, bm] = await Promise.all([A("/admin/community"), A("/admin/benchmarks")]);
+  const share = input({ type: "number", min: 0, max: 95, step: 1, value: Math.round(c.share * 100) });
+  const saveShare = h("button", { class: "bx-btn", type: "submit" }, "Salvar");
+  const f1 = h("form", { class: "st-form st-form--row" }, field("Parte do criador (%)", share), h("div", {}, saveShare));
+  f1.addEventListener("submit", busy(saveShare, async (e) => { e?.preventDefault?.(); await A("/admin/community/share", { method: "POST", body: { share: +share.value / 100 } }); toast("Salvo."); render(); }));
+  const aa = input({ type: "password", placeholder: bm.aa_api_key ? "configurada (deixe vazio para manter)" : "aa_…", autocomplete: "off" });
+  const saveAA = h("button", { class: "bx-btn", type: "submit" }, "Salvar e atualizar");
+  const f2 = h("form", { class: "st-form st-form--row" }, field("Chave da Artificial Analysis", aa), h("div", {}, saveAA));
+  f2.addEventListener("submit", busy(saveAA, async (e) => {
+    e?.preventDefault?.();
+    if (aa.value.trim()) await A("/admin/benchmarks", { method: "POST", body: { aa_api_key: aa.value.trim() } });
+    const r = await A("/admin/benchmarks/refresh", { method: "POST" });
+    toast(`${r.models} modelos de mercado carregados.`); render();
+  }));
+  return awrap("Comunidade e comparativo", "Parte da receita de quem cria e os dados de mercado do comparativo.",
+    h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Receita da comunidade"), f1),
+    h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Dados de mercado"),
+      h("p", { class: "bx-small bx-muted" }, bm.fetched_at ? `${bm.models} modelos · atualizado em ${new Date(bm.fetched_at * 1000).toLocaleString("pt-BR")} · atualiza sozinho a cada 24 h` : "Ainda não carregados."), f2),
+    h("div", { class: "bx-mt-5" }, table([
+      { label: "IA", get: (m) => m.id }, { label: "Dono", get: (m) => m.owner_id || "—" },
+      { label: "Comunidade", get: (m) => tag(m.published ? "publicada" : "privada", m.published ? "ok" : "") },
+      { label: "Chamadas", num: true, get: (m) => fmt(m.calls) }, { label: "Receita", num: true, get: (m) => usdTiny(m.revenue_usd) },
+      { label: "Pago ao criador", num: true, get: (m) => usdTiny(m.creator_earned_usd) }], c.models)));
 }

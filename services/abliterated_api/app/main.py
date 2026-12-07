@@ -146,6 +146,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS keys (id TEXT PRIMARY KEY, name TEXT, project TEXT, key_sha256 TEXT UNIQUE,
               credits_micro INTEGER, rpm INTEGER, models TEXT, active INTEGER DEFAULT 1, created REAL);
             CREATE TABLE IF NOT EXISTS ledger (ts REAL, key_id TEXT, kind TEXT, micro INTEGER, ref TEXT);
+            CREATE TABLE IF NOT EXISTS community (model_id TEXT PRIMARY KEY, owner_id TEXT, published INTEGER DEFAULT 0,
+              title TEXT, description TEXT, claimed REAL, published_at REAL);
+            CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
             CREATE TABLE IF NOT EXISTS usage (ts REAL, key_id TEXT, model TEXT, api TEXT, status INTEGER,
               prompt_tokens INTEGER, completion_tokens INTEGER, cost_micro INTEGER, latency_ms REAL,
               policies TEXT, error TEXT);
@@ -201,7 +204,8 @@ def message_text(content: Any) -> str:
 
 
 # --------------------------------------------------------------------- app
-FORJA_PRICE = {"input": 0.05, "output": 0.15}  # USD por 1M tokens: modelos pequenos da Forja
+FORJA_PRICE = {"input": 0.05, "output": 0.15}
+DEFAULT_SHARE = 0.70  # parte do valor cobrado que vai para quem criou a IA da comunidade (o operador ajusta)  # USD por 1M tokens: modelos pequenos da Forja
 
 
 class Catalog(dict):
@@ -267,7 +271,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             if not mid or (mid in models and not models.get(mid).get("forja")):
                 continue  # nunca sobrescreve um modelo do catálogo
             models[mid] = {"id": mid, "served": mid, "status": "available", "forja": True,
-                           "base": r.get("base"), "metrics": r.get("metrics"),
+                           "base": r.get("base"), "metrics": r.get("metrics"), "claim_sha256": r.get("claim_sha256"),
                            "system": r.get("system") or "", "price": dict(FORJA_PRICE),
                            "description": f"IA própria criada na Forja (base {r.get('base', '?')})."}
             ids.add(mid)
@@ -310,8 +314,21 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 "models": json.loads(r[5]) if r[5] else None, "owner": r[7],
                 "wallet": ("users", r[7]) if owner_wallet else ("keys", r[0])}
 
+    def community_row(mid: str):
+        r = store.q("SELECT owner_id, published FROM community WHERE model_id=?", (mid,))
+        return (r[0][0], bool(r[0][1])) if r else (None, False)
+
     def allowed(key: dict, model_id: str) -> bool:
+        m = models.get(model_id)
+        if m is not None and m.get("forja") and key.get("owner") is not None:
+            owner, published = community_row(models.canon(model_id))
+            if not published and owner != key["owner"]:
+                return False  # IA da Forja: só o dono usa, até publicar na comunidade (chaves do operador veem todas)
         return key["models"] is None or models.canon(model_id) in {models.canon(x) for x in key["models"]}
+
+    def revenue_share() -> float:
+        r = store.q("SELECT v FROM settings WHERE k='community_share'")
+        return float(r[0][0]) if r else DEFAULT_SHARE
 
     def rate_limit(key: dict) -> None:
         now = time.monotonic()
@@ -443,6 +460,11 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         table, wid = key["wallet"]
         store.q(f"UPDATE {table} SET credits_micro = credits_micro - ? WHERE id=?", (cost, wid))
         store.q("INSERT INTO ledger VALUES (?,?,?,?,?)", (time.time(), wid, "usage", -cost, req.model))
+        if m.get("forja") and cost > 0:  # modelo da comunidade: parte da receita vai para o criador
+            owner, _ = community_row(req.model)
+            if owner and owner != key.get("owner") and (share := int(cost * revenue_share())) > 0:
+                store.q("UPDATE users SET credits_micro = credits_micro + ? WHERE id=?", (share, owner))
+                store.q("INSERT INTO ledger VALUES (?,?,?,?,?)", (time.time(), owner, "revenue_share", share, req.model))
         if (pid := blocked(hits)):
             log(403, pt, ct, cost, "policy_blocked_response")
             raise HTTPException(403, {"code": "policy_blocked", "policy": pid, "stage": "response",
@@ -642,6 +664,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         store.q("DELETE FROM policies WHERE id=?", (pid,))
         return {"id": pid, "deleted": True}
 
+    app.state.community = {"row": community_row, "share": revenue_share, "allowed": allowed}
+    app.state.sync_models = sync_forja
     from . import accounts, bench
     bench.mount(app, store=store, require_admin=require_admin, data_dir=data_dir, models=models,
                 sync_models=sync_forja, env=env)
