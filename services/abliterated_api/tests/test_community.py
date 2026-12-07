@@ -56,6 +56,7 @@ def test_claim_private_publish_and_revenue_share(c):
     assert c.post("/account/models/claim", json={"code": CODE}, headers=CSRF).status_code == 409  # já tem dono
     assert c.post("/account/models/ia-cafe/publish", json={"published": True}, headers=CSRF).status_code == 403
     assert c.get("/public/community").json()["models"] == []
+    assert c.get("/public/community/ia-cafe").status_code == 404  # privada não tem página
     c.post("/account/logout", headers=CSRF)
 
     c.post("/account/login", json={"email": "criadora@exemplo.com", "password": PW}, headers=CSRF)
@@ -65,6 +66,9 @@ def test_claim_private_publish_and_revenue_share(c):
     assert pub["published"] and pub["title"] == "Barista"
     com = c.get("/public/community").json()["models"]
     assert [m["title"] for m in com] == ["Barista"] and "creator_earned_usd" not in com[0]
+    page = c.get("/public/community/ia-cafe").json()  # página própria, separada do catálogo da casa
+    assert page["title"] == "Barista" and page["share"] == 0.7 and "creator_earned_usd" not in page
+    assert "ia-cafe" not in [m["id"] for m in c.get("/public/models").json()]
     # cliente usa a IA publicada: paga, e 70% do valor cobrado vira saldo da criadora
     r = call(c, kb)
     assert r.status_code == 200

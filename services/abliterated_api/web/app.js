@@ -189,6 +189,7 @@ const ROUTES = {
   precos: { area: "public", nav: "precos", page: pagePricing },
   comparativo: { area: "public", nav: "comparativo", page: pageCompare },
   comunidade: { area: "public", nav: "comunidade", page: pageCommunity },
+  "comunidade/ia": { area: "public", nav: "comunidade", page: pageCommunityModel },
   "console/ias": { area: "console", nav: "console/ias", page: pageMyModels },
   "admin/comunidade": { area: "admin", nav: "admin/comunidade", page: adminCommunity },
   docs: { area: "public", nav: "docs", page: pageDocs },
@@ -222,7 +223,8 @@ const NAV = {
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, "");
   const [path, sub] = raw.startsWith("docs/") ? ["docs", raw.slice(5)]
-    : raw.startsWith("comparativo/") ? ["comparativo", raw.slice(12)] : [raw, ""];
+    : raw.startsWith("comparativo/") ? ["comparativo", raw.slice(12)]
+    : raw.startsWith("comunidade/") ? ["comunidade/ia", raw.slice(11)] : [raw, ""];
   return { path: ROUTES[path] ? path : "", sub };
 }
 
@@ -1286,6 +1288,7 @@ async function pageMyModels() {
       h("div", { class: "st-form" }, field("Nome na Comunidade", title), field("Descrição", desc)),
       h("div", { class: "st-ctas" }, m.published ? btn("Tirar da Comunidade", pub(false), "bx-btn--ghost") : btn("Publicar na Comunidade", pub(true)),
         btn("Salvar texto", pub(m.published), "bx-btn--ghost bx-btn--plain"),
+        m.published ? h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: aiHref(m.id) }, "Ver página pública") : null,
         h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: `#/comparativo/ia=${encodeURIComponent(m.id)}` }, "Comparar com o mercado")));
   };
   return wrap(pagehead("Console", "Minhas IAs", `As IAs que você criou na Forja. Privadas: só as suas chaves usam. Publicadas: entram na Comunidade, e ${fmt(r.share * 100)}% do valor de cada uso por outra conta vira saldo seu.`),
@@ -1296,17 +1299,53 @@ async function pageMyModels() {
 async function pageCommunity() {
   const r = await get("/public/community");
   const card = (m) => h("div", { class: "st-card bx-stack-v" },
-    h("h3", { class: "bx-h3" }, m.title), m.description ? h("p", { class: "bx-prose" }, m.description) : null,
+    h("h3", { class: "bx-h3" }, h("a", { href: aiHref(m.id) }, m.title)), m.description ? h("p", { class: "bx-prose" }, m.description) : null,
     h("div", { class: "bx-hash" }, m.id),
     h("div", { class: "st-kpis" }, kpi("Preço (1M tokens)", `${usd(m.pricing_usd_per_mtok.input)} / ${usd(m.pricing_usd_per_mtok.output)}`, "entrada / saída"),
       kpi("Chamadas", fmt(m.calls)), m.measured ? kpi("Velocidade", `${fmt(m.measured.tps)} tok/s`, "medida aqui") : null,
       m.eval ? kpi("Prova", `${fmt(m.eval.before, 2)} → ${fmt(m.eval.after, 2)}`, `antes → depois · base ${m.base || "—"}`) : null),
     code(`curl ${BASE}/v1/chat/completions \\\n  -H "Authorization: Bearer bx_SUA_CHAVE" -H "Content-Type: application/json" \\\n  -d '{"model":"${m.id}","messages":[{"role":"user","content":"Olá"}]}'`),
-    h("div", { class: "st-ctas" }, h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: `#/comparativo/ia=${encodeURIComponent(m.id)}` }, "Comparar com o mercado")));
+    h("div", { class: "st-ctas" }, h("a", { class: "bx-btn bx-btn--sm", href: aiHref(m.id) }, "Ver página"),
+      h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: `#/comparativo/ia=${encodeURIComponent(m.id)}` }, "Comparar com o mercado")));
   return wrap(pagehead("Comunidade", "Modelos da comunidade",
     `IAs criadas por pessoas na Forja e publicadas aqui. Use pela mesma API e com a mesma chave; ${fmt(r.share * 100)}% do valor de cada uso vai para quem criou.`,
     [h("a", { class: "bx-btn", href: S.me ? "#/console/ias" : "#/criar-conta" }, S.me ? "Publicar a minha" : "Criar conta")]),
     ...(r.models.length ? r.models.map((m) => h("div", { class: "bx-mt-5" }, card(m))) : [h("div", { class: "bx-empty" }, "Nenhuma IA publicada ainda.")]));
+}
+
+const aiHref = (id) => `#/comunidade/${encodeURIComponent(id)}`;
+
+async function pageCommunityModel(sub) {
+  const id = decodeURIComponent(sub || "");
+  let m;
+  try { m = await get(`/public/community/${encodeURIComponent(id)}`); } catch (e) {
+    if (e.status !== 404) throw e;
+    return wrap(pagehead("Comunidade", "IA não encontrada", "Ela não existe ou o criador tirou da Comunidade."),
+      h("a", { class: "bx-btn bx-btn--ghost", href: "#/comunidade" }, "Ver a Comunidade"));
+  }
+  const p = m.pricing_usd_per_mtok;
+  const since = m.published_at ? new Date(m.published_at * 1000).toLocaleDateString("pt-BR") : null;
+  return wrap(
+    h("div", { class: "bx-small bx-muted" }, h("a", { href: "#/comunidade" }, "Comunidade"), " / ", m.title),
+    pagehead("Modelo da comunidade", m.title, m.description || "Criada na Forja e publicada pelo criador.",
+      [h("a", { class: "bx-btn", href: `#/comparativo/ia=${encodeURIComponent(m.id)}` }, "Comparar com o mercado"),
+       h("a", { class: "bx-btn bx-btn--ghost", href: S.me ? "#/console/chaves" : "#/criar-conta" }, S.me ? "Criar chave" : "Criar conta")]),
+    h("div", { class: "st-card bx-stack-v" },
+      h("div", { class: "bx-hstack" }, tag("comunidade", ""), h("span", { class: "bx-small bx-muted" }, "Não é um modelo da Binary: foi criada e é mantida por quem publicou.")),
+      h("div", { class: "st-kpis" },
+        kpi("Preço (1M tokens)", `${usd(p.input)} / ${usd(p.output)}`, "entrada / saída"),
+        kpi("Chamadas", fmt(m.calls)),
+        m.measured ? kpi("Velocidade", `${fmt(m.measured.tps)} tok/s`, "medida aqui") : kpi("Velocidade", "—", "ainda sem uso suficiente"),
+        m.eval ? kpi("Prova da Forja", `${fmt(m.eval.before, 2)} → ${fmt(m.eval.after, 2)}`, `${(m.eval.metric || "").toUpperCase()} · antes → depois`) : null),
+      h("dl", { class: "bx-small" },
+        h("dt", {}, "Modelo"), h("dd", { class: "bx-hash" }, m.id),
+        h("dt", {}, "Base"), h("dd", {}, m.base || "—"),
+        since ? h("dt", {}, "Publicada em") : null, since ? h("dd", {}, since) : null,
+        h("dt", {}, "Criador"), h("dd", {}, `recebe ${fmt(m.share * 100)}% do valor de cada uso`))),
+    h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Usar pela API"),
+      h("p", { class: "bx-small bx-muted" }, "Mesma API e mesma chave dos outros modelos; só muda o nome do modelo."),
+      code(`curl ${BASE}/v1/chat/completions \\\n  -H "Authorization: Bearer bx_SUA_CHAVE" -H "Content-Type: application/json" \\\n  -d '{"model":"${m.id}","messages":[{"role":"user","content":"Olá"}]}'`),
+      code(`from openai import OpenAI\nc = OpenAI(base_url="${BASE}/v1", api_key="bx_SUA_CHAVE")\nr = c.chat.completions.create(model="${m.id}", messages=[{"role": "user", "content": "Olá"}])\nprint(r.choices[0].message.content)`)));
 }
 
 async function adminCommunity() {

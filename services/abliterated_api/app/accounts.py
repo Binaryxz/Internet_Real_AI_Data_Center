@@ -187,7 +187,8 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
     def public_models():
         return [{"id": mid, "name": m.get("name", mid), "aliases": m.get("aliases", []),
                  "description": m.get("description", ""), "status": m.get("status"),
-                 "pricing_usd_per_mtok": m["price"]} for mid, m in models.items()]
+                 "pricing_usd_per_mtok": m["price"]}
+                for mid, m in models.items() if not m.get("forja")]  # comunidade fica em /public/community
 
     # ------------------------------------------------------------- conta
     @app.post("/account/signup", dependencies=[Depends(csrf)], status_code=201)

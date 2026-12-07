@@ -104,6 +104,16 @@ def mount(app: FastAPI, *, store, models, sync_models, current_user, csrf, requi
                        "ORDER BY published_at DESC")
         return {"share": com["share"](), "models": [card(r[0], r[1:]) for r in rows if r[0] in models]}
 
+    @app.get("/public/community/{mid}")
+    def public_community_model(mid: str):
+        """Página própria de uma IA publicada (separada do catálogo da casa)."""
+        sync_models()
+        r = store.q("SELECT title, description, published, published_at FROM community WHERE model_id=? AND published=1",
+                    (mid,))
+        if not r or mid not in models:
+            raise HTTPException(404, {"code": "model_not_found"})
+        return {"share": com["share"](), **card(mid, r[0])}
+
     # -- operador
     @app.get("/admin/community", dependencies=adm)
     def admin_community():
