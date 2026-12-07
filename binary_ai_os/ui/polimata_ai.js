@@ -36,6 +36,35 @@ function pmaiCode(text) {
   return h("div", { class: "pm-codebox" }, pre, copy);
 }
 
+// Lê o SSE de /os/ai/{pid}/chat/stream e chama onDelta(texto) a cada pedaço. Resolve com o evento "done".
+async function pmAiStream(pid, messages, onDelta) {
+  const r = await fetch(`/os/ai/${pid}/chat/stream`, { method: "POST",
+    headers: { "x-api-key": KEY, "content-type": "application/json" }, body: JSON.stringify({ messages }) });
+  if (!r.ok || !r.body) {
+    let msg = r.statusText;
+    try { const j = await r.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch (_) { /* não-JSON */ }
+    throw new Error(msg);
+  }
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  let buf = "", done = null;
+  for (;;) {
+    const { value, done: fin } = await reader.read();
+    if (fin) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) !== -1) {
+      const frame = buf.slice(0, i); buf = buf.slice(i + 2);
+      const line = frame.split("\n").find((l) => l.startsWith("data:"));
+      if (!line) continue;
+      let ev; try { ev = JSON.parse(line.slice(5).trim()); } catch (_) { continue; }
+      if (ev.type === "delta") onDelta(ev.text);
+      else if (ev.type === "done") done = ev;
+      else if (ev.type === "error") throw new Error(ev.message || "falha no streaming");
+    }
+  }
+  return done || {};
+}
+
 // ------------------------------------------------------------------ Usar
 function pmAiUse(v) {
   const st = v.status;
@@ -52,8 +81,9 @@ function pmAiUse(v) {
   // conversa direta com a IA
   const log = h("div", { class: "pm-aichat", "aria-live": "polite" });
   const draw = () => {
-    log.replaceChildren(...(PMAI.chat.length ? PMAI.chat.map((m) => h("div", { class: `pm-msg pm-msg--${m.role === "user" ? "user" : "polimata"}` },
-      h("div", { class: "pm-msg__who" }, m.role === "user" ? "Você" : `IA${m.via ? ` · ${m.via}` : ""}${m.ms ? ` · ${fmt(m.ms / 1000, 1)} s` : ""}`), m.content,
+    log.replaceChildren(...(PMAI.chat.length ? PMAI.chat.map((m) => h("div", { class: `pm-msg pm-msg--${m.role === "user" ? "user" : "polimata"}${m.streaming ? " pm-msg--stream" : ""}` },
+      h("div", { class: "pm-msg__who" }, m.role === "user" ? "Você" : `IA${m.via ? ` · ${m.via}` : ""}${m.ms ? ` · ${fmt(m.ms / 1000, 1)} s` : ""}`),
+      h("span", { class: "pm-msg__text" }, m.content), m.streaming ? h("span", { class: "pm-cursor", "aria-hidden": "true" }) : null,
       m.tools && m.tools.length ? h("div", { class: "bx-small" }, `ferramentas: ${m.tools.map((t) => `${t.tool}${t.ok ? "" : " (erro)"}`).join(", ")}`) : null))
       : [h("div", { class: "pm-empty" }, "Converse direto com a IA criada. É o mesmo cérebro que responde na API, no WhatsApp, no Telegram, no Slack e no e-mail.")]));
     log.scrollTop = log.scrollHeight;
@@ -71,12 +101,18 @@ function pmAiUse(v) {
     if (!text) return;
     PMAI.chat.push({ role: "user", content: text });
     box.value = ""; send.disabled = true;
-    PMAI.chat.push({ role: "assistant", content: "…" });
+    const slot = { role: "assistant", content: "", streaming: true };
+    PMAI.chat.push(slot);
     draw();
+    const msgs = PMAI.chat.slice(0, -1).slice(-20).map(({ role, content }) => ({ role, content }));
+    let pending = false;
+    const onDelta = (d) => { slot.content += d; if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; draw(); }); } };
     try {
-      const out = await post(`/os/ai/${PMAI.pid}/chat`, { messages: PMAI.chat.slice(0, -1).slice(-20).map(({ role, content }) => ({ role, content })) });
-      PMAI.chat[PMAI.chat.length - 1] = { role: "assistant", content: out.content, via: out.via, ms: out.latency_ms, tools: out.tools_used };
-    } catch (err) { PMAI.chat[PMAI.chat.length - 1] = { role: "assistant", content: `Erro: ${err.message}` }; }
+      const out = await pmAiStream(PMAI.pid, msgs, onDelta);
+      slot.streaming = false; slot.via = out.via; slot.ms = out.latency_ms; slot.tools = out.tools_used;
+      if (typeof out.content === "string" && out.content) slot.content = out.content;
+      if (!slot.content) slot.content = "(sem resposta)";
+    } catch (err) { slot.content = `Erro: ${err.message}`; slot.streaming = false; }
     send.disabled = false; draw(); box.focus();
   });
   const chat = pmaiCard("Conversar com a IA", log, form);

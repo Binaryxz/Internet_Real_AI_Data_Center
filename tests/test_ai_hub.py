@@ -32,6 +32,12 @@ class FakeBrain:
             return "Em Recife faz 30 graus.", 5
         return "Olá! Sou a IA de teste.", 5
 
+    def stream(self, system, prompt, max_tokens=1024):
+        text, _ = self.complete(system, prompt, max_tokens)
+        yield "<think>rascunho interno</think>"  # raciocínio deve sumir no fluxo
+        for word in text.split(" "):
+            yield word + " "
+
 
 @pytest.fixture(scope="module")
 def env(tmp_path_factory):
@@ -213,6 +219,61 @@ def test_tools_are_called_and_internal_urls_refused(env, monkeypatch):
     assert v["tools"][0]["has_secret_headers"] and "segredo-123" not in json.dumps(v)
     c.delete(f"/os/ai/{pid}/tools/clima", headers=H(OPER))
     assert c.get(f"/os/ai/{pid}", headers=H(VIEW)).json()["tools"] == []
+
+
+def sse_events(text):
+    """Extrai os objetos JSON dos quadros `data:` de uma resposta SSE (ignora [DONE])."""
+    out = []
+    for frame in text.split("\n\n"):
+        line = next((ln for ln in frame.split("\n") if ln.startswith("data:")), None)
+        if not line:
+            continue
+        payload = line[5:].strip()
+        if payload and payload != "[DONE]":
+            out.append(json.loads(payload))
+    return out
+
+
+def test_think_filter_streams_without_reasoning():
+    from binary_ai_os.ai_hub import _ThinkFilter
+
+    flt = _ThinkFilter()
+    # tag partida entre pedaços: nada do bloco think pode vazar
+    pieces = ["Oi ", "<thi", "nk>seg", "redo</thi", "nk> tudo", " certo"]
+    out = "".join(flt.feed(p) for p in pieces) + flt.flush()
+    assert out == "Oi  tudo certo" and "think" not in out and "segredo" not in out
+
+
+def test_console_chat_stream_sse(env):
+    c, app, pid, _ = env
+    body = {"messages": [{"role": "user", "content": "oi"}]}
+    r = c.post(f"/os/ai/{pid}/chat/stream", json=body, headers=H(OPER))
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    evs = sse_events(r.text)
+    deltas = [e["text"] for e in evs if e["type"] == "delta"]
+    done = next(e for e in evs if e["type"] == "done")
+    assert len(deltas) > 1  # chegou em pedaços, não de uma vez
+    full = "".join(deltas)
+    assert "Olá! Sou a IA de teste." in full and "think" not in full and "rascunho" not in full
+    assert done["content"].strip() == full.strip() and "latency_ms" in done
+    assert c.post(f"/os/ai/{pid}/chat/stream", json=body, headers=H(VIEW)).status_code == 403
+
+
+def test_public_completions_stream(env):
+    c, app, pid, _ = env
+    k = c.post(f"/os/ai/{pid}/keys", json={"name": "stream"}, headers=H(OPER)).json()
+    auth = {"authorization": f"Bearer {k['key']}"}
+    body = {"messages": [{"role": "user", "content": "oi"}], "stream": True}
+    r = c.post(f"/ai/{pid}/v1/chat/completions", json=body, headers=auth)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    assert r.text.rstrip().endswith("data: [DONE]")
+    evs = sse_events(r.text)
+    assert all(e["object"] == "chat.completion.chunk" for e in evs)
+    content = "".join((e["choices"][0]["delta"].get("content") or "") for e in evs)
+    assert "Olá! Sou a IA de teste." in content and "think" not in content
+    assert evs[-1]["choices"][0]["finish_reason"] == "stop"
+    # sem chave continua barrado
+    assert c.post(f"/ai/{pid}/v1/chat/completions", json=body).status_code == 401
 
 
 def test_parse_tool_call_and_chat_route(env, monkeypatch):

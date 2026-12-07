@@ -11,10 +11,11 @@ proveniência `brain_output` e o modelo que respondeu; não entram em treino.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -51,6 +52,32 @@ def chat(base_url: str, model: str, system: str, prompt: str, max_tokens: int, a
     return data["choices"][0]["message"]["content"], int(usage.get("total_tokens", 0))
 
 
+def stream_chat(base_url: str, model: str, system: str, prompt: str, max_tokens: int, api_key: str | None,
+                timeout: float, no_think: bool = False) -> Iterator[str]:
+    """Igual a chat(), mas com stream=true: gera os deltas de texto conforme chegam do provedor."""
+    headers = {"authorization": f"Bearer {api_key}"} if api_key else {}
+    body = {"model": model, "max_tokens": max_tokens, "stream": True,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
+    if no_think:
+        body.update(enable_thinking=False, chat_template_kwargs={"enable_thinking": False})
+    with httpx.stream("POST", f"{base_url.rstrip('/')}/chat/completions", headers=headers, json=body,
+                      timeout=timeout) as r:
+        r.raise_for_status()
+        for line in r.iter_lines():
+            if not line or not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if payload == "[DONE]":
+                break
+            try:
+                data = json.loads(payload)
+            except ValueError:
+                continue
+            delta = ((data.get("choices") or [{}])[0].get("delta") or {}).get("content")
+            if delta:
+                yield delta
+
+
 @dataclass
 class GatewayBrain:
     """Um gateway OpenAI-compatível fixo (BAIOS_BRAIN_URL). `base_url` sem o /v1."""
@@ -70,6 +97,11 @@ class GatewayBrain:
                    self.timeout, post=httpx.post)
         self.last_model = self.model
         return out
+
+    def stream(self, system: str, prompt: str, max_tokens: int = 1024) -> Iterator[str]:
+        self.last_model = self.model
+        yield from stream_chat(f"{self.base_url.rstrip('/')}/v1", self.model, system, prompt, max_tokens,
+                               self.api_key, self.timeout)
 
 
 def k3c_complete(env: Mapping[str, str], system: str, prompt: str, max_tokens: int,
@@ -139,6 +171,45 @@ class RouterBrain:
             self.attempts.append({"model": m.id, "ok": True})
             self.last_model = m.id
             return out
+        raise BrainUnavailable(f"nenhum modelo respondeu para {self.role}: {self.attempts or 'nada configurado'}")
+
+    def stream(self, system: str, prompt: str, max_tokens: int = 1024) -> Iterator[str]:
+        """Transmite o primeiro modelo da cadeia que conectar. k3c não transmite: entrega o texto inteiro.
+
+        Só cai para o próximo modelo enquanto nada foi emitido; uma queda no meio do fluxo encerra.
+        """
+        self.attempts = []
+        for m in self.chain:
+            ep = self.catalog.endpoints[m.endpoint]
+            if ep.kind == "k3c":
+                try:
+                    text, _ = k3c_complete(self.env, system, prompt, max_tokens)
+                except (ValueError, OSError, subprocess.SubprocessError) as e:
+                    self.attempts.append({"model": m.id, "ok": False, "error": type(e).__name__})
+                    continue
+                self.attempts.append({"model": m.id, "ok": True})
+                self.last_model = m.id
+                if text:
+                    yield text
+                return
+            local = m.endpoint == "ollama"
+            timeout = float(self.env.get("BAIOS_LOCAL_TIMEOUT", "600")) if local else self.timeout
+            gen = stream_chat(ep.url(self.env), m.model, system, prompt, max_tokens, ep.key(self.env),
+                              timeout, no_think=local)
+            try:
+                first = next(gen)
+            except StopIteration:
+                self.attempts.append({"model": m.id, "ok": True})
+                self.last_model = m.id
+                return
+            except (httpx.HTTPError, KeyError, IndexError, ValueError, OSError) as e:
+                self.attempts.append({"model": m.id, "ok": False, "error": type(e).__name__})
+                continue
+            self.attempts.append({"model": m.id, "ok": True})
+            self.last_model = m.id
+            yield first
+            yield from gen
+            return
         raise BrainUnavailable(f"nenhum modelo respondeu para {self.role}: {self.attempts or 'nada configurado'}")
 
 
