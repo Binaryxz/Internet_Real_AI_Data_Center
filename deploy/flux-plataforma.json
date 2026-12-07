@@ -7,7 +7,7 @@
     {
       "name": "os",
       "description": "Binary AI OS: console de operacao e fabrica",
-      "repotag": "ghcr.io/binaryxz/binary-ai-os@sha256:703bfe789134e0473471fe34bfac013e962b951d2f501fce70cdc607a3f5d140",
+      "repotag": "ghcr.io/binaryxz/binary-ai-os@sha256:b3a45ab1e34c110d203233c7266c0668c15fa32adfbd97a38f94e5a73577adab",
       "ports": [38800],
       "containerPorts": [8800],
       "domains": [""],
