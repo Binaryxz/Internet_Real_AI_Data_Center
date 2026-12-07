@@ -1,0 +1,229 @@
+# Passagem de bastão: Binary AI OS
+
+Leia isto primeiro. É o estado do projeto, como ele roda, onde fica cada credencial e o histórico
+das decisões, para qualquer pessoa ou IA continuar de onde parou.
+
+> **Credenciais não ficam neste repositório.** Ele é **público** no GitHub: tudo que for commitado
+> aqui pode ser lido por qualquer pessoa e fica no histórico para sempre. Este documento diz
+> **qual** é cada credencial, **onde** ela está guardada e **como trocar**. Os valores ficam com o dono
+> (gerenciador de senhas) ou no volume do servidor. Veja a [seção 5](#5-credenciais-onde-está-cada-uma).
+
+Atualizado em 2026-12-07.
+
+---
+
+## 1. O que é
+
+**Binary AI OS** é uma plataforma em português para criar e operar IAs próprias. Tem três produtos:
+
+| Produto | O que faz | Onde fica |
+|---|---|---|
+| **Polímata** | "IA que cria IAs". Você descreve a ideia, um time de agentes (polimata, llm_engineer, mlops, qa_safety) especifica, constrói, testa, prova e publica. Toda passagem de etapa exige evidências assinadas; ir ao ar exige aprovação humana. | `binary_ai_os/` (API em `/os/*`, telas em `/ui/*`) |
+| **Forja** | Destila e treina (LoRA em CPU) um modelo próprio para cada IA, a partir de exemplos e dos dados que o dono envia. Gera GGUF e registra no motor. | `binary_ai_os/forja_cpu.py` |
+| **Abliterated API** | API compatível com OpenAI/Anthropic de modelos obliterados, com site, contas (só número, sem e-mail), pagamentos (cartão, Bitcoin, Monero), comparativo com dados da Artificial Analysis e comunidade com receita para quem publica IA. | `services/abliterated_api/` (site em `/abliterated`, API em `/v1/*`) |
+
+Tudo roda num servidor só: **https://binaryplat.app.runonflux.io**
+
+## 2. Mapa do repositório
+
+```
+binary_ai_os/            núcleo do OS
+  api.py                 FastAPI: ideias, pipelines, aprovações, chaves do console, mensagens do chat
+  polimata.py            orquestrador (estados, portões de evidência, aprovações, kill switch)
+  factory.py             time de agentes: spec → plano → build → testes → evals → canário → no ar
+  assistant.py           responde perguntas no chat sem parar o fluxo (intenção pergunta × ajuste)
+  ai_hub.py              a IA criada: chaves aik_, conversa (modelo da Forja → app → cérebro), status, religar app
+  ai_routes.py           rotas /os/ai/* (console) e /ai/<id>/*, /hooks/<id>/* (públicas)
+  ai_data.py             dados em massa com peso (jsonl/json/csv/txt/md, até 500 MB)
+  ai_channels.py         Telegram, WhatsApp Cloud, Slack, e-mail (IMAP/SMTP), webhook; ferramentas HTTP
+  forja_cpu.py           Forja em CPU
+  brain.py, models.py    cérebro dos agentes e catálogo de modelos
+  ui/                    console (index.html, app.js, polimata*.js, ia.js, ai_docs.html, css)
+services/abliterated_api/  Abliterated API (app/, web/, tests/)
+blueprints/              templates dos apps que o Polímata constrói (llm_gateway, ai_observability, …)
+deploy/orbit/            como o servidor roda (combined.py, start.sh, install.sh, motor.py, models.json)
+deploy/flux-*.json       specs antigas do Flux com imagens (legado; o servidor atual é Orbit)
+docs/os/adr/             decisões de arquitetura (0001…0007)
+docs/os/checkpoints/     checkpoints das fases
+tests/                   testes do OS
+```
+
+## 3. Rodar local e testar
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]" -r services/abliterated_api/requirements.txt
+```
+
+```bash
+.venv/bin/python -m pytest -q                                     # OS (~5 min)
+```
+
+```bash
+cd services/abliterated_api && ../../.venv/bin/python -m pytest -q   # Abliterated
+```
+
+Subir o OS local (chaves só de teste, nunca as de produção):
+
+```bash
+BAIOS_DATA_DIR=/tmp/baios BAIOS_PORT=8899 \
+BAIOS_API_KEYS="op1:operator:oper-key-0123456789,op2:operator:oper2-key-012345678" \
+.venv/bin/python -c "from binary_ai_os.api import main; main()"
+```
+
+Abra http://127.0.0.1:8899, entre com `oper-key-0123456789`. Aprovações exigem uma segunda pessoa
+(`oper2-key-012345678`): quem pede não aprova.
+
+`tests/test_live.py::test_live_session_from_idea_to_approval` às vezes falha sozinho (é instável); rode de novo antes de investigar.
+
+## 4. Deploy (como o servidor está no ar)
+
+- **Plataforma:** Flux, produto **Orbit**, app **`binaryplat`** (1 instância, 12 CPU, 48 GB RAM, 100 GB disco).
+- **Como atualiza:** o Orbit puxa o branch **`deploy`** deste repositório a cada 300 s. Quando muda, ele
+  roda `bash deploy/orbit/install.sh` e depois `bash deploy/orbit/start.sh`. Leva uns 3 a 5 minutos.
+- **Publicar** = levar o commit para o branch `deploy`:
+  ```bash
+  git push origin claude/sleepy-hopper-31yodm:deploy
+  ```
+- **Branch de trabalho:** `claude/sleepy-hopper-31yodm` (é o default do repositório hoje).
+- **Uma porta só** (`deploy/orbit/combined.py`): `/`, `/os/*`, `/ui/*`, `/ai/*`, `/hooks/*` vão para o OS;
+  o resto (`/v1`, `/abliterated`, `/static`, `/account`, `/admin`, `/public`…) vai para o Abliterated.
+- **Modelos:** `deploy/orbit/motor.py` em `127.0.0.1:11434` serve os modelos próprios (colibri/llama.cpp);
+  o Ollama fica atrás em `127.0.0.1:11435` como reserva. Nada disso tem porta pública.
+- **Conferir que está no ar com a versão certa:** compare o hash de um arquivo de tela publicado com o do commit:
+  ```bash
+  curl -s https://binaryplat.app.runonflux.io/ui/polimata.js | sha256sum
+  ```
+  ```bash
+  git show origin/deploy:binary_ai_os/ui/polimata.js | sha256sum
+  ```
+
+### Variáveis do app no Orbit (sem segredos em claro)
+
+| Variável | Valor / significado |
+|---|---|
+| `GIT_REPO_URL`, `GIT_BRANCH` | este repo, `deploy` |
+| `POLLING_INTERVAL` | `300` |
+| `RUN_COMMAND`, `INSTALL_COMMAND` | `bash deploy/orbit/start.sh`, `bash deploy/orbit/install.sh` |
+| `BAIOS_API_KEYS` | chave admin do console **só como hash**: `operador:admin:sha256:<hex>` |
+| `ABLIT_ADMIN_KEY_SHA256` | hash da chave admin do Abliterated |
+| `ABLIT_COOKIE_SECURE=1`, `ABLIT_SIGNUP_OPEN=0` | cookies seguros; cadastro fechado |
+| `ABLIT_DATA_DIR`, `BX_DATA` | `/appdata` (volume persistente) |
+| `BX_MODELS`, `BX_PULL`, `OLLAMA_MAX_LOADED_MODELS` | modelos a baixar no motor |
+| `BAIOS_SANDBOX_ALLOW_NO_NETNS=1` | o nó não permite namespace de rede; o sandbox roda sem ele, com liberação explícita |
+
+> **Atenção:** `update_app` do Flux **substitui a lista inteira** de variáveis. Leia a lista atual
+> (`get_app`), altere e mande **todas** de volta. Nunca coloque um segredo em claro: a spec do Flux é pública.
+
+### Volume `/appdata` (o que se perde se apagar)
+
+```
+/appdata/os/                      dados do OS (BAIOS_DATA_DIR)
+  console_keys.json               chaves do console criadas pelo admin (só hash, 0600)
+  ai/<id da IA>/                  cfg, chaves aik_ (hash), secrets.json (0600), datasets, memory/
+  live_deployments.json           qual versão de cada IA está no ar (volta depois de reiniciar)
+  queued_changes.json             ajustes pedidos no meio de um ciclo
+  forja/registry.json             modelos próprios treinados
+  keys/                           chaves de assinatura dos agentes (evidências)
+/appdata/api/                     Abliterated
+  ablit.db                        contas, chaves, faturas, configurações de pagamento e da Artificial Analysis
+  account_pepper                  segredo das contas (perder = ninguém mais entra)
+/appdata/ollama, models.log …     modelos e logs
+```
+
+## 5. Credenciais: onde está cada uma
+
+Nenhum valor abaixo está no git. Quem tem os valores é o dono do projeto.
+
+| Credencial | Para que serve | Onde está guardada | Como trocar |
+|---|---|---|---|
+| Chave admin do console OS ("operador") | entrar no console como admin, criar chaves | valor: com o dono. Servidor: só o hash em `BAIOS_API_KEYS` (Orbit) | gerar uma nova (`python -c "import secrets;print(secrets.token_urlsafe(32))"`), pôr o sha256 em `BAIOS_API_KEYS` com `update_app` (lista inteira) |
+| Chaves do console `bxo_…` | operadores e integrações usando o Polímata | valor: com quem recebeu. Servidor: hash em `/appdata/os/console_keys.json` | admin: `POST /os/keys` cria, `POST /os/keys/<id>/revoke` revoga |
+| Chaves das IAs `aik_…` | chamar uma IA criada (`/ai/<id>/v1/chat/completions`) | valor: com quem recebeu. Servidor: hash em `/appdata/os/ai/<id>/` | aba **Usar e API** da IA, ou página `#/ia/<id>` |
+| Chave admin do Abliterated | painel do operador do Abliterated | valor: com o dono. Servidor: `ABLIT_ADMIN_KEY_SHA256` | mesmo processo do admin do OS |
+| Pagamentos (Stripe, Bitcoin, Monero, wallet RPC) | receber pagamentos | digitadas no painel `#/admin/pagamentos` do Abliterated → `ablit.db` | pelo painel; a API nunca devolve o valor |
+| Chave da Artificial Analysis | dados do comparativo | painel do admin do Abliterated → `ablit.db` | pelo painel. Atribuição à Artificial Analysis é obrigatória nas telas |
+| Tokens dos canais (Telegram, WhatsApp, Slack, e-mail) e cabeçalhos das ferramentas | a IA falar nos canais e chamar APIs | `/appdata/os/ai/<id>/secrets.json` (0600) | aba **Integrações** da IA |
+| `account_pepper` | hash dos números de conta | `/appdata/api/account_pepper`, gerado sozinho | **não trocar** (invalida todas as contas) |
+| Conta Flux / Orbit (dono do app `binaryplat`) | gerenciar e renovar o servidor | com o dono (login no Flux/Orbit) | pelo painel do Flux |
+| Par de chaves Flux gerado para pagar apps (`flux_generate_keys`) | pagar deploys no Flux | com o dono | gerar outro par e financiar só o necessário |
+| GitHub | push e imagens no ghcr.io | conta do dono / GitHub App do Claude | configurações do GitHub |
+
+**Para uma IA nova ter acesso** sem pôr nada no git:
+- Em sessões do Claude Code na nuvem: o dono salva a chave como **segredo do ambiente** (Settings → ambiente → network secrets), e o proxy injeta nas chamadas ao host.
+- Em outra ferramenta: variável de ambiente local ou gerenciador de senhas, nunca commitado.
+- Se uma chave vazar: revogue (tabela acima) e gere outra.
+
+## 6. Regras de trabalho (valem para qualquer IA)
+
+1. Commitar e dar push só nos branches `claude/sleepy-hopper-31yodm` e `deploy`.
+2. Nunca colocar segredo em claro no git, em variáveis do Flux ou em specs: só hash sha256.
+3. Nunca pedir a chave da carteira principal do dono. Para pagar o Flux, gere um par dedicado e peça só o valor necessário.
+4. Antes de gastar dinheiro: cotar em US$ e esperar o dono concordar.
+5. Aprovações humanas (ir ao ar, estender orçamento) são decisão do dono. Uma IA nunca aprova no lugar dele.
+6. Segredos de pagamento e de canais são digitados pelo dono nos painéis, nunca no chat, e a API nunca os devolve.
+7. Não usar o e-mail do dono em serviços externos sem autorização.
+8. Mensagens de commit em português, curtas, dizendo o que mudou para quem usa.
+9. Telas: tudo em PT-BR; Enter envia, Shift+Enter quebra linha.
+10. Depois de publicar, conferir no ar (seção 4) antes de dizer que está pronto.
+
+## 7. Histórico
+
+### Fases
+
+| Data | Fase | O que entrou |
+|---|---|---|
+| 2026-12-05 | Fase 1 | núcleo: orquestrador (CAIO, depois renomeado Polímata), evidências assinadas, API, painel |
+| 2026-12-05 | Fase 2 | design system, console, fábrica de agentes, 3 apps MVP (llm_gateway, ai_observability, conversational_analytics), canário e rollback |
+| 2026-12-05 | Fase 3 | catálogo de modelos, Binary Abliterated API, MCP por agente, imagens no ghcr.io |
+| 2026-12-06 | Servidor | Orbit: OS + Abliterated + modelos num container só, numa porta; AI OS na raiz, Abliterated em `/abliterated` |
+| 2026-12-06 | Polímata ao vivo | construir conversando, vendo o time e o app; IAs 100% próprias |
+| 2026-12-06 | Motor e Forja | colibri no nó; Forja destilada em CPU (LoRA → GGUF) |
+| 2026-12-06 | Abliterated | conta só com número; cartão, Bitcoin e Monero; raciocínio desligado por padrão |
+| 2026-12-07 | Polímata | ciclo contínuo até o ar; modelos com nome real e "Binary" no meio |
+| 2026-12-07 | Comparativo e comunidade | dados da Artificial Analysis; comunidade com receita; página própria por IA publicada |
+| 2026-12-07 | Hub da IA | chat que não interrompe o time; iteração que não perde arquivos; chaves `aik_`, API compatível com OpenAI, docs REST públicas com status; dados com peso; Telegram, WhatsApp, Slack, e-mail, webhook, ferramentas |
+| 2026-12-07 | Console | Enter envia; navegador sempre pega a versão nova (`Cache-Control: no-cache`); admin cria e revoga chaves `bxo_` |
+| 2026-12-07 | Página da IA no ar | `#/ia/<id>`: entregáveis, status, endpoints, documentação, chaves, conversa com a IA, conversa para melhorar, canais, dados; botão **Religar app**; versões publicadas antes do registro voltam sozinhas depois de reiniciar |
+
+A lista completa está em `git log --reverse --oneline`.
+
+### Decisões que não são óbvias
+
+- **Iteração herda o blueprint e copia os arquivos** da versão anterior. Antes ela reclassificava a ideia
+  junto com o pedido de ajuste e recomeçava do template, e os arquivos "sumiam".
+- **Pergunta × ajuste no chat:** pergunta é respondida na hora com o contexto real (etapa, arquivos, deploy);
+  ajuste no meio de um ciclo vai para a fila e vira iteração quando o ciclo termina.
+- **Conversa com a IA criada**, em ordem: modelo próprio da Forja → endpoint de texto do app (detectado pelo
+  openapi) → cérebro do OS com a persona da ideia. Ferramentas: protocolo `{"tool","args"}`, até 4 passos,
+  e bloqueio de endereços internos (proteção contra SSRF).
+- **Documentação pública de cada IA** só existe se o dono ligar (`docs_public`).
+- **O `<id>` público de uma IA é o da primeira versão** (raiz da cadeia de iterações). Uma iteração responde 404
+  com "use o identificador da IA (primeira versão)".
+- Quem pede uma ação irreversível não pode aprová-la (são duas chaves diferentes).
+
+## 8. Estado atual e pendências
+
+No ar: tudo da seção 7.
+
+Esperando o dono:
+- **Kimi K3 obliterado** (via kimi-k3-in-c): precisa de servidor dedicado, cerca de US$ 700/mês + US$ 350 de instalação. Nada contratado.
+- **Modelo de 35B** (`qwen3.6-binary-35b-a3b`) provavelmente responde 503 por falta de RAM. Decidir: tirar, trocar ou servidor maior.
+- **Chaves do Stripe** no painel `#/admin/pagamentos`.
+- **IA "monitorar dados públicos"** (`pl_dc482ea46330`, versão no ar `pl_699c0e8194e0`): o app estava "fora do ar"
+  depois de reiniciar. A partir da versão com o botão **Religar app** ele volta sozinho ou pelo botão.
+
+A fazer:
+- Testar o **Religar app** no servidor com a IA acima.
+- Tela no console para criar e revogar chaves `bxo_` (hoje só pela API).
+- Ciclo completo do Polímata no servidor até o ar com uma ideia nova, de ponta a ponta.
+
+## 9. Passo a passo para quem chega agora
+
+1. Clone e leia este arquivo, o `README.md` e `docs/os/adr/`.
+2. Rode os testes (seção 3). Precisam passar antes de qualquer mudança.
+3. Peça ao dono as credenciais de que vai precisar (seção 5). Ele passa pelo canal seguro dele, não pelo git.
+4. Confira o que está no ar (seção 4) e o que está pendente (seção 8).
+5. Trabalhe no branch `claude/sleepy-hopper-31yodm`: commit, rode os testes, push.
+6. Para publicar: push para `deploy`, espere 3 a 5 minutos e confira no ar.
+7. Ao terminar uma etapa grande, atualize as seções 7 e 8 deste arquivo no mesmo commit.

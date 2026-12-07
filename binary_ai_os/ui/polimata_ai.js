@@ -2,7 +2,7 @@
 // Polímata · a IA criada: usar (conversa, status, API e docs), dados de treino com peso e integrações.
 // Segredos só são enviados; a API nunca devolve, a tela mostra "configurado".
 
-var PMAI = { shown: null, v: null, chat: [], newKey: null, hook: {} };
+var PMAI = { shown: null, v: null, chat: [], newKey: null, hook: {}, pid: null, reload: null };
 
 const pmaiState = (t) => ({ "operacional": "ok", "registrado": "ok", "sem versão no ar": "", "degradado": "warn", "fora do ar": "bad", "com erro": "bad", "sem modelo": "bad" })[t] ?? "";
 const pmaiTag = (t) => h("span", { class: `bx-tag pm-st pm-st--${pmaiState(t) || "idle"}` }, t);
@@ -10,6 +10,8 @@ const pmaiTag = (t) => h("span", { class: `bx-tag pm-st pm-st--${pmaiState(t) ||
 async function pmAiShow(tab) {
   const pane = PM.refs[tab];
   PMAI.shown = `${PM.pid}:${tab}`;
+  PMAI.pid = PM.pid;
+  PMAI.reload = () => { PMAI.shown = null; pmAiShow(PM.tab); };
   pane.replaceChildren(h("div", { class: "pm-empty" }, "carregando…"));
   try {
     PMAI.v = await api(`/os/ai/${PM.pid}`);
@@ -21,7 +23,7 @@ async function pmAiShow(tab) {
   const render = { usar: pmAiUse, dados: pmAiData, canais: pmAiChannels }[tab];
   pane.replaceChildren(...render(PMAI.v));
 }
-const pmAiReload = () => { PMAI.shown = null; pmAiShow(PM.tab); };
+const pmAiReload = () => PMAI.reload && PMAI.reload();
 
 function pmaiCard(title, ...kids) {
   return h("div", { class: "pm-card" }, title ? h("h3", { class: "pm-card__h" }, title) : null, ...kids);
@@ -72,7 +74,7 @@ function pmAiUse(v) {
     PMAI.chat.push({ role: "assistant", content: "…" });
     draw();
     try {
-      const out = await post(`/os/ai/${PM.pid}/chat`, { messages: PMAI.chat.slice(0, -1).slice(-20).map(({ role, content }) => ({ role, content })) });
+      const out = await post(`/os/ai/${PMAI.pid}/chat`, { messages: PMAI.chat.slice(0, -1).slice(-20).map(({ role, content }) => ({ role, content })) });
       PMAI.chat[PMAI.chat.length - 1] = { role: "assistant", content: out.content, via: out.via, ms: out.latency_ms, tools: out.tools_used };
     } catch (err) { PMAI.chat[PMAI.chat.length - 1] = { role: "assistant", content: `Erro: ${err.message}` }; }
     send.disabled = false; draw(); box.focus();
@@ -85,20 +87,20 @@ function pmAiUse(v) {
   keyForm.append(keyName, h("button", { class: "bx-btn bx-btn--sm", type: "submit" }, "Criar chave"));
   keyForm.addEventListener("submit", async (e) => {
     e.preventDefault();
-    try { PMAI.newKey = await post(`/os/ai/${PM.pid}/keys`, { name: keyName.value.trim() || "chave" }); pmAiReload(); }
+    try { PMAI.newKey = await post(`/os/ai/${PMAI.pid}/keys`, { name: keyName.value.trim() || "chave" }); pmAiReload(); }
     catch (err) { toast(err.message, true); }
   });
   const keyList = v.keys.length ? h("div", { class: "pm-rows" }, v.keys.map((k) => h("div", { class: "pm-row" },
     h("b", {}, k.name), h("code", {}, `${k.prefix}…`), h("span", { class: "bx-small bx-muted" }, new Date(k.created_at * 1000).toLocaleDateString("pt-BR")),
     k.active ? h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost", type: "button", onclick: async () => {
       if (!confirm(`Revogar a chave "${k.name}"? Quem usa para de funcionar na hora.`)) return;
-      try { await post(`/os/ai/${PM.pid}/keys/${k.id}/revoke`, {}); pmAiReload(); } catch (err) { toast(err.message, true); }
+      try { await post(`/os/ai/${PMAI.pid}/keys/${k.id}/revoke`, {}); pmAiReload(); } catch (err) { toast(err.message, true); }
     } }, "revogar") : h("span", { class: "bx-tag" }, "revogada")))) : h("p", { class: "bx-small bx-muted" }, "Nenhuma chave ainda.");
   const fresh = PMAI.newKey ? h("div", { class: "pm-claim" }, h("div", { class: "bx-eyebrow" }, "Chave nova · aparece só agora"),
     h("code", { class: "pm-claim__code" }, PMAI.newKey.key), h("p", { class: "bx-small bx-muted" }, "Guarde num cofre. Ela não aparece de novo; se perder, revogue e crie outra.")) : null;
   const key = PMAI.newKey ? PMAI.newKey.key : "aik_SUA_CHAVE";
   const docsToggle = h("button", { class: `bx-btn bx-btn--sm ${v.docs_public ? "bx-btn--ghost" : ""}`, type: "button", onclick: async () => {
-    try { await post(`/os/ai/${PM.pid}/docs`, { public: !v.docs_public }); pmAiReload(); } catch (err) { toast(err.message, true); }
+    try { await post(`/os/ai/${PMAI.pid}/docs`, { public: !v.docs_public }); pmAiReload(); } catch (err) { toast(err.message, true); }
   } }, v.docs_public ? "Despublicar documentação" : "Publicar documentação e status");
   const api_ = pmaiCard("API REST",
     h("p", { class: "bx-small bx-muted" }, "Endpoint de conversa compatível com OpenAI (troque só a base_url) e os endpoints do próprio app, todos com a chave da IA."),
@@ -132,7 +134,7 @@ function pmAiData(v) {
       status.textContent = `enviando ${i + 1}/${files.files.length}: ${f.name}`;
       const fd = new FormData();
       fd.append("file", f); fd.append("weight", weight.value || "1");
-      try { await api(`/os/ai/${PM.pid}/datasets`, { method: "POST", body: fd }); ok++; }
+      try { await api(`/os/ai/${PMAI.pid}/datasets`, { method: "POST", body: fd }); ok++; }
       catch (err) { toast(`${f.name}: ${err.message}`, true); }
     }
     toast(`${ok} arquivo(s) adicionados.`);
@@ -141,26 +143,30 @@ function pmAiData(v) {
   const rows = v.datasets.map((d) => {
     const w = h("input", { class: "bx-input pm-wsm", type: "number", min: "0", max: "10", step: "0.1", value: String(d.weight), "aria-label": `peso de ${d.name}` });
     w.addEventListener("change", async () => {
-      try { await api(`/os/ai/${PM.pid}/datasets/${d.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ weight: +w.value }) }); toast("Peso salvo."); pmAiReload(); }
+      try { await api(`/os/ai/${PMAI.pid}/datasets/${d.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ weight: +w.value }) }); toast("Peso salvo."); pmAiReload(); }
       catch (err) { toast(err.message, true); }
     });
     const on = h("input", { type: "checkbox", checked: d.enabled, "aria-label": `usar ${d.name}` });
     on.addEventListener("change", async () => {
-      try { await api(`/os/ai/${PM.pid}/datasets/${d.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: on.checked }) }); pmAiReload(); }
+      try { await api(`/os/ai/${PMAI.pid}/datasets/${d.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: on.checked }) }); pmAiReload(); }
       catch (err) { toast(err.message, true); }
     });
     return h("tr", {}, h("td", {}, on), h("td", {}, h("b", {}, d.name), h("div", { class: "bx-small bx-muted" }, `${d.format} · ${fmt(d.bytes / 1024, 0)} KB · sha256 ${d.sha256.slice(0, 10)}…`)),
       h("td", { class: "pm-num" }, fmt(d.pairs)), h("td", { class: "pm-num" }, fmt(d.chunks)), h("td", {}, w),
       h("td", {}, h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost", type: "button", onclick: async () => {
         if (!confirm(`Remover ${d.name}?`)) return;
-        try { await api(`/os/ai/${PM.pid}/datasets/${d.id}`, { method: "DELETE" }); pmAiReload(); } catch (err) { toast(err.message, true); }
+        try { await api(`/os/ai/${PMAI.pid}/datasets/${d.id}`, { method: "DELETE" }); pmAiReload(); } catch (err) { toast(err.message, true); }
       } }, "remover")));
   });
   const table = v.datasets.length ? h("table", { class: "pm-table" }, h("thead", {}, h("tr", {}, h("th", {}, "usar"), h("th", {}, "arquivo"), h("th", { class: "pm-num" }, "pares"), h("th", { class: "pm-num" }, "trechos"), h("th", {}, "peso"), h("th", {}, ""))), h("tbody", {}, rows))
     : h("p", { class: "bx-small bx-muted" }, "Nenhum arquivo ainda.");
   const train = h("button", { class: "bx-btn bx-btn--sm", type: "button", disabled: !s.files, onclick: async () => {
     train.disabled = true;
-    try { await post("/os/forja/jobs", { pipeline_id: PM.pid, n: Math.min(400, Math.max(24, s.weighted_pairs)) }); PM.tab = "forja"; pmTabs(); }
+    try {
+      await post("/os/forja/jobs", { pipeline_id: PMAI.pid, n: Math.min(400, Math.max(24, s.weighted_pairs)) });
+      if (PM.refs && PM.pid === PMAI.pid) { PM.tab = "forja"; pmTabs(); }
+      else { toast("Forja começou. Acompanhe na sessão ao vivo."); location.hash = `#/polimata/${PMAI.pid}`; }
+    }
     catch (err) { toast(err.message, true); train.disabled = false; }
   } }, "Ensinar a IA com estes dados (Forja)");
   return [
@@ -203,7 +209,7 @@ function pmAiChannels(v) {
       const config = {};
       for (const [k, el] of Object.entries(inputs)) if (el.value.trim()) config[k] = el.value.trim();
       try {
-        const r = await api(`/os/ai/${PM.pid}/integrations/${ch}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled, config }) });
+        const r = await api(`/os/ai/${PMAI.pid}/integrations/${ch}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled, config }) });
         PMAI.hook[ch] = r;
         if (r.setup && !r.setup.ok) toast(`Telegram recusou o webhook: ${r.setup.detail || "?"}`, true);
         else toast(enabled ? `${c.label} ligado.` : "Salvo.");
@@ -222,7 +228,7 @@ function pmAiChannels(v) {
       pmaiCode(`curl -X POST ${url} -H "X-Hook-Secret: ${PMAI.hook.webhook.hook_secret}" \\\n  -H "Content-Type: application/json" -d '{"text":"Olá","session":"cliente-1"}'`)));
     const test = h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost", type: "button", onclick: async () => {
       test.disabled = true;
-      try { const r = await post(`/os/ai/${PM.pid}/integrations/${ch}/test`, {}); toast(`${r.ok ? "Funcionando" : "Falhou"}: ${r.detail || ""}`, !r.ok); }
+      try { const r = await post(`/os/ai/${PMAI.pid}/integrations/${ch}/test`, {}); toast(`${r.ok ? "Funcionando" : "Falhou"}: ${r.detail || ""}`, !r.ok); }
       catch (err) { toast(err.message, true); }
       test.disabled = false;
     } }, "testar conexão");
@@ -239,7 +245,7 @@ function pmAiChannels(v) {
         c.enabled || Object.values(c.secrets).some(Boolean) ? test : null,
         Object.values(c.secrets).some(Boolean) || c.enabled ? h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost bx-btn--plain", type: "button", onclick: async () => {
           if (!confirm(`Remover ${c.label} e apagar os tokens salvos?`)) return;
-          try { await api(`/os/ai/${PM.pid}/integrations/${ch}`, { method: "DELETE" }); delete PMAI.hook[ch]; pmAiReload(); } catch (err) { toast(err.message, true); }
+          try { await api(`/os/ai/${PMAI.pid}/integrations/${ch}`, { method: "DELETE" }); delete PMAI.hook[ch]; pmAiReload(); } catch (err) { toast(err.message, true); }
         } }, "remover") : null)));
   }
   out.push(pmAiTools(v));
@@ -264,7 +270,7 @@ function pmAiTools(v) {
     try { a = args.value.trim() ? JSON.parse(args.value) : {}; hs = headers.value.trim() ? JSON.parse(headers.value) : null; }
     catch (_) { toast("Argumentos e cabeçalhos precisam ser JSON.", true); return; }
     try {
-      await api(`/os/ai/${PM.pid}/tools/${encodeURIComponent(name.value.trim())}`, { method: "PUT", headers: { "content-type": "application/json" },
+      await api(`/os/ai/${PMAI.pid}/tools/${encodeURIComponent(name.value.trim())}`, { method: "PUT", headers: { "content-type": "application/json" },
         body: JSON.stringify({ description: desc.value.trim(), method: method.value, url: url.value.trim(), args: a, headers_secret: hs }) });
       toast("Ferramenta salva."); pmAiReload();
     } catch (err) { toast(err.message, true); }
@@ -273,7 +279,7 @@ function pmAiTools(v) {
     h("b", {}, t.name), h("span", { class: "bx-tag" }, t.method), h("code", {}, t.url), h("span", { class: "bx-small bx-muted" }, t.description),
     t.has_secret_headers ? h("span", { class: "bx-tag" }, "cabeçalho secreto") : null,
     h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost", type: "button", onclick: async () => {
-      try { await api(`/os/ai/${PM.pid}/tools/${t.name}`, { method: "DELETE" }); pmAiReload(); } catch (err) { toast(err.message, true); }
+      try { await api(`/os/ai/${PMAI.pid}/tools/${t.name}`, { method: "DELETE" }); pmAiReload(); } catch (err) { toast(err.message, true); }
     } }, "remover")))) : h("p", { class: "bx-small bx-muted" }, "Nenhuma ferramenta ainda.");
   return pmaiCard("Ferramentas (APIs que a IA pode chamar)",
     h("p", { class: "bx-small bx-muted" }, "A IA decide quando chamar: consultar pedido, estoque, agenda, CRM… Só endereços públicos (a rede interna do servidor é bloqueada). Teste na aba Usar."),

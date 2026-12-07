@@ -152,7 +152,9 @@ function pipelineItem(p) {
   return h("div", { class: "bx-item bx-item--click", tabindex: "0", onclick: go, onkeydown: (e) => e.key === "Enter" && go() },
     h("div", {}, h("div", { class: "bx-item__title" }, p.title),
       h("div", { class: "bx-item__sub" }, `${p.id} · ${p.idea.modality} · ${p.blueprint || "sem app base"}`)),
-    miniSteps(p), stateTag(p), h("span", { class: "bx-small bx-muted" }, `${fmt(p.usage.wall_clock_s, 1)} s`));
+    miniSteps(p), stateTag(p), p.stage === "MONITOR"
+      ? h("a", { class: "bx-btn bx-btn--sm", href: `#/ia/${p.id}`, onclick: (e) => e.stopPropagation() }, "Abrir IA")
+      : h("span", { class: "bx-small bx-muted" }, `${fmt(p.usage.wall_clock_s, 1)} s`));
 }
 function actionBtn(label, cls, fn, opts = {}) {
   const b = h("button", { class: `bx-btn bx-btn--sm ${cls || ""}`, type: "button" }, label);
@@ -295,6 +297,8 @@ VIEWS.pipeline = async (pid) => {
     section("bx-cream bx-section--tight",
       h("div", { class: "bx-hstack" }, h("a", { class: "bx-link bx-small", href: "#/pipelines" }, "← Pipelines"),
         h("a", { class: "bx-link bx-small", href: `#/polimata/${p.id}` }, "Abrir no Polímata (ao vivo) →")),
+      p.stage === "MONITOR" ? h("a", { class: "ia-banner", href: `#/ia/${p.id}` },
+        h("b", {}, "Esta IA está no ar."), h("span", {}, "Abrir a página da IA: entregáveis, endpoints, documentação, canais, conversa e melhorias →")) : null,
       pagehead(p.title, `Ideia em ${p.idea.modality}${p.idea.text ? `: “${p.idea.text}”` : ""}`),
       stateCard(p, true)),
     section("bx-sage bx-section--tight",

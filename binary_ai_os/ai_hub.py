@@ -176,7 +176,21 @@ class AiHub:
         try:
             d = json.loads(self.deploys_file.read_text())
         except (OSError, ValueError):
-            return []
+            d = {}
+        # IAs publicadas antes deste registro existir: a última versão aprovada (MONITOR) de cada cadeia
+        for p in self.orch.list():
+            if p.stage.value != "MONITOR":
+                continue
+            try:
+                root = self.root(p.id)
+            except KeyError:
+                continue
+            if root not in d:
+                last = [c for c in self.chain(root) if c.stage.value == "MONITOR"]
+                if last:
+                    d[root] = last[-1].id
+        with self._lock:
+            self.deploys_file.write_text(json.dumps(d))
         up = []
         for _root, pid in d.items():
             try:
@@ -192,6 +206,19 @@ class AiHub:
             except Exception:  # noqa: BLE001 — um app que não sobe aparece como fora do ar no status
                 continue
         return up
+
+    def republish(self, root: str) -> str:
+        """Religa o app da versão aprovada que está no ar (sem nova aprovação: é a mesma versão)."""
+        p = self.live_pipeline(root)
+        if p is None or p.stage.value != "MONITOR":
+            raise LookupError("nenhuma versão aprovada para religar")
+        ws = self.factory.workspace(p.id)
+        if not (ws / "app" / "main.py").exists():
+            raise LookupError("a versão no ar não tem app para subir")
+        self.factory.deployer.deploy(p.id, ws, python=self.factory.envs.python(ws))
+        self.record_live(p.id)
+        self._openapi.clear()
+        return p.id
 
     # -------------------------------------------------------------- endpoints
     def openapi(self, root: str) -> dict | None:

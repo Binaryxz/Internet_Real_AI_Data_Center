@@ -151,6 +151,16 @@ def mount(app: FastAPI, hub: AiHub, *, operator, viewer, get_pipeline, audit, da
         audit(p.name, "ai_docs_public", root, {"public": body.public})
         return {"docs_public": body.public}
 
+    @app.post("/os/ai/{pid}/republish")
+    def ai_republish(pid: str, p=Depends(operator)):
+        root = root_of(pid)
+        try:
+            live = hub.republish(root)
+        except LookupError as e:
+            raise HTTPException(409, str(e)) from None
+        audit(p.name, "ai_republish", root, {"pipeline": live})
+        return {"pipeline": live, "status": hub.status(root)}
+
     # ------------------------------------------------------------ dados
     @app.post("/os/ai/{pid}/datasets", status_code=201)
     async def ai_dataset_add(pid: str, file: UploadFile = File(...), weight: float = Form(default=1.0),

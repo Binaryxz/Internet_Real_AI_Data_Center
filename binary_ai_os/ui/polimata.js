@@ -145,7 +145,7 @@ function pmBuild() {
   const stage = h("div", { class: "pm-stage" }, r.steps, bar, h("div", { class: "pm-body" }, r.build, r.files, r.proofs, r.forja, r.usar, r.dados, r.canais, r.log));
 
   const side = h("div", { class: "pm-side" },
-    h("div", { class: "pm-head" }, r.title, h("a", { class: "bx-small bx-link", href: "#/polimata" }, "← sessões")),
+    h("div", { class: "pm-head" }, r.title, h("span", { class: "bx-hstack" }, r.iaLink = h("a", { class: "bx-btn bx-btn--sm", href: "#", hidden: true }, "Página da IA no ar"), h("a", { class: "bx-small bx-link", href: "#/polimata" }, "← sessões"))),
     h("div", { class: "bx-hstack" }, r.state, h("span", { class: "bx-small bx-muted" }, PM.pid),
       h("a", { class: "bx-small bx-link", href: `#/pipelines/${PM.pid}` }, "evidências")),
     r.team, r.chat, r.typing, form);
@@ -162,6 +162,7 @@ function pmHeader() {
   r.state.replaceChildren(stateTag(p));
   if (S.factory) S.factory.running = was;
   r.steps.replaceChildren(stepper(p));
+  if (r.iaLink) { r.iaLink.hidden = p.stage !== "MONITOR"; r.iaLink.href = `#/ia/${p.id}`; }
   r.typing.hidden = !(PM.running || PM.thinking);
   // aprovar/rejeitar ficam na conversa; a barra guarda executar, rollback e interromper
   r.actions.replaceChildren(...pipelineActions(p).filter((b) => !/^(Aprovar|Rejeitar)/.test(b.textContent)));

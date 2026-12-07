@@ -137,3 +137,19 @@
 .pm-kpis { display: flex; gap: 28px; flex-wrap: wrap; }
 .pm-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
 .pm-tabs { flex-wrap: wrap; }
+
+/* página da IA no ar */
+.ia-banner { display: flex; gap: 12px; flex-wrap: wrap; align-items: baseline; margin: 12px 0; padding: 14px 18px; border-radius: 12px;
+  background: var(--bx-ink, #1d2b24); color: #fff; text-decoration: none; }
+.ia-banner:hover { filter: brightness(1.1); }
+.ia-hero { margin-top: 8px; flex-wrap: wrap; }
+.ia-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.ia-col { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.ia-block { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ia-block__head p { margin: 4px 0 0; }
+.ia-slot { display: flex; flex-direction: column; gap: 16px; }
+.ia-split { display: grid; grid-template-columns: minmax(180px, 34%) 1fr; gap: 12px; min-height: 260px; }
+.ia-files { max-height: 420px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.ia-files summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.ia-src { max-height: 420px; overflow: auto; margin: 0; }
+@media (max-width: 960px) { .ia-grid, .ia-split { grid-template-columns: 1fr; } }
