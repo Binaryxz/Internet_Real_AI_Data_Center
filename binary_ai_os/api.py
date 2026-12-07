@@ -8,7 +8,9 @@ import re
 import hmac
 import json
 import os
+import secrets
 import shutil
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -75,6 +77,11 @@ def parse_api_keys(spec: str) -> dict[str, Principal]:
             raise ValueError(f"chave de '{name}' curta demais (mín. 16)")
         keys[hashlib.sha256(key.encode()).hexdigest()] = Principal(name, role)
     return keys
+
+
+class ConsoleKeyIn(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    role: Literal["viewer", "operator"] = "operator"
 
 
 class DecisionIn(BaseModel):
@@ -202,6 +209,21 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     app.state.store = store
     app.state.forja = forja
 
+    # chaves criadas pelo admin no próprio sistema (só o hash fica no volume; admin continua só no env)
+    console_keys_path = s.data_dir / "console_keys.json"
+
+    def console_keys() -> list[dict]:
+        try:
+            return json.loads(console_keys_path.read_text())
+        except (OSError, ValueError):
+            return []
+
+    def save_console_keys(rows: list[dict]) -> None:
+        tmp = console_keys_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(rows, ensure_ascii=False, indent=1))
+        os.chmod(tmp, 0o600)
+        tmp.replace(console_keys_path)
+
     def lookup(key: str | None) -> Principal | None:
         if not key:
             return None
@@ -209,6 +231,9 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
         for known, principal in api_keys.items():
             if hmac.compare_digest(known, digest):
                 return principal
+        for row in console_keys():
+            if not row.get("revoked") and hmac.compare_digest(row["hash"], digest):
+                return Principal(row["name"], row["role"])
         return None
 
     def require(min_role: str):
@@ -243,6 +268,37 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     @app.get("/os/whoami")
     def whoami(p: Principal = Depends(viewer)):
         return {"name": p.name, "role": p.role}
+
+    @app.get("/os/keys")
+    def keys_list(_: Principal = Depends(admin)):
+        return [{k: v for k, v in r.items() if k != "hash"} for r in console_keys()]
+
+    @app.post("/os/keys", status_code=201)
+    def keys_create(body: ConsoleKeyIn, p: Principal = Depends(admin)):
+        name = body.name.strip()
+        rows = console_keys()
+        taken = {pr.name for pr in api_keys.values()} | {r["name"] for r in rows if not r.get("revoked")}
+        if name in taken:
+            raise HTTPException(409, "já existe uma chave ativa com esse nome")
+        key = "bxo_" + secrets.token_urlsafe(30)
+        row = {"id": "ck_" + secrets.token_hex(4), "name": name, "role": body.role, "prefix": key[:10],
+               "hash": hashlib.sha256(key.encode()).hexdigest(), "created_at": time.time(),
+               "created_by": p.name, "revoked": False}
+        save_console_keys(rows + [row])
+        store.audit(p.name, "console_key_created", row["id"], {"name": name, "role": body.role})
+        out = {k: v for k, v in row.items() if k != "hash"}
+        return {**out, "key": key, "note": "guarde agora: a chave não aparece de novo"}
+
+    @app.post("/os/keys/{kid}/revoke")
+    def keys_revoke(kid: str, p: Principal = Depends(admin)):
+        rows = console_keys()
+        for r in rows:
+            if r["id"] == kid:
+                r["revoked"] = True
+                save_console_keys(rows)
+                store.audit(p.name, "console_key_revoked", kid, {"name": r["name"]})
+                return {k: v for k, v in r.items() if k != "hash"}
+        raise HTTPException(404, "chave não encontrada")
 
     @app.get("/os/meta")
     def meta(_: Principal = Depends(viewer)):

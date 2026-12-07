@@ -307,3 +307,20 @@ def test_audit_list(client):
 def test_design_system_served(client):
     assert client.get("/ui/ds.html").status_code == 200
     assert client.get("/ui/ds/tokens.json").json()["name"] == "Binary Tech Operations"
+
+
+def test_admin_creates_and_revokes_console_keys(client, app):
+    assert client.post("/os/keys", json={"name": "dono"}, headers=h(OPER)).status_code == 403
+    r = client.post("/os/keys", json={"name": "dono", "role": "operator"}, headers=h(ADMIN))
+    assert r.status_code == 201
+    made = r.json()
+    key = made["key"]
+    assert key.startswith("bxo_") and "hash" not in made
+    assert client.get("/os/whoami", headers=h(key)).json() == {"name": "dono", "role": "operator"}
+    assert client.post("/os/ideas", data={"text": "analytics por conversa sobre vendas"}, headers=h(key)).status_code == 201
+    assert client.post("/os/keys", json={"name": "dono"}, headers=h(ADMIN)).status_code == 409
+    assert client.post("/os/keys", json={"name": "x", "role": "admin"}, headers=h(ADMIN)).status_code == 422
+    listed = client.get("/os/keys", headers=h(ADMIN)).json()
+    assert [k["name"] for k in listed] == ["dono"] and all("hash" not in k for k in listed)
+    assert client.post(f"/os/keys/{made['id']}/revoke", headers=h(ADMIN)).json()["revoked"] is True
+    assert client.get("/os/whoami", headers=h(key)).status_code == 401
