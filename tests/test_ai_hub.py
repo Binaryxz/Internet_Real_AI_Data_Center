@@ -224,3 +224,24 @@ def test_parse_tool_call_and_chat_route(env, monkeypatch):
             "components": {"schemas": {"Ask": {"properties": {"question": {"type": "string"}}, "required": ["question"]}}}}
     monkeypatch.setattr(hub, "openapi", lambda root: spec)
     assert hub.chat_route(pid) == ("/ask", "question")
+
+
+def test_app_that_declines_falls_back_to_the_model(env, monkeypatch):
+    c, app, pid, _ = env
+    hub = app.state.ai_hub
+
+    class Resp:
+        def __init__(self, code, body):
+            self.status_code, self._b = code, body
+
+        def json(self):
+            return self._b
+
+    monkeypatch.setattr(hub, "chat_route", lambda root: ("/ask", "question"))
+    monkeypatch.setattr(hub, "app_url", lambda root: "http://app.local")
+    monkeypatch.setattr(hub.http, "post", lambda *a, **k: Resp(400, {"detail": "Não entendi a pergunta."}))
+    out = hub.reply(hub.root(pid), [{"role": "user", "content": "oi, tudo certo?"}], use_tools=False)
+    assert not out["via"].startswith("app") and "Não entendi" not in out["content"]
+    monkeypatch.setattr(hub.http, "post", lambda *a, **k: Resp(200, {"answer": "faturamento: 10"}))
+    out = hub.reply(hub.root(pid), [{"role": "user", "content": "faturamento por região"}], use_tools=False)
+    assert out == {"content": "faturamento: 10", "via": "app /ask"}

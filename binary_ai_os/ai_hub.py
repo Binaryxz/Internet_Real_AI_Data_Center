@@ -291,16 +291,21 @@ class AiHub:
         text, _ = brain.complete(system, convo + "\nVocê:", max_tokens=max_tokens)
         return _strip_think(text)
 
-    def _app_chat(self, root: str, route: tuple[str, str], text: str) -> str:
+    def _app_chat(self, root: str, route: tuple[str, str], text: str) -> str | None:
+        """Resposta do endpoint de texto do app; None quando o app não entende ou falha (aí responde o modelo)."""
         url = self.app_url(root)
-        r = self.http.post(f"{url}{route[0]}", json={route[1]: text}, timeout=120)
+        if not url:
+            return None
+        try:
+            r = self.http.post(f"{url}{route[0]}", json={route[1]: text}, timeout=120)
+        except Exception:  # noqa: BLE001 — app fora: o modelo responde
+            return None
+        if r.status_code >= 400:
+            return None
         try:
             body = r.json()
         except ValueError:
             return r.text[:4000]
-        if r.status_code >= 400:
-            d = body.get("detail") if isinstance(body, dict) else body
-            return f"(o app respondeu {r.status_code}) " + (d.get("message") if isinstance(d, dict) else str(d))
         if isinstance(body, dict):
             for k in ("answer", "resposta", "text", "content", "output", "message"):
                 if isinstance(body.get(k), str):
@@ -325,7 +330,9 @@ class AiHub:
             system += "\n\n" + tools_prompt(tools)
         route = self.chat_route(root) if not fm else None
         if route and not tools:
-            return {"content": self._app_chat(root, route, last_user), "via": f"app {route[0]}"}
+            ans = self._app_chat(root, route, last_user)
+            if ans is not None:
+                return {"content": ans, "via": f"app {route[0]}"}
 
         def call(msgs: list[dict]) -> tuple[str, str]:
             if fm:
@@ -334,7 +341,9 @@ class AiHub:
                 except Exception:  # noqa: BLE001 — cai para o modelo da Binary
                     pass
             if route:
-                return self._app_chat(root, route, msgs[-1]["content"]), f"app {route[0]}"
+                ans = self._app_chat(root, route, msgs[-1]["content"])
+                if ans is not None:
+                    return ans, f"app {route[0]}"
             return self._brain_chat(system, msgs, max_tokens), getattr(self.factory.brain, "last_model", None) or "binary"
 
         convo = [m for m in messages if m["role"] != "system"]
