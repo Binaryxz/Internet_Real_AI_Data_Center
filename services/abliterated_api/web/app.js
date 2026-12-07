@@ -705,7 +705,7 @@ async function pagePlayground() {
   const system = h("textarea", { class: "bx-textarea", id: `f${++uid}`, rows: 3, placeholder: "Instruções de sistema (opcional)" }, PG.system || "");
   const chat = h("div", { class: "st-chat", "aria-live": "polite" });
   const meta = h("div", { class: "bx-small bx-muted" });
-  const msg = h("textarea", { class: "bx-textarea", id: `f${++uid}`, rows: 3, placeholder: "Sua mensagem. Ctrl+Enter envia." });
+  const msg = h("textarea", { class: "bx-textarea", id: `f${++uid}`, rows: 3, placeholder: "Sua mensagem. Enter envia, Shift+Enter quebra linha." });
   const draw = () => chat.replaceChildren(...(PG.history.length ? PG.history : [{ role: "note", content: "A conversa fica só nesta aba. Nada é salvo no servidor." }])
     .map((m) => h("div", { class: `st-msg st-msg--${m.role}` }, m.content)));
   draw();
@@ -714,7 +714,7 @@ async function pagePlayground() {
     h("button", { class: "bx-btn bx-btn--ghost bx-btn--plain bx-btn--sm", type: "button", onclick: () => { PG.history = []; meta.textContent = ""; draw(); } }, "Limpar conversa"), meta));
   const save = () => Object.assign(PG, { key: key.value, model: model.value, temp: temp.value, max: maxTok.value, system: system.value });
   [key, model, temp, maxTok, system].forEach((i) => i.addEventListener("change", save));
-  msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
+  msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
   form.addEventListener("submit", busy(send, async () => {
     const text = msg.value.trim();
     if (!text) return;

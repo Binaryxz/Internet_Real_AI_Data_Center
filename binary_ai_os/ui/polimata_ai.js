@@ -61,8 +61,8 @@ function pmAiUse(v) {
   const send = h("button", { class: "bx-btn bx-btn--sm", type: "submit" }, "Enviar");
   const form = h("form", { class: "pm-compose" }, box, h("div", { class: "bx-hstack" }, send,
     h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost", type: "button", onclick: () => { PMAI.chat = []; draw(); } }, "limpar"),
-    h("span", { class: "bx-small bx-muted" }, "Ctrl+Enter envia")));
-  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
+    h("span", { class: "bx-small bx-muted" }, "Enter envia · Shift+Enter quebra linha")));
+  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const text = box.value.trim();
@@ -210,6 +210,9 @@ function pmAiChannels(v) {
         pmAiReload();
       } catch (err) { toast(err.message, true); }
     };
+    for (const el of Object.values(inputs)) el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); save(true)(); }
+    });
     const url = `${v.hook_base}/hooks/${v.root}/${ch}`;
     const extra = [];
     if (ch !== "email") extra.push(h("div", { class: "bx-field" }, h("label", {}, "URL do webhook"), pmaiCode(url)));

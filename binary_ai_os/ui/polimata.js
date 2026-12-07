@@ -21,8 +21,8 @@ VIEWS.polimata = () => {
   fileIn.addEventListener("change", () => { fileLabel.textContent = fileIn.files[0] ? fileIn.files[0].name : "+ anexar áudio, imagem ou vídeo"; });
   const go = h("button", { class: "bx-btn", type: "submit" }, "Começar");
   const form = h("form", { class: "pm-start__box bx-stack-v" }, box,
-    h("div", { class: "bx-hstack" }, go, h("label", { class: "bx-file" }, fileIn, fileLabel), h("span", { class: "bx-small bx-muted" }, "Ctrl+Enter envia")));
-  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
+    h("div", { class: "bx-hstack" }, go, h("label", { class: "bx-file" }, fileIn, fileLabel), h("span", { class: "bx-small bx-muted" }, "Enter envia · Shift+Enter quebra linha")));
+  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!box.value.trim() && !fileIn.files[0]) return;
@@ -99,8 +99,8 @@ function pmBuild() {
   r.typing = h("div", { class: "pm-typing", hidden: true }, h("span", { class: "bx-dot" }), h("span", {}, "o time está trabalhando…"));
   r.input = h("textarea", { class: "bx-textarea", maxlength: 4000, placeholder: "Pergunte qualquer coisa ou peça um ajuste. O time não para: pergunta é respondida na hora, ajuste entra na próxima iteração." });
   r.send = h("button", { class: "bx-btn bx-btn--sm", type: "submit" }, "Enviar");
-  const form = h("form", { class: "pm-compose" }, r.input, h("div", { class: "bx-hstack" }, r.send, h("span", { class: "bx-small bx-muted" }, "Ctrl+Enter envia")));
-  r.input.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
+  const form = h("form", { class: "pm-compose" }, r.input, h("div", { class: "bx-hstack" }, r.send, h("span", { class: "bx-small bx-muted" }, "Enter envia · Shift+Enter quebra linha")));
+  r.input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const text = r.input.value.trim();
