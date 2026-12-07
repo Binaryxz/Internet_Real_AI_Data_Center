@@ -21,6 +21,18 @@ for p in (ROOT, ROOT / "services" / "abliterated_api"):
 OS_PREFIXES = ("/os/", "/ui/", "/ai/", "/hooks/")
 OS_INDEX = ("/", "/console", "/console/")
 ABLIT_INDEX = ("/abliterated", "/abliterated/")
+# Telas e scripts: o navegador sempre confere com o servidor (ETag → 304 barato),
+# senão ele guarda a versão antiga por horas depois de cada publicação.
+REVALIDATE = ("/ui/", "/static/")
+
+
+def _revalidating(send):
+    async def wrapped(message):
+        if message["type"] == "http.response.start":
+            headers = [(k, v) for k, v in message.get("headers", []) if k.lower() != b"cache-control"]
+            message = dict(message, headers=headers + [(b"cache-control", b"no-cache")])
+        await send(message)
+    return wrapped
 
 
 def create_app():
@@ -33,6 +45,8 @@ def create_app():
         if scope["type"] == "lifespan":  # só o OS tem rotina de encerramento
             return await os_app(scope, receive, send)
         path = scope.get("path", "")
+        if scope["type"] == "http" and (path in OS_INDEX or path in ABLIT_INDEX or path.startswith(REVALIDATE)):
+            send = _revalidating(send)
         if path in OS_INDEX:
             return await os_app(dict(scope, path="/", raw_path=b"/"), receive, send)
         if path.startswith(OS_PREFIXES) or path in ("/os", "/ui"):
