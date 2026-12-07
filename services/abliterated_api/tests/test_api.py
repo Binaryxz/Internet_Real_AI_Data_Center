@@ -67,7 +67,7 @@ def new_key(c, usd=10.0, **kw):
     return r.json()["id"], {"authorization": f"Bearer {r.json()['key']}"}
 
 
-def chat(c, auth, content="olá", model="binary-abliterated-flash", **kw):
+def chat(c, auth, content="olá", model="qwen3.6-binary-35b-a3b", **kw):
     return c.post("/v1/chat/completions", headers=auth,
                   json={"model": model, "messages": [{"role": "user", "content": content}], **kw})
 
@@ -86,7 +86,7 @@ def test_chat_charges_credits_and_rewrites_model(tmp_path, up):
     r = chat(c, auth, include_reasoning=False, temperature=0.2, max_tokens=3000)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["model"] == "binary-abliterated-flash" and "reasoning" not in body["choices"][0]["message"]
+    assert body["model"] == "qwen3.6-binary-35b-a3b" and "reasoning" not in body["choices"][0]["message"]
     # 1000 * 0,30 + 2000 * 0,90 = 2100 micro-USD
     assert body["usage"]["cost_usd"] == pytest.approx(0.0021)
     call = up.calls[0]
@@ -139,8 +139,8 @@ def test_models_scope_status_and_stream(tmp_path, up):
     c = make(tmp_path, up)
     _, auth = new_key(c, models=["binary-abliterated"])
     ids = [m["id"] for m in c.get("/v1/models", headers=auth).json()["data"]]
-    assert ids == ["binary-abliterated"]
-    assert chat(c, auth, model="binary-abliterated-flash").status_code == 404
+    assert ids == ["qwen3.8-binary-27b"]  # a chave guardou o nome antigo; a lista mostra o atual
+    assert chat(c, auth, model="qwen3.6-binary-35b-a3b").status_code == 404
     _, auth2 = new_key(c)
     assert chat(c, auth2, model="binary-abliterated-large").status_code == 503
     assert chat(c, auth2, stream=True).status_code == 400
@@ -254,7 +254,7 @@ def test_anthropic_messages(tmp_path, up):
 def test_health_and_terms(tmp_path, up):
     c = make(tmp_path, up)
     h = c.get("/health").json()
-    assert h["ok"] and h["models"] == ["binary-abliterated", "binary-abliterated-flash"]
+    assert h["ok"] and h["models"] == ["qwen3.6-binary-35b-a3b", "qwen3.8-binary-27b"]
     assert "menores" in c.get("/legal/terms").text
     assert MICRO == 1_000_000
 
@@ -272,11 +272,11 @@ def test_admin_pull_and_status(tmp_path):
         return httpx.Response(404)
 
     c = make(tmp_path, handler)
-    r = c.post("/admin/models/pull", json={"model": "binary-abliterated-flash"}, headers=A)
+    r = c.post("/admin/models/pull", json={"model": "qwen3.6-binary-35b-a3b"}, headers=A)
     assert r.json()["status"] == "success"
     assert seen[0][1] == "http://ollama:11434/api/pull" and b'"stream":false' in seen[0][2].replace(b" ", b"")
     st = {m["model"]: m["downloaded"] for m in c.get("/admin/models/status", headers=A).json()}
-    assert st["binary-abliterated-flash"] is True and st["binary-abliterated"] is False
+    assert st["qwen3.6-binary-35b-a3b"] is True and st["qwen3.8-binary-27b"] is False
     assert c.post("/admin/models/pull", json={"model": "nada"}, headers=A).status_code == 404
     assert c.post("/admin/models/pull", json={"model": "binary-abliterated"}).status_code == 401
     down = make(tmp_path / "d", lambda r: httpx.Response(500))

@@ -119,7 +119,7 @@ def abliterated_server(env: Mapping[str, str] | None = None, http_get: Http | No
         return _json(r.json())
 
     @srv.tool(description="Conversa com um modelo obliterado. Gasta créditos. O piso de segurança da API continua valendo.")
-    def abliterated_chat(prompt: str, model: str = "binary-abliterated-flash", max_tokens: int = 1024) -> str:
+    def abliterated_chat(prompt: str, model: str = "qwen3.8-binary-27b", max_tokens: int = 1024) -> str:
         if not base:
             raise ValueError("defina ABLIT_URL")
         r = (http_post or httpx.post)(f"{base}/v1/chat/completions", headers=headers(), timeout=600, json={

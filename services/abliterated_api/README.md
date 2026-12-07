@@ -55,7 +55,7 @@ Cotação (CoinGecko, com Kraken de reserva) travada por 60 minutos. Pagamento p
 ```python
 from openai import OpenAI
 client = OpenAI(base_url="http://127.0.0.1:8080/v1", api_key="bx_...")
-r = client.chat.completions.create(model="binary-abliterated-flash",
+r = client.chat.completions.create(model="qwen3.8-binary-27b",
                                    messages=[{"role": "user", "content": "olá"}])
 ```
 

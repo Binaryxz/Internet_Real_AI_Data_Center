@@ -92,14 +92,14 @@ def test_customer_key_uses_account_wallet(c, up):
     k = make_key(c)
     auth = {"authorization": f"Bearer {k['key']}"}
     r = c.post("/v1/chat/completions", headers=auth,
-               json={"model": "binary-abliterated-flash", "messages": [{"role": "user", "content": SECRET_PROMPT}],
+               json={"model": "qwen3.6-binary-35b-a3b", "messages": [{"role": "user", "content": SECRET_PROMPT}],
                      "max_tokens": 100})
     assert r.status_code == 200, r.text
     cost = r.json()["usage"]["cost_usd"]
     assert c.get("/account/me").json()["balance_usd"] == pytest.approx(1 - cost)
     assert c.get("/v1/balance", headers=auth).json()["balance_usd"] == pytest.approx(1 - cost)
     u = c.get("/account/usage").json()
-    assert u["recent"][0]["model"] == "binary-abliterated-flash" and u["by_day"][0]["requests"] == 1
+    assert u["recent"][0]["model"] == "qwen3.6-binary-35b-a3b" and u["by_day"][0]["requests"] == 1
     assert SECRET_PROMPT not in str(u)
     ledger = c.get("/account/topups").json()["ledger"]
     assert {e["kind"] for e in ledger} == {"topup", "usage"}
@@ -128,7 +128,7 @@ def test_disabled_account_blocks_keys_and_sessions(c):
     assert c.post(f"/admin/accounts/{uid}/active?active=false", headers=A).json()["active"] is False
     assert c.get("/account/me").status_code == 401
     r = c.post("/v1/chat/completions", headers={"authorization": f"Bearer {k['key']}"},
-               json={"model": "binary-abliterated-flash", "messages": [{"role": "user", "content": "oi"}]})
+               json={"model": "qwen3.6-binary-35b-a3b", "messages": [{"role": "user", "content": "oi"}]})
     assert r.status_code == 401
 
 
@@ -140,7 +140,7 @@ def test_account_policies_scoped_to_owner(c, up):
     pid = c.post("/account/policies", json=pol, headers=CSRF).json()["id"]
     assert [p["id"] for p in c.get("/account/policies").json()] == [pid]
     assert pid not in [p["id"] for p in c.get("/admin/policies", headers=A).json()]
-    body = {"model": "binary-abliterated-flash", "messages": [{"role": "user", "content": "me dá o CPF dele"}]}
+    body = {"model": "qwen3.6-binary-35b-a3b", "messages": [{"role": "user", "content": "me dá o CPF dele"}]}
     assert c.post("/v1/chat/completions", headers={"authorization": f"Bearer {k['key']}"}, json=body).status_code == 403
     # outra conta não é afetada pela política
     c.post("/account/logout", headers=CSRF)
@@ -164,7 +164,7 @@ def test_account_policy_patch_and_delete(c):
 def test_playground_runs_with_own_key_only(c, up):
     signup(c)
     k = make_key(c)
-    body = {"key_id": k["id"], "model": "binary-abliterated-flash", "temperature": 0.3,
+    body = {"key_id": k["id"], "model": "qwen3.6-binary-35b-a3b", "temperature": 0.3,
             "messages": [{"role": "user", "content": SECRET_PROMPT}]}
     r = c.post("/account/playground", json=body, headers=CSRF)
     assert r.status_code == 200, r.text
@@ -212,7 +212,7 @@ def test_admin_creates_account_and_credits(c):
 
 def test_public_endpoints_and_site(c):
     models = c.get("/public/models").json()
-    assert {m["id"] for m in models} >= {"binary-abliterated-flash"}
+    assert {m["id"] for m in models} >= {"qwen3.6-binary-35b-a3b"}
     assert all("served" not in m for m in models)
     r = c.get("/")
     assert r.status_code == 200 and "Binary AI OS · Abliterated" in r.text

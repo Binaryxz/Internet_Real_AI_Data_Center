@@ -262,7 +262,7 @@ function drawNav(area, current) {
 }
 
 // ================================================================== público
-const CURL = (key = "bx_SUA_CHAVE", model = "binary-abliterated-flash") => `curl ${BASE}/v1/chat/completions \\
+const CURL = (key = "bx_SUA_CHAVE", model = "qwen3.8-binary-27b") => `curl ${BASE}/v1/chat/completions \\
   -H "Authorization: Bearer ${key}" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -312,7 +312,7 @@ function pageHome() {
 
 function modelList() {
   return h("div", { class: "bx-list" }, S.models.map((m) => h("div", { class: "bx-item" },
-    h("div", {}, h("div", { class: "bx-item__title" }, m.id), h("div", { class: "bx-item__sub" }, m.description)),
+    h("div", {}, h("div", { class: "bx-item__title" }, m.name || m.id), h("div", { class: "bx-item__sub" }, `${m.id} · ${m.description}`)),
     h("div", { class: "bx-small bx-muted" }, `entrada ${usd(m.pricing_usd_per_mtok.input)} · saída ${usd(m.pricing_usd_per_mtok.output)}`),
     h("div", { class: "bx-small bx-muted" }, "por 1M tokens"), statusTag(m.status))));
 }
@@ -334,7 +334,7 @@ function pagePricing() {
   return h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
     pagehead("Preços", "Pré-pago, por token", "Você coloca saldo na conta e cada pedido desconta o que usou. Antes de chamar o modelo, conferimos se o saldo cobre o pior caso (entrada + max_tokens). Sem mensalidade."),
     h("div", { class: "st-price" }, S.models.map((m) => h("div", { class: "st-card" },
-      h("div", { class: "bx-hstack" }, h("span", { class: "bx-label" }, m.id), statusTag(m.status)),
+      h("div", { class: "bx-hstack" }, h("span", { class: "bx-label" }, m.name || m.id), statusTag(m.status)),
       h("p", { class: "bx-small bx-muted" }, m.description),
       h("div", {}, h("b", {}, usd(m.pricing_usd_per_mtok.input)), h("span", { class: "bx-small bx-muted" }, " entrada / 1M")),
       h("div", {}, h("b", {}, usd(m.pricing_usd_per_mtok.output)), h("span", { class: "bx-small bx-muted" }, " saída / 1M"))))),
@@ -349,9 +349,9 @@ const DOCS = [
     code(`Base URL (OpenAI):    ${BASE}/v1\nBase URL (Anthropic): ${BASE}`),
     h("h3", { class: "bx-h3" }, "curl"), code(CURL()),
     h("h3", { class: "bx-h3" }, "Python (SDK da OpenAI)"),
-    code(`from openai import OpenAI\n\nclient = OpenAI(base_url="${BASE}/v1", api_key="bx_SUA_CHAVE")\nr = client.chat.completions.create(\n    model="binary-abliterated-flash",\n    messages=[{"role": "user", "content": "Olá"}],\n    max_tokens=300,\n)\nprint(r.choices[0].message.content)`),
+    code(`from openai import OpenAI\n\nclient = OpenAI(base_url="${BASE}/v1", api_key="bx_SUA_CHAVE")\nr = client.chat.completions.create(\n    model="qwen3.8-binary-27b",\n    messages=[{"role": "user", "content": "Olá"}],\n    max_tokens=300,\n)\nprint(r.choices[0].message.content)`),
     h("h3", { class: "bx-h3" }, "Python (SDK da Anthropic)"),
-    code(`import anthropic\n\nclient = anthropic.Anthropic(base_url="${BASE}", api_key="bx_SUA_CHAVE")\nm = client.messages.create(\n    model="binary-abliterated-flash",\n    max_tokens=300,\n    messages=[{"role": "user", "content": "Olá"}],\n)\nprint(m.content[0].text)`),
+    code(`import anthropic\n\nclient = anthropic.Anthropic(base_url="${BASE}", api_key="bx_SUA_CHAVE")\nm = client.messages.create(\n    model="qwen3.8-binary-27b",\n    max_tokens=300,\n    messages=[{"role": "user", "content": "Olá"}],\n)\nprint(m.content[0].text)`),
   ]],
   ["autenticacao", "Autenticação", () => [
     h("p", {}, "Envie a chave em Authorization: Bearer bx_… ou em x-api-key. Guardamos apenas o SHA-256 da chave: se perder, revogue e crie outra."),
@@ -359,12 +359,12 @@ const DOCS = [
   ]],
   ["chat", "Chat Completions", () => [
     h("p", {}, "POST /v1/chat/completions — formato OpenAI. Campos aceitos: model, messages, max_tokens ou max_completion_tokens, temperature, top_p, stop, seed, include_reasoning (padrão true) e policy_ids."),
-    code(`{\n  "model": "binary-abliterated",\n  "messages": [\n    {"role": "system", "content": "Responda em português."},\n    {"role": "user", "content": "..."}\n  ],\n  "max_tokens": 800,\n  "policy_ids": ["pol_abc123"]\n}`),
+    code(`{\n  "model": "qwen3.8-binary-27b",\n  "messages": [\n    {"role": "system", "content": "Responda em português."},\n    {"role": "user", "content": "..."}\n  ],\n  "max_tokens": 800,\n  "policy_ids": ["pol_abc123"]\n}`),
     h("p", {}, "A resposta inclui usage.cost_usd com o custo exato do pedido. Streaming ainda não está disponível (stream: true devolve 400)."),
   ]],
   ["messages", "Messages (Anthropic)", () => [
     h("p", {}, "POST /v1/messages — formato Anthropic: model, max_tokens, system, messages, temperature, stop_sequences. Só texto."),
-    code(`curl ${BASE}/v1/messages \\\n  -H "x-api-key: bx_SUA_CHAVE" -H "Content-Type: application/json" \\\n  -d '{"model":"binary-abliterated","max_tokens":400,"messages":[{"role":"user","content":"Olá"}]}'`),
+    code(`curl ${BASE}/v1/messages \\\n  -H "x-api-key: bx_SUA_CHAVE" -H "Content-Type: application/json" \\\n  -d '{"model":"qwen3.8-binary-27b","max_tokens":400,"messages":[{"role":"user","content":"Olá"}]}'`),
   ]],
   ["modelos", "Modelos e saldo", () => [
     h("p", {}, "GET /v1/models lista os modelos liberados para a chave, com preço e status. GET /v1/balance devolve o saldo que a chave pode usar."),

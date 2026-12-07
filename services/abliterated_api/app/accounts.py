@@ -185,7 +185,8 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
 
     @app.get("/public/models")
     def public_models():
-        return [{"id": mid, "description": m.get("description", ""), "status": m.get("status"),
+        return [{"id": mid, "name": m.get("name", mid), "aliases": m.get("aliases", []),
+                 "description": m.get("description", ""), "status": m.get("status"),
                  "pricing_usd_per_mtok": m["price"]} for mid, m in models.items()]
 
     # ------------------------------------------------------------- conta
@@ -281,7 +282,7 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
 
     @app.post("/account/keys", dependencies=[Depends(csrf)], status_code=201)
     def create_key(body: CustomerKeyIn, user: dict = Depends(current_user)):
-        if body.models is not None and (unknown := set(body.models) - set(models)):
+        if body.models is not None and (unknown := {x for x in body.models if x not in models}):
             raise HTTPException(422, {"code": "unknown_model", "models": sorted(unknown)})
         plain = "bx_" + secrets.token_urlsafe(32)
         kid = "key_" + secrets.token_hex(6)

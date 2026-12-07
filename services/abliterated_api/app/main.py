@@ -204,9 +204,30 @@ def message_text(content: Any) -> str:
 FORJA_PRICE = {"input": 0.05, "output": 0.15}  # USD por 1M tokens: modelos pequenos da Forja
 
 
-def load_models(path: Path) -> dict[str, dict]:
+class Catalog(dict):
+    """Modelos por id; os nomes antigos (aliases) também resolvem, mas só os ids atuais são listados."""
+
+    def __init__(self, items=()):
+        super().__init__(items)
+        self.aliases: dict[str, str] = {}
+
+    def canon(self, mid: str) -> str:
+        return mid if dict.__contains__(self, mid) else self.aliases.get(mid, mid)
+
+    def get(self, mid, default=None):
+        return dict.get(self, self.canon(mid), default)
+
+    def __contains__(self, mid) -> bool:
+        return dict.__contains__(self, self.canon(mid))
+
+
+def load_models(path: Path) -> Catalog:
     raw = yaml.safe_load(path.read_text()) or {}
-    return {m["id"]: m for m in raw.get("models", [])}
+    cat = Catalog((m["id"], m) for m in raw.get("models", []))
+    for m in cat.values():
+        for a in m.get("aliases") or []:
+            cat.aliases[a] = m["id"]
+    return cat
 
 
 def create_app(data_dir: Path | None = None, models_file: Path | None = None, upstream_url: str | None = None,
@@ -243,7 +264,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         ids = set()
         for r in reg if isinstance(reg, list) else []:
             mid = str(r.get("id") or "")
-            if not mid or (mid in models and not models[mid].get("forja")):
+            if not mid or (mid in models and not models.get(mid).get("forja")):
                 continue  # nunca sobrescreve um modelo do catálogo
             models[mid] = {"id": mid, "served": mid, "status": "available", "forja": True,
                            "system": r.get("system") or "", "price": dict(FORJA_PRICE),
@@ -289,7 +310,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 "wallet": ("users", r[7]) if owner_wallet else ("keys", r[0])}
 
     def allowed(key: dict, model_id: str) -> bool:
-        return key["models"] is None or model_id in key["models"]
+        return key["models"] is None or models.canon(model_id) in {models.canon(x) for x in key["models"]}
 
     def rate_limit(key: dict) -> None:
         now = time.monotonic()
@@ -373,6 +394,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             return HTTPException(status, {"code": code, **extra})
 
         sync_forja()
+        req.model = models.canon(req.model)  # nome antigo vira o atual: uso e cobrança num nome só
         m = models.get(req.model)
         if m is None or not allowed(key, req.model):
             raise fail(404, "model_not_found")
@@ -449,7 +471,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     def list_models(key: dict = Depends(require_key)):
         sync_forja()
         return {"object": "list", "data": [
-            {"id": mid, "object": "model", "owned_by": "binary", "status": m.get("status"),
+            {"id": mid, "object": "model", "owned_by": "binary", "name": m.get("name", mid), "status": m.get("status"),
              "description": m.get("description", ""), "pricing_usd_per_mtok": m["price"]}
             for mid, m in models.items() if allowed(key, mid)]}
 
@@ -489,7 +511,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     @app.post("/admin/keys", dependencies=[Depends(require_admin)], status_code=201)
     def create_key(body: NewKey):
         sync_forja()
-        if body.models is not None and (unknown := set(body.models) - set(models)):
+        if body.models is not None and (unknown := {x for x in body.models if x not in models}):
             raise HTTPException(422, {"code": "unknown_model", "models": sorted(unknown)})
         plain = "bx_" + secrets.token_urlsafe(32)
         kid = "key_" + secrets.token_hex(6)

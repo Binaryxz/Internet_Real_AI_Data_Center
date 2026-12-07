@@ -1,26 +1,39 @@
 # Modelos públicos da API. "upstream" aponta para o catálogo do OS (models/catalog.yaml);
 # "served" é o nome no servidor de inferência (Ollama no Flux, mesmo app, sem porta pública).
+# Nome: o modelo real com "Binary" no meio. "aliases": nomes antigos, que continuam aceitos.
 # Preços em USD por 1 milhão de tokens. PROVISÓRIOS: o operador define antes de abrir ao público.
 models:
-  - id: binary-abliterated-flash
+  - id: qwen3.6-binary-35b-a3b
+    name: Qwen3.6 Binary 35B A3B
+    aliases: [binary-abliterated-flash]
+    aa_slug: qwen3-6-35b-a3b-non-reasoning  # modelo de base na Artificial Analysis
     upstream: qwen3.6-35b-a3b-abliterated
     served: hf.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF:Q4_K
     description: MoE 35B com 3B ativos, sem recusas. Rápido em CPU.
     price: {input: 0.30, output: 0.90}
     status: available
-  - id: binary-abliterated
+  - id: qwen3.8-binary-27b
+    name: Qwen3.8 Binary 27B
+    aliases: [binary-abliterated]
+    aa_slug: qwen3-8-27b-non-reasoning  # modelo de base na Artificial Analysis
     upstream: qwen3.8-27b-abliterated
     served: hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:UD-IQ4_XS
     description: Denso 27B, sem recusas. Mais lento em CPU.
     price: {input: 0.40, output: 1.20}
     status: available
-  - id: binary-abliterated-large-flash
+  - id: deepseek-v4-binary-flash
+    name: DeepSeek V4 Binary Flash
+    aliases: [binary-abliterated-large-flash]
+    aa_slug: deepseek-v4-flash  # modelo de base na Artificial Analysis
     upstream: deepseek-v4-flash-abliterated
     served: hf.co/huihui-ai/Huihui-DeepSeek-V4-Flash-abliterated-ds4-GGUF:Q2_K
     description: DeepSeek V4 Flash sem recusas. Precisa de servidor próprio (não cabe no Flux).
     price: {input: 1.00, output: 2.00}
     status: needs_host
-  - id: binary-abliterated-large
+  - id: glm-5.3-binary-flash
+    name: GLM-5.3 Binary Flash
+    aliases: [binary-abliterated-large]
+    aa_slug: glm-5-3-flash  # modelo de base na Artificial Analysis
     upstream: glm-5.3-flash-abliterated
     served: hf.co/huihui-ai/Huihui-GLM-5.3-Flash-abliterated-GGUF:UD-Q2_K_XL
     description: GLM 5.3 Flash sem recusas. Precisa de servidor próprio (não cabe no Flux).
