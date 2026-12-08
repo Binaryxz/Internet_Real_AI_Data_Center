@@ -10,7 +10,8 @@ from test_api import A, chat, make, new_key, up  # noqa: F401  (up é fixture)
 def aa_page(page):
     m = lambda slug, name, ii, tps, out: {  # noqa: E731
         "slug": slug, "name": name, "model_creator": {"name": "X"}, "release_date": "2026-01-01",
-        "evaluations": {"artificial_analysis_intelligence_index": ii, "artificial_analysis_legal_index": ii and ii + 1},
+        "evaluations": {"artificial_analysis_intelligence_index": ii, "artificial_analysis_legal_index": ii and ii + 1,
+                        "gpqa_diamond": ii and ii / 100},
         "performance_v3": {"mean_output_tokens_per_second": tps},
         "pricing": {"price_1m_input_tokens": 1, "price_1m_output_tokens": out}}
     if page == 1:
@@ -46,6 +47,7 @@ def test_benchmarks_compare_market_ours_and_forja(tmp_path, up, monkeypatch):
     assert [m["slug"] for m in b["market"]][-1] == "semnota" and len(b["market"]) == 4
     assert b["default_market"] == ["top-max", "qwen3-8-27b-non-reasoning"]
     assert b["market"][2]["domains"]["Jurídico"] == 11
+    assert b["market"][0]["evals"] == {"gpqa_diamond": 65.0} and b["market"][-1]["evals"] == {}  # fração da AA vira 0–100
     assert "ours" not in b and "forja" not in b  # nosso catálogo não entra na comparação
     card = c.app.state.bench.ai_card("ia-cafe")
     assert card["eval"]["after"] == 0.33 and card["price_out"] == 0.15

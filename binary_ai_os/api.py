@@ -188,6 +188,9 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     from .ai_market import Market
 
     market = Market(s.data_dir)
+    from .ai_bench import Bench
+
+    bench = Bench(hub, market, live=factory.live.say, audit=store.audit)
 
     from contextlib import asynccontextmanager
 
@@ -518,6 +521,7 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
         try:
             if orch.get(pid).stage.value == "MONITOR":
                 hub.record_live(pid)  # volta sozinha depois de restart; versões antigas da cadeia saem do ar
+                bench.maybe_auto(hub.root(pid), pid)  # provas de mercado da versão nova (uma vez por versão)
         except Exception as e:  # noqa: BLE001
             store.audit("polimata", "record_live_error", pid, {"error": str(e)})
         loop = getattr(app.state, "loop", None)
@@ -533,10 +537,11 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     factory.on_idle = on_idle
     app.state.ai_hub = hub
     app.state.market = market
+    app.state.bench = bench
     from . import ai_routes
 
     ai_routes.mount(app, hub, operator=operator, viewer=viewer, get_pipeline=get_pipeline, audit=store.audit,
-                    datasets=datasets, channels=channels, admin=admin, market=market)
+                    datasets=datasets, channels=channels, admin=admin, market=market, bench=bench)
 
     @app.post("/os/pipelines/{pid}/messages", status_code=202)
     async def message(pid: str, body: MessageIn, p: Principal = Depends(operator)):

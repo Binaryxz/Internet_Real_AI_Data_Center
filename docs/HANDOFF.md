@@ -190,6 +190,7 @@ As outras ficam com o dono ou no volume do servidor.
 | 2026-12-08 | Streaming e página da IA | chat token a token; dropdown que não pula; entregável fixa ao clicar; nome do modelo vem do cliente |
 | 2026-12-08 | Comparativo da tarefa | página da IA compara a tarefa dela com os modelos de mercado do mesmo domínio (Artificial Analysis) |
 | 2026-12-08 | Catálogo de dados | importar conjuntos do Hugging Face, Kaggle e Google Cloud Storage na criação, na página da IA e pela API (`/os/market/*`, `/os/ai/<id>/datasets/import`); tabela vira conhecimento; origem e licença viajam com o modelo; Abliterated mostra fontes e instruções ao dono e bloqueia publicar na comunidade com dado não comercial |
+| 2026-12-08 | Provas de mercado | a IA faz as mesmas provas públicas usadas para medir outros modelos (MMLU-Pro no recorte da área, GPQA Diamond, Exame da OAB), com as mesmas perguntas e a mesma correção dos modelos de referência do motor; roda sozinha quando uma versão vai ao ar e pelo botão **Refazer e recomparar**; histórico com diferença entre rodadas; aviso no chat do pipeline |
 
 A lista completa está em `git log --reverse --oneline`.
 
@@ -211,6 +212,14 @@ A lista completa está em `git log --reverse --oneline`.
   Importação amostra até 20 mil linhas (padrão 2 mil), espalhadas pelo conjunto. Licença: comercial /
   não comercial / a confirmar; a comunidade do Abliterated tem receita, então dado não comercial bloqueia publicar.
   O token do Google é sempre trocado em `oauth2.googleapis.com` (o `token_uri` do JSON é ignorado, contra SSRF).
+- **Provas de mercado** (`ai_bench.py`): o plano gratuito da Artificial Analysis só traz índices gerais, não a nota
+  por prova. Por isso a régua é a mesma rodando aqui: a IA (pelo modelo que fala por ela, sem o endpoint do app)
+  e as referências do motor (`BAIOS_BENCH_REFS`, padrão `BAIOS_CHAT_MODEL`) respondem às mesmas perguntas.
+  A nota da AA aparece só quando ela publica a prova (`evals` em `/public/benchmarks`). As perguntas sorteadas
+  ficam guardadas por IA (refazer = mesmas perguntas). O conjunto inteiro é baixado uma vez pelo leitor de linhas
+  do Hugging Face (`data/bench_cache/`, MMLU-Pro ~10 MB): o filtro do HF é instável (500/504, índice frio).
+  GPQA é fechado: precisa de token do HF (Conexões) de conta que aceitou os termos. `BAIOS_BENCH_AUTO=0` desliga
+  a rodada automática.
 
 ## 8. Estado atual e pendências
 
@@ -228,6 +237,8 @@ A fazer:
 - Item #5: melhorar a IA mantém o mesmo pipeline, com versões dentro (hoje cada iteração aparece na lista).
 - Item #6: ferramenta da IA do tipo servidor MCP.
 - Item #7: servidor MCP de hardware (Raspberry Pi por GPIO, Arduino por serial).
+- Provas de mercado: conferir a primeira rodada real no servidor (tempo por pergunta no motor de CPU) e, se quiser GPQA, conectar o token do Hugging Face.
+- `tests/test_motor.py::test_dead_model_process_is_revived` falhou uma vez na suíte completa e passou sozinho (instável).
 - Teste `test_factory.py::test_end_to_end_to_monitor[conversational_analytics]` falha no sandbox (o pytest do próprio blueprint); já falhava antes, não investigado.
 - Testar o botão **Religar app** no servidor quando um app cair.
 - Tela no console para criar e revogar chaves `bxo_` (hoje só pela API).

@@ -34,6 +34,13 @@ DOMAINS = [  # (campo da AA, rótulo)
     ("artificial_analysis_economics_index", "Economia"),
 ]
 II = "artificial_analysis_intelligence_index"
+# provas que o OS também roda na IA do usuário (ou que dão contexto): passam adiante quando a AA publica
+EVALS = ("mmlu_pro", "gpqa_diamond", "gpqa", "hle", "scicode", "ifbench", "healthbench", "aa_lcr")
+
+
+def _pct(v):
+    """AA publica provas em fração (0,917) e índices em 0–100: tudo vira 0–100."""
+    return round(v * 100, 1) if isinstance(v, (int, float)) and v <= 1 else v
 REFRESH_S = 24 * 3600
 MARKET_TOP = 12
 
@@ -49,6 +56,7 @@ def _slim(m: dict) -> dict:
     return {"slug": m.get("slug"), "name": m.get("name"), "creator": (m.get("model_creator") or {}).get("name"),
             "release_date": m.get("release_date"), "intelligence": ev.get(II),
             "domains": {label: ev.get(k) for k, label in DOMAINS},
+            "evals": {k: _pct(ev[k]) for k in EVALS if isinstance(ev.get(k), (int, float))},
             "tps": perf.get("mean_output_tokens_per_second"),
             "price_in": price.get("price_1m_input_tokens"), "price_out": price.get("price_1m_output_tokens")}
 

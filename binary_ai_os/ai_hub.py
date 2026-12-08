@@ -375,8 +375,11 @@ class AiHub:
                 return f"{head}\n{rows}{extra}"
         return json.dumps(body, ensure_ascii=False)[:4000]
 
-    def reply(self, root: str, messages: list[dict], max_tokens: int = 700, use_tools: bool = True) -> dict:
-        """Resposta da IA. Ordem: modelo próprio da Forja → endpoint de texto do app → modelo da Binary com a persona."""
+    def reply(self, root: str, messages: list[dict], max_tokens: int = 700, use_tools: bool = True,
+              use_app: bool = True) -> dict:
+        """Resposta da IA. Ordem: modelo próprio da Forja → endpoint de texto do app → modelo da Binary com a persona.
+
+        use_app=False pula o endpoint do app (provas de mercado medem o modelo que fala pela IA)."""
         messages = [m for m in messages if m.get("role") in ("system", "user", "assistant") and m.get("content")]
         last_user = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
         tools = [t for t in self.cfg(root)["tools"] if t.get("enabled", True)] if use_tools else []
@@ -386,7 +389,7 @@ class AiHub:
             system = fm["system"] + "\n\n" + system
         if tools:
             system += "\n\n" + tools_prompt(tools)
-        route = self.chat_route(root) if not fm else None
+        route = self.chat_route(root) if not fm and use_app else None
         if route and not tools:
             ans = self._app_chat(root, route, last_user)
             if ans is not None:

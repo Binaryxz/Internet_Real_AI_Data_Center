@@ -174,4 +174,12 @@
 .ia-cmp { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
 .ia-cmp > div { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .ia-cmp h3 { margin: 0; }
-@media (max-width: 960px) { .ia-grid, .ia-split, .ia-cmp { grid-template-columns: 1fr; } }
+.ia-bench { display: flex; flex-direction: column; gap: 20px; }
+.ia-bench__suite { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ia-bench__suite h3 { margin: 0; }
+.ia-bench__mine .bx-bar__head { font-weight: 600; }
+.ia-bench__opts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin: 10px 0; }
+.ia-bench__opt { display: block; padding: 2px 0; }
+.ia-up { color: var(--bx-ok, #2f7d4f); }
+.ia-down { color: var(--bx-bad, #b3412e); }
+@media (max-width: 960px) { .ia-grid, .ia-split, .ia-cmp, .ia-bench__opts { grid-template-columns: 1fr; } }

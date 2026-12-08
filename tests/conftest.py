@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
+os.environ.setdefault("BAIOS_BENCH_AUTO", "0")  # provas de mercado só rodam nos testes que pedem
 
 from binary_ai_os.artifacts import ArtifactStore  # noqa: E402
 from binary_ai_os.polimata import Orchestrator  # noqa: E402

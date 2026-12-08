@@ -83,6 +83,13 @@ class ImportIn(BaseModel):
     max_rows: int = Field(default=2000, ge=10, le=20000)
 
 
+class BenchIn(BaseModel):
+    suites: list[str] | None = Field(default=None, max_length=5)
+    n: int = Field(default=30, ge=5, le=100)
+    refs: list[str] | None = Field(default=None, max_length=3)
+    resample: bool = False
+
+
 def base_url(request: Request) -> str:
     proto = request.headers.get("x-forwarded-proto") or request.url.scheme
     host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
@@ -92,7 +99,7 @@ def base_url(request: Request) -> str:
 
 
 def mount(app: FastAPI, hub: AiHub, *, operator, viewer, get_pipeline, audit, datasets, channels,
-          admin=None, market=None) -> None:
+          admin=None, market=None, bench=None) -> None:
     from .ai_market import MarketError
 
     def market_call(fn, *a, **kw):
@@ -306,6 +313,21 @@ def mount(app: FastAPI, hub: AiHub, *, operator, viewer, get_pipeline, audit, da
         @app.get("/os/ai/{pid}/datasets/imports")
         def ai_dataset_imports(pid: str, _=Depends(viewer)):
             return market.imports(hub, root_of(pid))
+
+    if bench is not None:
+        @app.get("/os/ai/{pid}/bench")
+        async def ai_bench(pid: str, _=Depends(viewer)):
+            """Provas de mercado: catálogo, provas sugeridas pelo foco, modelos de referência e rodadas."""
+            return await asyncio.to_thread(bench.info, root_of(pid))
+
+        @app.post("/os/ai/{pid}/bench", status_code=202)
+        async def ai_bench_run(pid: str, body: BenchIn, p=Depends(operator)):
+            """Refaz as provas (mesmas perguntas; resample=true sorteia outras) e recompara com as referências."""
+            root = root_of(pid)
+            run = await asyncio.to_thread(market_call, bench.start, root, suites=body.suites, n=body.n, refs=body.refs,
+                                          resample=body.resample, actor=p.name)
+            audit(p.name, "ai_bench_started", root, {"id": run["id"], "n": run["n"], "refs": run["refs"]})
+            return run
 
     # ------------------------------------------------------ canais e ferramentas
     @app.put("/os/ai/{pid}/integrations/{ch}")

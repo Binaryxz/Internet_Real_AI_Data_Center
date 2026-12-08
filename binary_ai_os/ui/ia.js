@@ -155,6 +155,114 @@ function iaCompare(p, v, ev) {
   return iaSection("Comparativo", "A tarefa para a qual esta IA foi criada, lado a lado com os modelos de mercado.", slot);
 }
 
+// ---------------------------------------------------------------- provas de mercado
+// Os mesmos testes públicos usados para medir outras IAs, rodados nesta IA: mesmas perguntas e mesma correção
+// para a IA e para os modelos de referência. Refazer usa as mesmas perguntas (recomparar); novo sorteio troca.
+let IA_MARKET = null;
+const iaMarket = () => (IA_MARKET ||= api("/public/benchmarks").catch(() => ({ market: [] })));
+const BENCH_RUNNING = ["na fila", "baixando perguntas", "rodando"];
+const pctTxt = (r) => `${fmt(r.score, 1)}%`;
+
+function iaBenchSuite(sx, market) {
+  const ia = sx.results.find((r) => r.who === "ia");
+  const ours = sx.results.map((r) => ({ label: r.who === "ia" ? `Sua IA${r.model ? ` · responde com ${r.model}` : ""}` : `${r.model} · referência no motor`,
+    score: r.score, note: `${r.correct}/${r.n} certas · margem 95%: ${fmt(r.ci[0], 1)}–${fmt(r.ci[1], 1)}%${r.errors ? ` · ${r.errors} sem resposta` : ""}${r.ms_avg >= 100 ? ` · ${fmt(r.ms_avg / 1000, 1)} s/pergunta` : ""}`,
+    mine: r.who === "ia" }));
+  const seen = new Set(), mkt = [];
+  if (sx.aa_key) for (const m of (market.market || []).filter((m) => m.evals && m.evals[sx.aa_key] != null).sort((a, c) => c.evals[sx.aa_key] - a.evals[sx.aa_key])) {
+    const fam = (m.name || "").replace(/\s*\(.*?\)\s*$/, "").toLowerCase();
+    if (seen.has(fam)) continue;
+    seen.add(fam); mkt.push(m);
+    if (mkt.length >= 5) break;
+  }
+  const subset = sx.subset ? ` · recorte: ${sx.subset.join(", ")}` : "";
+  return h("div", { class: "ia-bench__suite" },
+    h("div", { class: "bx-hstack" }, h("h3", { class: "bx-h3" }, sx.name),
+      h("span", { class: "bx-small bx-muted" }, `${ia ? ia.n : 0} perguntas · ${sx.lang}${subset} · chute: ${fmt(sx.chance, 1)}%`),
+      h("a", { class: "bx-link bx-small", href: sx.source.url, target: "_blank", rel: "noopener" }, `${sx.source.ref} (${sx.source.license})`)),
+    ours.sort((a, b) => b.score - a.score).map((o) => h("div", { class: o.mine ? "ia-bench__mine" : "" },
+      bar(o.label, o.score, 100, o.note, { soft: !o.mine, right: `${fmt(o.score, 1)}%` }))),
+    mkt.length ? h("details", { class: "ia-bench__mkt" },
+      h("summary", { class: "bx-small" }, `Mercado nesta prova (Artificial Analysis, ${mkt.length} modelos)`),
+      h("p", { class: "bx-small bx-muted" }, "Nota publicada pela AA na prova inteira; a nossa é numa amostra sorteada (veja a margem). Serve de referência, não de placar exato."),
+      mkt.map((m) => bar(`${m.name}${m.creator ? " · " + m.creator : ""}`, m.evals[sx.aa_key], 100, null, { soft: true, right: `${fmt(m.evals[sx.aa_key], 1)}%` })))
+      : null,
+    ia && ia.wrong && ia.wrong.length ? h("details", {}, h("summary", { class: "bx-small" }, `Questões que a IA errou (${ia.wrong.length})`),
+      h("p", { class: "bx-small bx-muted" }, ia.wrong.map((w) => `${w.id}: certa ${w.expected}, respondeu ${w.got || "—"}`).join(" · "))) : null);
+}
+
+function iaBenchHistory(runs) {
+  const done = runs.filter((r) => r.state === "pronto");
+  if (done.length < 1) return null;
+  const ids = [...new Set(done.flatMap((r) => r.suites.map((x) => x.id)))];
+  const names = Object.fromEntries(done.flatMap((r) => r.suites.map((x) => [x.id, x.name])));
+  const iaScore = (r, id) => { const x = r.suites.find((y) => y.id === id); const ia = x && x.results.find((z) => z.who === "ia"); return ia ? ia.score : null; };
+  const rows = done.map((r, i) => {
+    const prev = done[i + 1];
+    return h("tr", {}, h("td", {}, when(new Date(r.started_at * 1000).toISOString())), h("td", {}, `iteração ${r.version}`),
+      h("td", {}, r.trigger), ...ids.map((id) => {
+        const v = iaScore(r, id), pv = prev ? iaScore(prev, id) : null;
+        const d = v != null && pv != null ? v - pv : null;
+        return h("td", { class: "pm-num" }, v == null ? "—" : `${fmt(v, 1)}%`,
+          d ? h("span", { class: `bx-small ${d > 0 ? "ia-up" : "ia-down"}` }, ` ${d > 0 ? "+" : ""}${fmt(d, 1)}`) : null);
+      }));
+  });
+  return h("details", { open: done.length > 1 }, h("summary", { class: "bx-small" }, `Histórico (${done.length} rodada${done.length > 1 ? "s" : ""})`),
+    h("table", { class: "pm-table" }, h("thead", {}, h("tr", {}, h("th", {}, "quando"), h("th", {}, "versão"), h("th", {}, "motivo"),
+      ...ids.map((id) => h("th", { class: "pm-num" }, `Sua IA · ${names[id]}`)))), h("tbody", {}, rows)));
+}
+
+function iaBench(pid) {
+  const slot = h("div", { class: "ia-slot" }, h("div", { class: "pm-empty" }, "carregando provas…"));
+  let timer = null;
+  const draw = async () => {
+    clearTimeout(timer);
+    if (!slot.isConnected && slot.dataset.drawn) return;  // saiu da página: para de acompanhar
+    slot.dataset.drawn = "1";
+    let b, market;
+    try { [b, market] = await Promise.all([api(`/os/ai/${pid}/bench`), iaMarket()]); }
+    catch (err) { slot.replaceChildren(h("p", { class: "bx-small bx-muted" }, err.message)); return; }
+    const running = b.runs.find((r) => BENCH_RUNNING.includes(r.state));
+    const last = b.runs.find((r) => r.state === "pronto");
+    const failed = b.runs[0] && b.runs[0].state === "erro" ? b.runs[0] : null;
+    const canRun = S.meRole === "admin" || S.meRole === "operator";
+    const suites = b.suites.map((sx) => ({ sx, el: h("input", { type: "checkbox", checked: b.default_suites.includes(sx.id) }) }));
+    const refs = b.models.map((m) => ({ m, el: h("input", { type: "checkbox", checked: b.default_refs.includes(m) }) }));
+    const n = h("select", { class: "bx-input", style: "max-width:200px", "aria-label": "perguntas por prova" }, [10, 30, 60, 100].map((x) => h("option", { value: x, selected: x === ((last && last.n) || 30) }, `${x} perguntas`)));
+    const go = (resample) => async () => {
+      const body = { suites: suites.filter((x) => x.el.checked).map((x) => x.sx.id), refs: refs.filter((x) => x.el.checked).map((x) => x.m), n: Number(n.value), resample };
+      try { await post(`/os/ai/${pid}/bench`, body); toast(resample ? "Novo sorteio: rodando as provas." : "Refazendo as provas com as mesmas perguntas."); draw(); }
+      catch (err) { toast(err.message, true); }
+    };
+    const controls = canRun ? h("details", { class: "ia-bench__ctl", open: !last && !running },
+      h("summary", { class: "bx-small" }, "Escolher provas e refazer"),
+      h("div", { class: "ia-bench__opts" },
+        h("div", {}, h("div", { class: "bx-small bx-muted" }, "Provas"), suites.map(({ sx, el }) => h("label", { class: "bx-small ia-bench__opt", title: sx.about },
+          el, ` ${sx.name}`, h("span", { class: "bx-muted" }, ` · ${sx.lang}${sx.gated ? " · precisa de token do Hugging Face" : ""}`)))),
+        h("div", {}, h("div", { class: "bx-small bx-muted" }, "Referências no motor (mesmas perguntas)"),
+          refs.length ? refs.map(({ m, el }) => h("label", { class: "bx-small ia-bench__opt" }, el, ` ${m}`)) : h("p", { class: "bx-small bx-muted" }, "motor sem modelos listados agora"))),
+      h("div", { class: "bx-hstack" }, n,
+        h("button", { class: "bx-btn bx-btn--sm", type: "button", disabled: !!running, onclick: go(false) }, "Refazer e recomparar"),
+        h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost", type: "button", disabled: !!running, onclick: go(true) }, "Novo sorteio"))) : null;
+    slot.replaceChildren(...[
+      h("p", { class: "bx-small bx-muted" },
+        `Foco detectado: ${b.domain || "geral"}. As provas são públicas e as mesmas usadas para medir outros modelos; a IA e as referências respondem às mesmas perguntas, com a mesma correção. `
+        + (b.auto ? "Roda sozinha quando uma versão nova vai ao ar." : "")),
+      running ? h("div", {}, bar(`Rodando: ${running.message || running.state}`, running.progress.done, Math.max(1, running.progress.total),
+        `${running.progress.done} de ${running.progress.total} respostas`, { right: `${Math.round((100 * running.progress.done) / Math.max(1, running.progress.total))}%` })) : null,
+      failed ? h("p", { class: "bx-small" }, h("span", { class: "bx-tag bx-tag--bad" }, "erro"), ` ${failed.message}`) : null,
+      last ? h("div", { class: "ia-bench" },
+        h("p", { class: "bx-small bx-muted" }, `Última rodada: ${when(new Date(last.started_at * 1000).toISOString())} · iteração ${last.version} · ${last.trigger}`),
+        last.suites.map((sx) => iaBenchSuite(sx, market)),
+        (last.skipped || []).map((x) => h("p", { class: "bx-small bx-muted" }, `${x.name} ficou de fora: ${x.reason}`)))
+        : running ? null : h("p", { class: "bx-small bx-muted" }, "Ainda sem provas para esta IA."),
+      iaBenchHistory(b.runs), controls].filter(Boolean));
+    if (running) timer = setTimeout(draw, 3000);
+  };
+  draw();
+  return iaSection("Provas de mercado", "Os testes usados para medir outras IAs, na tarefa desta. Refazer recompara com as mesmas perguntas.", slot);
+}
+
 VIEWS.ia = async (pid) => {
   if (IA.pid === pid && IA.root) return IA.root;  // re-render de fundo (WS/poll) não reconstrói: preserva rolagem, conversa e arquivo aberto
   if (IA.pid !== pid) IA.file = null;
@@ -187,6 +295,7 @@ VIEWS.ia = async (pid) => {
       h("div", { class: "ia-col" }, iaImprove(live.events), iaDeliverables(files, ev, v))));
   const more = section("bx-cream bx-section--tight",
     iaCompare(p, v, ev),
+    iaBench(pid),
     h("div", { class: "ia-grid" },
       h("div", { class: "ia-col" }, iaSection("Canais e ferramentas", "Plugue a IA no WhatsApp, Telegram, Slack, e-mail ou num webhook, e dê a ela APIs e servidores MCP para chamar.", chans)),
       h("div", { class: "ia-col" }, iaSection("Dados de treino", "Arquivos em massa com peso; a Forja ensina um modelo próprio com eles.", data))));
