@@ -156,4 +156,7 @@
 .ia-files { max-height: 420px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
 .ia-files summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
 .ia-src { max-height: 420px; overflow: auto; margin: 0; }
-@media (max-width: 960px) { .ia-grid, .ia-split { grid-template-columns: 1fr; } }
+.ia-cmp { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.ia-cmp > div { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ia-cmp h3 { margin: 0; }
+@media (max-width: 960px) { .ia-grid, .ia-split, .ia-cmp { grid-template-columns: 1fr; } }
