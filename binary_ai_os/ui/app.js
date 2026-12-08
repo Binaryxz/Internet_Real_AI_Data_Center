@@ -71,7 +71,8 @@ async function api(path, opts = {}) {
     let msg = r.statusText;
     try {
       const j = await r.json();
-      msg = j.detail && j.detail.problems ? j.detail.problems.join("; ") : typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail);
+      msg = j.detail && j.detail.problems ? j.detail.problems.join("; ") : j.detail && j.detail.message ? j.detail.message
+        : typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail);
     } catch (_) { /* corpo não-JSON */ }
     const e = new Error(msg);
     e.status = r.status;

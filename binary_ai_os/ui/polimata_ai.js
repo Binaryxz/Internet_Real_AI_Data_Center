@@ -187,7 +187,10 @@ function pmAiData(v) {
       try { await api(`/os/ai/${PMAI.pid}/datasets/${d.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: on.checked }) }); pmAiReload(); }
       catch (err) { toast(err.message, true); }
     });
-    return h("tr", {}, h("td", {}, on), h("td", {}, h("b", {}, d.name), h("div", { class: "bx-small bx-muted" }, `${d.format} · ${fmt(d.bytes / 1024, 0)} KB · sha256 ${d.sha256.slice(0, 10)}…`)),
+    const origin = h("div", { class: "bx-small" }, `${MKT_SRC[d.source || "upload"] || d.source}${d.part ? ` · ${d.part}` : ""}${d.rows_total ? ` · ${fmt(d.rows_imported)} de ${fmt(d.rows_total)} linhas` : ""} `,
+      mktLicense({ license: d.license || "dados do dono", commercial: d.commercial === undefined ? true : d.commercial }));
+    return h("tr", {}, h("td", {}, on), h("td", {}, h("b", {}, d.url ? h("a", { class: "bx-link", href: d.url, target: "_blank", rel: "noopener" }, d.name) : d.name),
+      h("div", { class: "bx-small bx-muted" }, `${d.format} · ${fmt(d.bytes / 1024, 0)} KB · sha256 ${d.sha256.slice(0, 10)}…`), origin),
       h("td", { class: "pm-num" }, fmt(d.pairs)), h("td", { class: "pm-num" }, fmt(d.chunks)), h("td", {}, w),
       h("td", {}, h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost", type: "button", onclick: async () => {
         if (!confirm(`Remover ${d.name}?`)) return;
@@ -208,6 +211,7 @@ function pmAiData(v) {
   return [
     pmaiCard("Dados de treino", h("p", { class: "bx-small bx-muted" }, "Envie em massa: pares pergunta → resposta (.jsonl, .json, .csv) entram direto no treino; texto (.txt, .md, ou coluna text) vira conhecimento — o professor cria perguntas que o trecho responde e responde com base nele. O peso multiplica a presença de cada arquivo: 2 conta em dobro, 0,5 pela metade. Dados pessoais (e-mail, telefone, CPF) são removidos antes de treinar."),
       form),
+    mktPanel(v),
     pmaiCard(null, h("div", { class: "pm-kpis" },
       h("div", {}, h("div", { class: "bx-numbers__n" }, fmt(s.files)), h("span", { class: "bx-small bx-muted" }, "arquivos em uso")),
       h("div", {}, h("div", { class: "bx-numbers__n" }, fmt(s.weighted_pairs)), h("span", { class: "bx-small bx-muted" }, `pares com peso (${fmt(s.pairs)} sem peso)`)),

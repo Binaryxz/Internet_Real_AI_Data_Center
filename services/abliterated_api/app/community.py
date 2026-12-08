@@ -15,6 +15,15 @@ from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 MICRO = 1_000_000
+SOURCE_KEYS = ("name", "source", "ref", "url", "license", "commercial", "weight")
+
+
+def data_license(sources: list | None) -> str:
+    """liberada: todos os dados permitem uso comercial; não comercial: algum proíbe; a confirmar: alguma desconhecida."""
+    vals = [s.get("commercial") for s in sources or [] if isinstance(s, dict)]
+    if False in vals:
+        return "não comercial"
+    return "a confirmar" if None in vals else "liberada"
 
 
 class ClaimIn(BaseModel):
@@ -57,8 +66,13 @@ def mount(app: FastAPI, *, store, models, sync_models, current_user, csrf, requi
         out = {"id": mid, "title": title or mid, "description": desc or "", "base": m.get("base"),
                "measured": app.state.bench.measured().get(mid),
                "eval": m.get("metrics"), "pricing_usd_per_mtok": m.get("price"), "published": bool(published),
-               "published_at": published_at, **stats(mid)}
-        if not mine:
+               "published_at": published_at, **stats(mid),
+               "data_sources": [{k: s.get(k) for k in SOURCE_KEYS} for s in m.get("data_sources") or []
+                                if isinstance(s, dict)],
+               "data_license": data_license(m.get("data_sources"))}
+        if mine:
+            out["instructions"] = m.get("system") or ""  # as instruções com que a IA foi treinada: só o dono vê
+        else:
             out.pop("creator_earned_usd")
         return out
 
@@ -86,10 +100,16 @@ def mount(app: FastAPI, *, store, models, sync_models, current_user, csrf, requi
 
     @app.post("/account/models/{mid}/publish", dependencies=[Depends(csrf)])
     def publish(mid: str, body: PublishIn, user: dict = Depends(current_user)):
-        forja_model(mid)
+        m = forja_model(mid)
         owner, _ = com["row"](mid)
         if owner != user["id"]:
             raise HTTPException(403, {"code": "not_owner"})
+        if body.published and data_license(m.get("data_sources")) == "não comercial":
+            bad = [s.get("ref") or s.get("name") for s in m.get("data_sources") or [] if s.get("commercial") is False]
+            raise HTTPException(409, {"code": "license_noncommercial",
+                                      "message": "esta IA foi treinada com dados de licença não comercial "
+                                                 f"({', '.join(map(str, bad))}) e a comunidade tem receita. "
+                                                 "Retreine sem esses dados para publicar."})
         store.q("UPDATE community SET published=?, title=COALESCE(?, title), description=COALESCE(?, description), "
                 "published_at=CASE WHEN ? THEN COALESCE(published_at, ?) ELSE published_at END WHERE model_id=?",
                 (int(body.published), body.title, body.description, int(body.published), time.time(), mid))

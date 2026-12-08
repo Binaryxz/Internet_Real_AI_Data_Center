@@ -460,7 +460,8 @@ class CpuForja:
         self._stage(job, "registrar", "trabalhando", "registrando a IA nova")
         gguf = result.get("gguf")
         model = {"id": f"ia-{job.name}", "job": job.id, "pipeline_id": job.pipeline_id, "base": self.base, "metrics": job.metrics,
-                 "system": job.data.get("system"),
+                 "system": job.data.get("system"),  # as instruções da IA: o Abliterated usa em toda chamada
+                 "data_sources": job.recipe.get("data_sources") or [],  # origem e licença dos dados de treino
                  "train_sha256": job.data.get("train_sha256"), "created_at": now(), "file": None}
         # Código de posse: o criador cola no Abliterated ("Minhas IAs") para ser o dono, publicar na
         # comunidade e receber a parte da receita. O registro guarda só o hash.

@@ -156,6 +156,21 @@
 .ia-files { max-height: 420px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
 .ia-files summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
 .ia-src { max-height: 420px; overflow: auto; margin: 0; }
+.mkt { display: flex; flex-direction: column; gap: 10px; }
+.mkt-search { display: flex; gap: 8px; }
+.mkt-search { flex-wrap: wrap; align-items: center; }
+.mkt-search .bx-input { flex: 1; min-width: 180px; }
+.mkt-pt { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
+.mkt-results { display: flex; flex-direction: column; gap: 8px; max-height: 520px; overflow: auto; }
+.mkt-item { border: 1px solid var(--bx-line); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.mkt-item__head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.mkt-act { border-top: 1px dashed var(--bx-line); padding-top: 8px; }
+.mkt-imports, .mkt-job { display: flex; flex-direction: column; gap: 4px; }
+.mkt-job { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mkt-conn summary { cursor: pointer; }
+.mkt-conn > div { padding-top: 10px; gap: 14px; }
+.mkt-pick { background: var(--bx-surface, #fff); color: var(--bx-ink); padding: 12px 14px; border: 1px solid var(--bx-line); }
+.mkt-x { border: 0; background: transparent; cursor: pointer; color: inherit; font-size: 14px; padding: 0 2px; }
 .ia-cmp { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
 .ia-cmp > div { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .ia-cmp h3 { margin: 0; }

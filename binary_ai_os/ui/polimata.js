@@ -22,8 +22,10 @@ VIEWS.polimata = () => {
   const fileLabel = h("span", {}, "+ anexar áudio, imagem ou vídeo");
   fileIn.addEventListener("change", () => { fileLabel.textContent = fileIn.files[0] ? fileIn.files[0].name : "+ anexar áudio, imagem ou vídeo"; });
   const go = h("button", { class: "bx-btn", type: "submit" }, "Começar");
+  const picker = mktPicker();  // conjuntos do catálogo: importados assim que a IA nasce
   const form = h("form", { class: "pm-start__box bx-stack-v" }, nameIn, box,
-    h("div", { class: "bx-hstack" }, go, h("label", { class: "bx-file" }, fileIn, fileLabel), h("span", { class: "bx-small bx-muted" }, "Enter envia · Shift+Enter quebra linha")));
+    h("div", { class: "bx-hstack" }, go, h("label", { class: "bx-file" }, fileIn, fileLabel), h("span", { class: "bx-small bx-muted" }, "Enter envia · Shift+Enter quebra linha")),
+    picker.node);
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
   nameIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); box.focus(); } });
   form.addEventListener("submit", async (e) => {
@@ -36,6 +38,11 @@ VIEWS.polimata = () => {
       if (nameIn.value.trim()) fd.append("name", nameIn.value.trim());
       if (fileIn.files[0]) fd.append("file", fileIn.files[0]);
       const r = await api("/os/ideas", { method: "POST", body: fd });
+      const picks = picker.picks();
+      if (picks.length) {
+        const n = await mktImportPicks(r.idea_id, picks);
+        if (n) toast(`${n} conjunto(s) do catálogo importando para a IA.`);
+      }
       await post(`/os/pipelines/${r.idea_id}/run`, {});
       location.hash = `#/polimata/${r.idea_id}`;
     } catch (err) { toast(err.message, true); go.disabled = false; }

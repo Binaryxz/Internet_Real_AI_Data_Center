@@ -29,6 +29,8 @@ Q_KEYS = ("prompt", "question", "input", "pergunta", "instruction", "query", "us
 A_KEYS = ("response", "answer", "output", "resposta", "completion", "assistant")
 T_KEYS = ("text", "texto", "content", "conteudo", "conteúdo", "body")
 FORMATS = {".jsonl": "jsonl", ".json": "json", ".csv": "csv", ".tsv": "tsv", ".txt": "text", ".md": "text"}
+ORIGIN_KEYS = ("source", "ref", "url", "license", "commercial", "part", "rows_total", "rows_imported")
+UPLOAD_ORIGIN = {"source": "upload", "ref": None, "url": None, "license": "dados do dono", "commercial": True}
 
 
 def _pick(row: dict, keys) -> str:
@@ -59,22 +61,63 @@ def _chunks(text: str) -> list[str]:
     return [c for c in out if len(c) >= 40]
 
 
+USER_ROLES = ("user", "human", "usuario", "usuário", "prompter")
+BOT_ROLES = ("assistant", "gpt", "bot", "model", "assistente")
+
+
+def _conversation(msgs: list) -> dict | None:
+    """Chat no formato OpenAI ({"role","content"}) ou ShareGPT ({"from","value"})."""
+    msgs = [m for m in msgs if isinstance(m, dict)]
+
+    def role(m):
+        return str(m.get("role") or m.get("from") or "").lower()
+
+    def text(m):
+        v = m.get("content", m.get("value"))
+        return v.strip() if isinstance(v, str) else ""
+
+    u = next((text(m) for m in msgs if role(m) in USER_ROLES and text(m)), "")
+    a = next((text(m) for m in reversed(msgs) if role(m) in BOT_ROLES and text(m)), "")
+    return {"prompt": u, "response": a} if u else None
+
+
 def _record(row) -> dict | None:
     if isinstance(row, str):
         return {"text": row} if row.strip() else None
     if not isinstance(row, dict):
         return None
-    if isinstance(row.get("messages"), list):
-        msgs = [m for m in row["messages"] if isinstance(m, dict)]
-        u = next((m.get("content") for m in msgs if m.get("role") == "user"), "")
-        a = next((m.get("content") for m in reversed(msgs) if m.get("role") == "assistant"), "")
-        if isinstance(u, str) and u.strip():
-            return {"prompt": u.strip(), "response": (a or "").strip() if isinstance(a, str) else ""}
+    for key in ("messages", "conversations", "conversation", "dialog"):
+        if isinstance(row.get(key), list) and (r := _conversation(row[key])):
+            return r
+    low = {str(k).lower(): v for k, v in row.items()}
+    ins, inp = low.get("instruction"), low.get("input")
+    if isinstance(ins, str) and ins.strip():  # Alpaca: a instrução e a entrada formam o pedido
+        q = ins.strip() + (f"\n\n{inp.strip()}" if isinstance(inp, str) and inp.strip() else "")
+        return {"prompt": q, "response": _pick(row, A_KEYS)}
     q, a = _pick(row, Q_KEYS), _pick(row, A_KEYS)
     if q:
         return {"prompt": q, "response": a}
     t = _pick(row, T_KEYS)
-    return {"text": t} if t else None
+    if t:
+        return {"text": t}
+    # tabela sem colunas conhecidas (ex.: CSV do Kaggle): a linha vira registro "coluna: valor"
+    cells = [f"{k}: {str(v).strip()}" for k, v in row.items()
+             if k is not None and isinstance(v, (str, int, float, bool)) and str(v).strip()]
+    return {"row": "; ".join(cells)[:CHUNK]} if cells else None
+
+
+def _table_chunks(lines: list[str]) -> list[str]:
+    """Linhas de tabela agrupadas em trechos de conhecimento: o professor da Forja pergunta e responde sobre eles."""
+    head = "Registros de uma tabela de dados (uma linha por registro, no formato coluna: valor)."
+    out, cur = [], []
+    for ln in lines:
+        if cur and sum(len(x) + 1 for x in cur) + len(ln) > CHUNK:
+            out.append(head + "\n" + "\n".join(cur))
+            cur = []
+        cur.append(ln)
+    if cur:
+        out.append(head + "\n" + "\n".join(cur))
+    return out
 
 
 def parse(path: Path, fmt: str) -> list[dict]:
@@ -97,15 +140,18 @@ def parse(path: Path, fmt: str) -> list[dict]:
         rows = list(csv.DictReader(io.StringIO(text), delimiter="\t" if fmt == "tsv" else ","))
     else:
         return [{"text": c} for c in _chunks(text)]
-    out = []
+    out, table = [], []
     for r in rows:
         rec = _record(r)
         if rec is None:
             continue
-        if "text" in rec and len(rec["text"]) > CHUNK * 1.5:
+        if "row" in rec:
+            table.append(rec["row"])
+        elif "text" in rec and len(rec["text"]) > CHUNK * 1.5:
             out.extend({"text": c} for c in _chunks(rec["text"]))
         else:
             out.append(rec)
+    out.extend({"text": c} for c in _table_chunks(table))
     return out
 
 
@@ -118,7 +164,8 @@ class Datasets:
         d.mkdir(exist_ok=True)
         return d
 
-    def add(self, root: str, tmp: Path, filename: str, weight: float) -> dict:
+    def add(self, root: str, tmp: Path, filename: str, weight: float, origin: dict | None = None) -> dict:
+        """origin: de onde veio (catálogo): source, ref, url, license, commercial. Sem origin = enviado pelo dono."""
         ext = Path(filename).suffix.lower()
         fmt = FORMATS.get(ext)
         if fmt is None:
@@ -135,7 +182,9 @@ class Datasets:
         meta = {"id": did, "name": filename[:120], "format": fmt, "bytes": tmp.stat().st_size, "sha256": sha,
                 "pairs": sum(1 for r in recs if "prompt" in r), "chunks": sum(1 for r in recs if "text" in r),
                 "answered": sum(1 for r in recs if r.get("response")), "weight": weight, "enabled": True,
-                "created_at": time.time()}
+                "created_at": time.time(), **UPLOAD_ORIGIN}
+        if origin:
+            meta.update({k: origin.get(k) for k in ORIGIN_KEYS})
         c = self.hub.cfg(root)
         c["datasets"].append(meta)
         self.hub.save_cfg(root, c)
@@ -187,6 +236,12 @@ class Datasets:
             return rnd.sample(xs, n) if len(xs) > n else xs
 
         return {"examples": cap(pairs, max_pairs), "documents": cap(chunks, max_chunks)}
+
+    def manifest(self, root: str) -> list[dict]:
+        """De onde vêm os dados em uso (vai com o modelo para o Abliterated: origem, licença, peso)."""
+        return [{"name": d["name"], "weight": d["weight"], "sha256": d.get("sha256"),
+                 **{k: d.get(k, UPLOAD_ORIGIN.get(k)) for k in ("source", "ref", "url", "license", "commercial")}}
+                for d in self.hub.cfg(root)["datasets"] if d.get("enabled", True) and d.get("weight", 1) > 0]
 
     def summary(self, root: str) -> dict:
         ds = [d for d in self.hub.cfg(root)["datasets"] if d.get("enabled", True)]

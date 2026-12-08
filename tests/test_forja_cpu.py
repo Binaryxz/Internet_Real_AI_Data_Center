@@ -44,8 +44,10 @@ def forja(tmp_path, monkeypatch):
 
 
 def test_full_job_registers_model(forja):
-    j = forja.submit_recipe({"name": "Vendas Mês", "topic": "IA que responde sobre vendas do mês", "n": 10},
-                            pipeline_id="pl_0123456789ab", wait=True)
+    sources = [{"name": "ana/vendas/vendas.jsonl", "source": "kaggle", "ref": "ana/vendas", "license": "CC0",
+                "commercial": True, "weight": 1.0}]
+    j = forja.submit_recipe({"name": "Vendas Mês", "topic": "IA que responde sobre vendas do mês", "n": 10,
+                             "data_sources": sources}, pipeline_id="pl_0123456789ab", wait=True)
     job = forja.get(j.id)
     assert job.status == "succeeded", job.message
     assert all(v == "feito" for v in job.stages.values())
@@ -53,6 +55,8 @@ def test_full_job_registers_model(forja):
     assert job.metrics == {"metric": "rouge_l", "before": 0.2, "after": 0.6, "gain": 0.4, "min_gain": 0.0}
     reg = forja.registry()
     assert reg[0]["id"] == "ia-vendas-mes" and len(reg[0]["sha256"]) == 64 and reg[0]["file"].endswith(".gguf")
+    # instruções e origem dos dados vão no registro, que o Abliterated lê
+    assert reg[0]["system"] and reg[0]["data_sources"] == sources
     code = job.data["claim_code"]  # código de posse para o Abliterated: só o hash fica no registro
     assert code.startswith("bxc_") and code not in json.dumps(reg)
     assert reg[0]["claim_sha256"] == hashlib.sha256(code.encode()).hexdigest()

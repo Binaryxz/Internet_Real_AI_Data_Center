@@ -71,6 +71,18 @@ class DatasetPatch(BaseModel):
     enabled: bool | None = None
 
 
+class ConnectIn(BaseModel):
+    config: dict[str, str] = Field(default_factory=dict)  # só escrita: nunca volta
+
+
+class ImportIn(BaseModel):
+    source: str = Field(pattern="^(huggingface|kaggle|gcs)$")
+    ref: str = Field(min_length=2, max_length=400)
+    file: str | None = Field(default=None, max_length=300)  # Kaggle: arquivo; Hugging Face: configuração
+    weight: float = Field(default=1.0, gt=0, le=10)
+    max_rows: int = Field(default=2000, ge=10, le=20000)
+
+
 def base_url(request: Request) -> str:
     proto = request.headers.get("x-forwarded-proto") or request.url.scheme
     host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
@@ -79,7 +91,16 @@ def base_url(request: Request) -> str:
     return f"{proto}://{host}"
 
 
-def mount(app: FastAPI, hub: AiHub, *, operator, viewer, get_pipeline, audit, datasets, channels) -> None:
+def mount(app: FastAPI, hub: AiHub, *, operator, viewer, get_pipeline, audit, datasets, channels,
+          admin=None, market=None) -> None:
+    from .ai_market import MarketError
+
+    def market_call(fn, *a, **kw):
+        try:
+            return fn(*a, **kw)
+        except MarketError as e:
+            raise HTTPException(e.status, {"code": e.code, "message": str(e)}) from None
+
     def root_of(pid: str) -> str:
         get_pipeline(pid)
         return hub.root(pid)
@@ -132,7 +153,8 @@ def mount(app: FastAPI, hub: AiHub, *, operator, viewer, get_pipeline, audit, da
                 "integrations": channels.public(root), "hook_base": base_url(request),
                 "tools": [{k: v for k, v in t.items() if k != "headers_secret"} | {
                     "has_secret_headers": bool(sec.get("tools", {}).get(t["name"], {}).get("headers"))} for t in c["tools"]],
-                "datasets": c["datasets"], "datasets_summary": datasets.summary(root)}
+                "datasets": c["datasets"], "datasets_summary": datasets.summary(root),
+                "imports": market.imports(hub, root) if market else []}
 
     @app.post("/os/ai/{pid}/chat")
     async def ai_chat(pid: str, body: ChatIn, _=Depends(operator)):
@@ -243,6 +265,47 @@ def mount(app: FastAPI, hub: AiHub, *, operator, viewer, get_pipeline, audit, da
             raise HTTPException(404, "arquivo não encontrado") from None
         audit(p.name, "ai_dataset_removed", root, {"id": did})
         return {"id": did, "removed": True}
+
+    # ------------------------------------------------- catálogo de dados
+    if market is not None:
+        @app.get("/os/market/sources")
+        def market_sources(_=Depends(viewer)):
+            """Fontes do catálogo e se estão conectadas (sem nenhum segredo)."""
+            return {"sources": [{"id": k, **v} for k, v in market.connections().items()]}
+
+        @app.put("/os/market/connections/{source}")
+        def market_connect(source: str, body: ConnectIn, p=Depends(admin)):
+            out = market_call(market.connect, source, body.config)
+            audit(p.name, "market_connected", "os", {"source": source})
+            return out
+
+        @app.delete("/os/market/connections/{source}")
+        def market_disconnect(source: str, p=Depends(admin)):
+            out = market_call(market.disconnect, source)
+            audit(p.name, "market_disconnected", "os", {"source": source})
+            return out
+
+        @app.get("/os/market/search")
+        async def market_search(source: str, q: str = "", limit: int = 20, lang: str | None = None, _=Depends(viewer)):
+            return {"source": source, "q": q,
+                    "results": await asyncio.to_thread(market_call, market.search, source, q, limit, lang)}
+
+        @app.get("/os/market/files")
+        async def market_files(source: str, ref: str, _=Depends(viewer)):
+            return {"source": source, "ref": ref, "files": await asyncio.to_thread(market_call, market.files, source, ref)}
+
+        @app.post("/os/ai/{pid}/datasets/import", status_code=202)
+        def ai_dataset_import(pid: str, body: ImportIn, p=Depends(operator)):
+            """Importa um conjunto do catálogo em segundo plano; acompanhe em /os/ai/{pid}/datasets/imports."""
+            root = root_of(pid)
+            job = market_call(market.start_import, hub, datasets, root, source=body.source, ref=body.ref,
+                              weight=body.weight, max_rows=body.max_rows, file=body.file, actor=p.name, audit=audit)
+            audit(p.name, "ai_dataset_import_started", root, {"source": body.source, "ref": body.ref, "id": job["id"]})
+            return job
+
+        @app.get("/os/ai/{pid}/datasets/imports")
+        def ai_dataset_imports(pid: str, _=Depends(viewer)):
+            return market.imports(hub, root_of(pid))
 
     # ------------------------------------------------------ canais e ferramentas
     @app.put("/os/ai/{pid}/integrations/{ch}")

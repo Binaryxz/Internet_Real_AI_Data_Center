@@ -187,6 +187,9 @@ As outras ficam com o dono ou no volume do servidor.
 | 2026-12-07 | Hub da IA | chat que não interrompe o time; iteração que não perde arquivos; chaves `aik_`, API compatível com OpenAI, docs REST públicas com status; dados com peso; Telegram, WhatsApp, Slack, e-mail, webhook, ferramentas |
 | 2026-12-07 | Console | Enter envia; navegador sempre pega a versão nova (`Cache-Control: no-cache`); admin cria e revoga chaves `bxo_` |
 | 2026-12-07 | Página da IA no ar | `#/ia/<id>`: entregáveis, status, endpoints, documentação, chaves, conversa com a IA, conversa para melhorar, canais, dados; botão **Religar app**; versões publicadas antes do registro voltam sozinhas depois de reiniciar |
+| 2026-12-08 | Streaming e página da IA | chat token a token; dropdown que não pula; entregável fixa ao clicar; nome do modelo vem do cliente |
+| 2026-12-08 | Comparativo da tarefa | página da IA compara a tarefa dela com os modelos de mercado do mesmo domínio (Artificial Analysis) |
+| 2026-12-08 | Catálogo de dados | importar conjuntos do Hugging Face, Kaggle e Google Cloud Storage na criação, na página da IA e pela API (`/os/market/*`, `/os/ai/<id>/datasets/import`); tabela vira conhecimento; origem e licença viajam com o modelo; Abliterated mostra fontes e instruções ao dono e bloqueia publicar na comunidade com dado não comercial |
 
 A lista completa está em `git log --reverse --oneline`.
 
@@ -203,10 +206,15 @@ A lista completa está em `git log --reverse --oneline`.
 - **O `<id>` público de uma IA é o da primeira versão** (raiz da cadeia de iterações). Uma iteração responde 404
   com "use o identificador da IA (primeira versão)".
 - Quem pede uma ação irreversível não pode aprová-la (são duas chaves diferentes).
+- **Catálogo de dados:** credenciais (Kaggle, token HF, conta de serviço Google) ficam só em
+  `data/market_secrets.json` (0600), digitadas pelo admin em "Conexões (admin)"; a API nunca as devolve.
+  Importação amostra até 20 mil linhas (padrão 2 mil), espalhadas pelo conjunto. Licença: comercial /
+  não comercial / a confirmar; a comunidade do Abliterated tem receita, então dado não comercial bloqueia publicar.
+  O token do Google é sempre trocado em `oauth2.googleapis.com` (o `token_uri` do JSON é ignorado, contra SSRF).
 
 ## 8. Estado atual e pendências
 
-No ar: tudo da seção 7.
+No ar: tudo da seção 7 até "Streaming e página da IA". Comparativo da tarefa e catálogo de dados estão no branch, esperando publicar.
 
 Esperando o dono:
 - **Kimi K3 obliterado** (via kimi-k3-in-c): precisa de servidor dedicado, cerca de US$ 700/mês + US$ 350 de instalação. Nada contratado.
@@ -215,6 +223,13 @@ Esperando o dono:
 - **IA "monitorar dados públicos"** (`pl_dc482ea46330`, versão no ar `pl_699c0e8194e0`): app voltou sozinho após o reinício (status operacional).
 
 A fazer:
+- Publicar comparativo e catálogo (push para `deploy`) e conferir no ar.
+- **Kaggle:** o admin precisa colar usuário e chave (kaggle.json) em Conexões (admin) na página da IA; só foi testado com simulação.
+- Catálogo: Google Drive e BigQuery ainda não entraram.
+- Item #5: melhorar a IA mantém o mesmo pipeline, com versões dentro (hoje cada iteração aparece na lista).
+- Item #6: ferramenta da IA do tipo servidor MCP.
+- Item #7: servidor MCP de hardware (Raspberry Pi por GPIO, Arduino por serial).
+- Teste `test_factory.py::test_end_to_end_to_monitor[conversational_analytics]` falha no sandbox (o pytest do próprio blueprint); já falhava antes, não investigado.
 - Testar o botão **Religar app** no servidor quando um app cair.
 - Tela no console para criar e revogar chaves `bxo_` (hoje só pela API).
 - Ciclo completo do Polímata no servidor até o ar com uma ideia nova, de ponta a ponta.

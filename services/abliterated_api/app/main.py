@@ -273,6 +273,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             models[mid] = {"id": mid, "served": mid, "status": "available", "forja": True,
                            "base": r.get("base"), "metrics": r.get("metrics"), "claim_sha256": r.get("claim_sha256"),
                            "system": r.get("system") or "", "price": dict(FORJA_PRICE),
+                           "data_sources": r.get("data_sources") or [],
                            "description": f"IA própria criada na Forja (base {r.get('base', '?')})."}
             ids.add(mid)
         forja_seen.update(mtime=mtime, ids=ids)

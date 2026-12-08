@@ -78,3 +78,50 @@ def test_claim_private_publish_and_revenue_share(c):
     # o operador ajusta a parte
     assert c.post("/admin/community/share", json={"share": 0.5}, headers=A).json()["share"] == 0.5
     assert c.get("/admin/community", headers=A).json()["models"][0]["owner_id"] == creator
+
+
+SOURCES = [{"name": "faq.jsonl", "source": "upload", "license": "dados do dono", "commercial": True, "weight": 1},
+           {"name": "ana/vendas/vendas.jsonl", "source": "kaggle", "ref": "ana/vendas",
+            "url": "https://www.kaggle.com/datasets/ana/vendas", "license": "CC BY-NC-SA 4.0", "commercial": False,
+            "weight": 0.5}]
+
+
+def registry(tmp_path, monkeypatch, sources):
+    reg = tmp_path / "registry.json"
+    reg.write_text(json.dumps([{"id": "ia-cafe", "base": "Qwen/Qwen3-0.6B", "system": "Você é a barista da loja.",
+                                "data_sources": sources, "claim_sha256": hashlib.sha256(CODE.encode()).hexdigest()}]))
+    monkeypatch.setenv("ABLIT_FORJA_REGISTRY", str(reg))
+    monkeypatch.setenv("ABLIT_SIGNUP_OPEN", "1")
+
+
+def test_instructions_and_data_sources_go_with_the_model(tmp_path, up, monkeypatch):
+    registry(tmp_path, monkeypatch, SOURCES)
+    c = make(tmp_path, up)
+    signup(c, "criadora@exemplo.com")
+    c.post("/account/models/claim", json={"code": CODE}, headers=CSRF)
+    m = c.get("/account/models").json()["models"][0]
+    assert m["instructions"] == "Você é a barista da loja."  # o dono vê as instruções com que a IA foi treinada
+    assert m["data_license"] == "não comercial"
+    assert [s["ref"] for s in m["data_sources"]] == [None, "ana/vendas"] and m["data_sources"][1]["commercial"] is False
+    # dado não comercial: não vai para a Comunidade (que tem receita)
+    r = c.post("/account/models/ia-cafe/publish", json={"published": True}, headers=CSRF)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "license_noncommercial"
+    assert "ana/vendas" in r.json()["detail"]["message"]
+    assert c.get("/public/community").json()["models"] == []
+    # tirar da comunidade (ou salvar o texto sem publicar) continua permitido
+    assert c.post("/account/models/ia-cafe/publish", json={"published": False, "title": "Barista"},
+                  headers=CSRF).status_code == 200
+
+
+def test_unknown_license_can_publish_and_public_sees_sources_not_instructions(tmp_path, up, monkeypatch):
+    srcs = [SOURCES[0], {**SOURCES[1], "license": "Other (specified in description)", "commercial": None}]
+    registry(tmp_path, monkeypatch, srcs)
+    c = make(tmp_path, up)
+    signup(c, "criadora@exemplo.com")
+    c.post("/account/models/claim", json={"code": CODE}, headers=CSRF)
+    pub = c.post("/account/models/ia-cafe/publish", json={"published": True}, headers=CSRF).json()
+    assert pub["published"] and pub["data_license"] == "a confirmar"
+    page = c.get("/public/community/ia-cafe").json()
+    assert page["data_license"] == "a confirmar" and len(page["data_sources"]) == 2
+    assert "instructions" not in page  # as instruções são do dono
+    assert "instructions" not in c.get("/public/community").json()["models"][0]

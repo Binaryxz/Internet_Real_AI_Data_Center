@@ -185,6 +185,9 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     from .ai_channels import Channels
 
     channels = Channels(hub)
+    from .ai_market import Market
+
+    market = Market(s.data_dir)
 
     from contextlib import asynccontextmanager
 
@@ -529,10 +532,11 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
 
     factory.on_idle = on_idle
     app.state.ai_hub = hub
+    app.state.market = market
     from . import ai_routes
 
     ai_routes.mount(app, hub, operator=operator, viewer=viewer, get_pipeline=get_pipeline, audit=store.audit,
-                    datasets=datasets, channels=channels)
+                    datasets=datasets, channels=channels, admin=admin, market=market)
 
     @app.post("/os/pipelines/{pid}/messages", status_code=202)
     async def message(pid: str, body: MessageIn, p: Principal = Depends(operator)):
@@ -806,6 +810,8 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
             recipe["topic"] = recipe.get("topic") or pl.idea.text or pl.title
             recipe["name"] = recipe.get("name") or pl.title.split(" · iteração")[0]
             factory.live.emit(pl.id, "message", role="user", text="Ensinar esta IA na Forja.", by=p.name)
+            # de onde vêm os dados (origem, licença, peso): vai com o modelo para o Abliterated
+            recipe["data_sources"] = datasets.manifest(hub.root(pl.id))
             mat = datasets.sample(hub.root(pl.id))  # dados do dono, com peso
             if mat["examples"] or mat["documents"]:
                 recipe["examples"] = recipe["examples"] + [{"prompt": e["prompt"], "response": e.get("response", "")}

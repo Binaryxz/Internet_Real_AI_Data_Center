@@ -1263,6 +1263,27 @@ async function pageCompare(sub) {
 }
 
 // ------------------------------------------------------------------ comunidade
+const LICENSE_TAG = { "liberada": ["dados liberados para uso comercial", "ok"], "a confirmar": ["licença de dados a confirmar", "wait"],
+  "não comercial": ["dados não comerciais", "bad"] };
+const SOURCE_PT = { upload: "enviado pelo dono", huggingface: "Hugging Face", kaggle: "Kaggle", gcs: "Google Cloud Storage" };
+
+function dataBlock(m, mine) {
+  // Origem e licença de cada conjunto usado no treino; as instruções da IA só aparecem para o dono.
+  const [label, kind] = LICENSE_TAG[m.data_license] || LICENSE_TAG["liberada"];
+  const srcs = m.data_sources || [];
+  return h("div", { class: "bx-stack-v" },
+    h("div", { class: "bx-hstack" }, h("b", {}, "Dados de treino"), tag(label, kind)),
+    srcs.length ? h("ul", { class: "bx-small" }, srcs.map((s) => h("li", {},
+      s.url ? h("a", { class: "bx-link", href: s.url, target: "_blank", rel: "noopener" }, s.ref || s.name) : (s.ref || s.name),
+      ` · ${SOURCE_PT[s.source] || s.source} · licença: ${s.license || "desconhecida"}`,
+      s.commercial === false ? " (não comercial)" : s.commercial === null ? " (a confirmar)" : "",
+      ` · peso ${fmt(s.weight, 1)}`)))
+      : h("p", { class: "bx-small bx-muted" }, "Treinada só com perguntas geradas a partir da descrição da IA."),
+    mine && m.data_license === "não comercial" ? h("p", { class: "bx-small" }, "Não pode ir para a Comunidade (que tem receita): retreine sem os dados não comerciais.") : null,
+    mine ? h("details", {}, h("summary", { class: "bx-small" }, "Instruções da IA (o papel com que foi treinada; só você vê)"),
+      code(m.instructions || "(sem instruções registradas)")) : null);
+}
+
 async function pageMyModels() {
   const r = await get("/account/models");
   const code = input({ placeholder: "bxc_…", autocomplete: "off", spellcheck: "false" });
@@ -1285,6 +1306,7 @@ async function pageMyModels() {
       h("div", { class: "bx-hash" }, `modelo: ${m.id}`),
       h("div", { class: "st-kpis" }, kpi("Chamadas", fmt(m.calls)), kpi("Receita gerada", usdTiny(m.revenue_usd)), kpi("Sua parte", usdTiny(m.creator_earned_usd), `${fmt(r.share * 100)}% de cada uso por outra conta`),
         m.eval ? kpi("Prova", `${fmt(m.eval.before, 2)} → ${fmt(m.eval.after, 2)}`, (m.eval.metric || "").toUpperCase()) : null),
+      dataBlock(m, true),
       h("div", { class: "st-form" }, field("Nome na Comunidade", title), field("Descrição", desc)),
       h("div", { class: "st-ctas" }, m.published ? btn("Tirar da Comunidade", pub(false), "bx-btn--ghost") : btn("Publicar na Comunidade", pub(true)),
         btn("Salvar texto", pub(m.published), "bx-btn--ghost bx-btn--plain"),
@@ -1341,7 +1363,8 @@ async function pageCommunityModel(sub) {
         h("dt", {}, "Modelo"), h("dd", { class: "bx-hash" }, m.id),
         h("dt", {}, "Base"), h("dd", {}, m.base || "—"),
         since ? h("dt", {}, "Publicada em") : null, since ? h("dd", {}, since) : null,
-        h("dt", {}, "Criador"), h("dd", {}, `recebe ${fmt(m.share * 100)}% do valor de cada uso`))),
+        h("dt", {}, "Criador"), h("dd", {}, `recebe ${fmt(m.share * 100)}% do valor de cada uso`)),
+      dataBlock(m, false)),
     h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Usar pela API"),
       h("p", { class: "bx-small bx-muted" }, "Mesma API e mesma chave dos outros modelos; só muda o nome do modelo."),
       code(`curl ${BASE}/v1/chat/completions \\\n  -H "Authorization: Bearer bx_SUA_CHAVE" -H "Content-Type: application/json" \\\n  -d '{"model":"${m.id}","messages":[{"role":"user","content":"Olá"}]}'`),
