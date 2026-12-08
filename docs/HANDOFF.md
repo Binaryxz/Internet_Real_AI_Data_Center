@@ -214,7 +214,7 @@ A lista completa está em `git log --reverse --oneline`.
 
 ## 8. Estado atual e pendências
 
-No ar: tudo da seção 7 até "Streaming e página da IA". Comparativo da tarefa e catálogo de dados estão no branch, esperando publicar.
+No ar: tudo da seção 7 (deploy `d3a2aed`, conferido por hash em 2026-12-08).
 
 Esperando o dono:
 - **Kimi K3 obliterado** (via kimi-k3-in-c): precisa de servidor dedicado, cerca de US$ 700/mês + US$ 350 de instalação. Nada contratado.
@@ -223,7 +223,6 @@ Esperando o dono:
 - **IA "monitorar dados públicos"** (`pl_dc482ea46330`, versão no ar `pl_699c0e8194e0`): app voltou sozinho após o reinício (status operacional).
 
 A fazer:
-- Publicar comparativo e catálogo (push para `deploy`) e conferir no ar.
 - **Kaggle:** o admin precisa colar usuário e chave (kaggle.json) em Conexões (admin) na página da IA; só foi testado com simulação.
 - Catálogo: Google Drive e BigQuery ainda não entraram.
 - Item #5: melhorar a IA mantém o mesmo pipeline, com versões dentro (hoje cada iteração aparece na lista).
