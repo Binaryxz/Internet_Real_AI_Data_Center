@@ -789,8 +789,23 @@ const kbChecks = (kbs, chosen = []) => h("div", { class: "bx-stack-v" }, kbs.len
 const checkedIn = (box) => [...box.querySelectorAll("input:checked")].map((i) => i.value);
 const kbSize = (b) => (b >= 1048576 ? `${fmt(b / 1048576, 1)} MB` : `${fmt(Math.max(1, b / 1024))} KB`);
 
+function presetCard(p) {
+  const install = btn("Instalar", async () => {
+    const d = await get(`/account/presets/${p.slug}/install`, { method: "POST" });
+    toast(`Preset instalado: prompt "${d.prompt.name}" e base com ${fmt(d.files)} arquivo(s).`);
+    render();
+  });
+  return h("div", { class: "st-card" },
+    h("div", { class: "bx-hstack" }, h("h3", { class: "bx-h3" }, p.name), tag(`${fmt(p.files.length)} arquivos`, "deep")),
+    h("p", { class: "bx-prose" }, p.summary),
+    p.variables.length ? h("p", { class: "bx-small bx-muted" }, `Variáveis: ${p.variables.join(", ")}`) : null,
+    p.note ? h("div", { class: "st-banner st-banner--deep" }, p.note) : null,
+    h("div", { class: "bx-hstack bx-mt-4" }, install));
+}
+
 async function pageKnowledge() {
-  const [prompts, kbs, keys] = await Promise.all([get("/account/prompts"), get("/account/rag/collections"), get("/account/keys")]);
+  const [prompts, kbs, keys, presets] = await Promise.all([get("/account/prompts"), get("/account/rag/collections"),
+    get("/account/keys"), get("/account/presets")]);
   const active = keys.filter((k) => k.active);
   const avail = S.models.filter((m) => m.status === "available" && !m.forja);
   let editing = null;
@@ -937,6 +952,11 @@ async function pageKnowledge() {
   return wrap(
     pagehead("Console", "Prompts e RAG", "Guarde prompts de sistema, peça para outra IA escrever ou melhorar, e ligue bases de conhecimento com seus arquivos. Use na API com prompt_id e collection_ids, ou no Playground.",
       [h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/docs/prompts-rag" }, "Como usar na API")]),
+    presets.length ? h("div", {},
+      h("h2", { class: "bx-h3" }, "Presets prontos"),
+      h("p", { class: "bx-small bx-muted" }, "Instale um prompt pronto com a sua base de conhecimento. Depois é seu: edite, acrescente arquivos ou apague."),
+      h("div", { class: "st-split bx-mt-4" }, presets.map(presetCard))) : null,
+    h("h2", { class: "bx-h3 bx-mt-6" }, "Criar do zero"),
     editor,
     h("h2", { class: "bx-h3 bx-mt-6" }, "Prompts salvos"), list,
     h("h2", { class: "bx-h3 bx-mt-6" }, "Bases de conhecimento (RAG)"),

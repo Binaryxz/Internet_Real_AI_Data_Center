@@ -902,6 +902,9 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     workspace.mount(app, ws, models=models, run_chat=run_chat, chat_model=ChatRequest, require_key=require_key,
                     owner_of=owner_of, load_key=load_key, current_user=acc["current_user"], csrf=acc["csrf"],
                     own_key=acc["own_key"], env=env)
+    from . import presets
+    presets.mount(app, ws, require_key=require_key, owner_of=owner_of, current_user=acc["current_user"],
+                  csrf=acc["csrf"])
     purge_logs()
     return app
 
