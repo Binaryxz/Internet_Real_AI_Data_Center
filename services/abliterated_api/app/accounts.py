@@ -88,6 +88,10 @@ class PlaygroundIn(BaseModel):
     rag_top_k: int | None = Field(default=None, ge=1, le=12)
 
 
+class HistoryIn(BaseModel):
+    enabled: bool
+
+
 class TopUpRequestIn(BaseModel):
     usd: float = Field(ge=5, le=10_000)
 
@@ -116,6 +120,9 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
     for col in ("acct_hash", "acct_last4"):
         if col not in cols:
             store.db.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
+    for col in ("usage_history", "spent_micro"):  # sem logs: histórico só por opt-in; gasto como total corrente
+        if col not in cols:
+            store.db.execute(f"ALTER TABLE users ADD COLUMN {col} INTEGER DEFAULT 0")
     store.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_acct ON users(acct_hash)")
     store.db.commit()
     pepper_file = data_dir / "account_pepper"
@@ -134,13 +141,15 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
     def current_user(bx_session: str | None = Cookie(default=None)) -> dict:
         if not bx_session:
             raise HTTPException(401, {"code": "not_logged_in"})
-        rows = store.q("SELECT u.id, u.email, u.credits_micro, u.active, u.created, u.acct_last4 FROM sessions s "
+        rows = store.q("SELECT u.id, u.email, u.credits_micro, u.active, u.created, u.acct_last4, "
+                       "COALESCE(u.usage_history, 0), COALESCE(u.spent_micro, 0) FROM sessions s "
                        "JOIN users u ON u.id = s.user_id WHERE s.token_sha256=? AND s.expires > ?",
                        (_sha(bx_session), time.time()))
         if not rows or not rows[0][3]:
             raise HTTPException(401, {"code": "not_logged_in"})
         r = rows[0]
-        return {"id": r[0], "email": r[1], "credits": r[2], "created": r[4], "last4": r[5]}
+        return {"id": r[0], "email": r[1], "credits": r[2], "created": r[4], "last4": r[5], "history": bool(r[6]),
+                "spent": r[7]}
 
     def csrf(x_bx_csrf: str | None = Header(default=None)):
         if x_bx_csrf != "1":
@@ -271,7 +280,8 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
     @app.get("/account/me")
     def me(user: dict = Depends(current_user)):
         return {"id": user["id"], "email": user["email"], "balance_usd": user["credits"] / MICRO,
-                "created": user["created"], "account_hint": f"•••• {user['last4']}" if user["last4"] else None}
+                "created": user["created"], "account_hint": f"•••• {user['last4']}" if user["last4"] else None,
+                "usage_history": user["history"], "spent_usd": user["spent"] / MICRO}
 
     # ------------------------------------------------------------- chaves do cliente
     def own_key(user: dict, kid: str) -> None:
@@ -309,6 +319,8 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
     @app.get("/account/usage")
     def usage(days: int = 30, user: dict = Depends(current_user)):
         days = max(1, min(days, 90))
+        if not user["history"]:  # sem logs (padrão): não existe histórico para mostrar
+            return {"days": days, "history": False, "spent_usd": user["spent"] / MICRO, "by_day": [], "recent": []}
         since = time.time() - days * 86400
         by_day = store.q("SELECT CAST(ts/86400 AS INTEGER), model, COUNT(*), SUM(prompt_tokens), "
                          "SUM(completion_tokens), SUM(cost_micro), SUM(status=403) FROM usage "
@@ -316,7 +328,7 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
         recent = store.q("SELECT ts, key_id, model, api, status, prompt_tokens, completion_tokens, cost_micro, "
                          "latency_ms, error FROM usage WHERE owner_id=? ORDER BY ts DESC LIMIT 50", (user["id"],))
         return {
-            "days": days,
+            "days": days, "history": True, "spent_usd": user["spent"] / MICRO,
             "by_day": [{"day": d * 86400, "model": m, "requests": n, "prompt_tokens": pt or 0,
                         "completion_tokens": ct or 0, "cost_usd": (c or 0) / MICRO, "blocked": b or 0}
                        for d, m, n, pt, ct, c, b in by_day],
@@ -324,6 +336,17 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
                         "prompt_tokens": r[5], "completion_tokens": r[6], "cost_usd": (r[7] or 0) / MICRO,
                         "latency_ms": round(r[8] or 0), "error": r[9]} for r in recent],
         }
+
+    @app.post("/account/usage/history", dependencies=[Depends(csrf)])
+    def usage_history(body: HistoryIn, user: dict = Depends(current_user)):
+        """Liga ou desliga o histórico por pedido da conta. Desligar apaga o que havia (e o extrato de uso)."""
+        store.q("UPDATE users SET usage_history=? WHERE id=?", (int(body.enabled), user["id"]))
+        if not body.enabled:
+            store.q("DELETE FROM usage WHERE owner_id=?", (user["id"],))
+            store.q("DELETE FROM ledger WHERE key_id=? AND kind='usage'", (user["id"],))
+            with store.lock:
+                store.db.execute("VACUUM")
+        return {"usage_history": body.enabled}
 
     # ------------------------------------------------------------- políticas do cliente
     @app.get("/account/policies")
@@ -414,7 +437,7 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
         rows = store.q("SELECT u.id, COALESCE(u.email, '•••• ' || u.acct_last4), u.credits_micro, u.active, "
                        "u.created, "
                        "(SELECT COUNT(*) FROM keys k WHERE k.owner_id=u.id AND k.active=1), "
-                       "(SELECT COALESCE(SUM(cost_micro),0) FROM usage g WHERE g.owner_id=u.id) "
+                       "COALESCE(u.spent_micro, 0) "
                        "FROM users u ORDER BY u.created DESC")
         return [{"id": r[0], "email": r[1], "balance_usd": r[2] / MICRO, "active": bool(r[3]), "created": r[4],
                  "active_keys": r[5], "spent_usd": r[6] / MICRO} for r in rows]

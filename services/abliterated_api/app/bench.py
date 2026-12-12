@@ -128,13 +128,17 @@ class Bench:
 
     # -- medido aqui
     def measured(self, days: int = 14) -> dict[str, dict]:
-        """tokens/s ponta a ponta (inclui ler o pedido) das chamadas reais, por modelo."""
-        rows = self.store.q("SELECT model, completion_tokens, latency_ms FROM usage WHERE status=200 AND ts>? "
-                            "AND completion_tokens>=20 AND latency_ms>0", (time.time() - days * 86400,))
+        """tokens/s ponta a ponta (inclui ler o pedido) das chamadas reais, por modelo (média)."""
+        # sem logs: vem dos totais anônimos do dia (soma de tokens/s e quantas chamadas), não de registro por pedido
+        rows = self.store.q("SELECT model, SUM(tps_n), SUM(tps_sum) FROM usage_daily WHERE day>=? GROUP BY model",
+                            (int(time.time() // 86400) - days,))
         by: dict[str, list[float]] = {}
-        for model, ct, ms in rows:
-            by.setdefault(self.models.canon(model), []).append(ct / (ms / 1000))
-        return {m: {"tps": round(statistics.median(v), 1), "calls": len(v)} for m, v in by.items()}
+        for model, n, total in rows:
+            if n:
+                b = by.setdefault(self.models.canon(model), [0, 0.0])
+                b[0] += n
+                b[1] += total
+        return {m: {"tps": round(v[1] / v[0], 1), "calls": v[0]} for m, v in by.items()}
 
     # -- página
     def public(self) -> dict:

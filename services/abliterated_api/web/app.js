@@ -310,10 +310,10 @@ function pageHome() {
   const open = canSignup();
   return h("div", {},
     h("section", { class: "bx-deep st-hero" }, h("div", { class: "bx-wrap" },
-      h("div", { class: "bx-hstack" }, h("span", { class: "bx-badge" }, "BINARY AI OS"), h("span", { class: "bx-badge" }, open ? "ACESSO ABERTO" : "ACESSO POR CONVITE")),
+      h("div", { class: "bx-hstack" }, h("span", { class: "bx-badge" }, "BINARY AI OS"), h("span", { class: "bx-badge" }, open ? "ACESSO ABERTO" : "ACESSO POR CONVITE"), h("span", { class: "bx-badge" }, "SEM LOGS")),
       h("h1", { class: "bx-display bx-mt-5" }, "Modelos sem recusas, com as regras que você define."),
       h("div", { class: "st-split st-hero__row" }, h("div", {},
-        h("p", { class: "bx-prose" }, "Abliterated é o módulo de modelos do Binary AI OS: uma API compatível com OpenAI e Anthropic para modelos obliterados hospedados pela Binary. Você paga pelo uso, liga as suas próprias políticas e o conteúdo dos pedidos não é guardado."),
+        h("p", { class: "bx-prose" }, "Abliterated é o módulo de modelos do Binary AI OS: uma API compatível com OpenAI e Anthropic para modelos obliterados hospedados pela Binary. Você paga pelo uso, liga as suas próprias políticas e nada do que você manda fica registrado: sem logs."),
         h("div", { class: "st-ctas" },
           h("a", { class: "bx-btn", href: S.me ? "#/console" : "#/criar-conta" }, S.me ? "Abrir o console" : open ? "Criar conta" : "Pedir acesso"),
           h("a", { class: "bx-btn bx-btn--ghost", href: "#/docs" }, "Ler a documentação"))),
@@ -321,8 +321,9 @@ function pageHome() {
     h("section", { class: "bx-deep bx-section" }, h("div", { class: "bx-wrap st-features" },
       [["01", "Troca de base URL", "Use o SDK da OpenAI ou da Anthropic que você já tem. Mude a base URL e a chave; o resto do código fica igual."],
         ["02", "Políticas suas", "Regras por regex ou por juiz, em modo monitorar ou bloquear, por projeto ou por pedido. Comece em rascunho e só aplique quando estiver seguro."],
-        ["03", "Zero retenção de conteúdo", "Guardamos só metadados de cobrança: modelo, tokens, custo, latência e status. Nem o texto, nem hash do texto."],
+        ["03", "Sem logs", "Não guardamos o texto dos pedidos nem das respostas, e nem um registro por pedido: nada de horário, IP, chave ou modelo de cada chamada. Fica só o seu saldo."],
       ].map(([n, t, p]) => h("div", {}, h("div", { class: "bx-numbers__n" }, n), h("h4", {}, t), h("p", {}, p))))),
+    noLogsSection(),
     h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
       pagehead("Veja funcionando", "Do cadastro à primeira resposta", "Gravações reais da interface: o playground, as chaves com o consumo e o console do Binary AI OS."),
       h("div", { class: "st-gifs" }, GIFS.map(([src, t, p]) => h("figure", { class: "st-gif" },
@@ -335,6 +336,34 @@ function pageHome() {
     h("section", { class: "bx-sage bx-section--tight" }, h("div", { class: "bx-wrap bx-small bx-muted" },
       "Uso responsável: existe um piso fixo que não pode ser desligado por ninguém (conteúdo sexual envolvendo menores). Contas são para maiores de 18 anos. Veja os ",
       h("a", { class: "bx-link", href: "#/termos" }, "termos"), ".")));
+}
+
+const NOLOG_NEVER = [
+  "O texto dos pedidos e das respostas, nem um hash dele.",
+  "Registro por pedido: horário, IP, chave, modelo, tokens ou status de cada chamada.",
+  "Linhas de acesso no servidor web e nos motores dos modelos (desligadas ou filtradas antes de chegar ao disco).",
+  "Conversas do playground: vivem só na aba do navegador.",
+];
+const NOLOG_KEPT = [
+  "Seu saldo e o total gasto (um número que sobe, sem datas nem detalhes).",
+  "Totais do dia por modelo, somados de todos os clientes: sem chave, conta, hora ou IP.",
+  "Prompts salvos e arquivos de RAG, só se você salvar, até você apagar.",
+  "Recargas e pagamentos (são registros financeiros).",
+];
+function noLogsSection() {
+  const li = (t) => h("li", {}, t);
+  return h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
+    pagehead("Privacidade", "Sem logs, de verdade", "Modelos obliterados atraem pesquisa sensível: red team, segurança, temas difíceis. Por isso o padrão é não registrar nada que ligue um pedido a você.",
+      [h("a", { class: "bx-btn bx-btn--ghost", href: "#/dados" }, "Detalhes")]),
+    h("div", { class: "st-split" },
+      h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Não existe"), h("ul", { class: "bx-prose" }, NOLOG_NEVER.map(li))),
+      h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Existe (e só isso)"), h("ul", { class: "bx-prose" }, NOLOG_KEPT.map(li)))),
+    h("div", { class: "st-card bx-mt-5" }, h("ul", { class: "bx-prose" },
+      [["Servidor próprio", "Os pesos rodam em servidores da Binary. O texto não é enviado a nenhum provedor de IA."],
+        ["Conta sem email", "Dá para abrir conta só com um número e uma senha, e pagar em Bitcoin ou Monero."],
+        ["Histórico só se você quiser", "Quer ver seus pedidos no console? Ligue o histórico. Desligou, apagamos o que havia."],
+      ].map(([t, p]) => h("li", {}, h("b", {}, `${t}. `), p)))),
+    h("p", { class: "bx-small bx-muted bx-mt-5" }, "Limite honesto: como em qualquer site, o provedor de rede vê que houve uma conexão. Se isso importa para você, use VPN ou Tor.")));
 }
 
 function modelList() {
@@ -459,10 +488,10 @@ function pagePrivacy() {
     pagehead("Dados", "O que guardamos e o que não guardamos"),
     h("div", { class: "st-split" },
       h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Guardamos"), h("p", { class: "bx-prose" },
-        "Para cada pedido: data, chave, modelo, formato (OpenAI/Anthropic/playground), status, tokens de entrada e saída, custo, latência e o código da política que barrou, se houver. Da conta: email, hash da senha (scrypt), saldo, versão dos termos aceita. O que você mesmo salva: prompts de sistema e arquivos das bases de conhecimento (RAG), até você apagar.")),
+        "Da conta: email (ou só o número da conta), hash da senha (scrypt), saldo, total gasto e versão dos termos aceita. Do serviço: totais do dia por modelo somados de todos os clientes (pedidos, tokens, custo), sem chave, conta, hora ou IP. Recargas e pagamentos. O que você mesmo salva: prompts de sistema e arquivos das bases de conhecimento (RAG), até você apagar. Se você ligar o histórico de uso no console, guardamos o seu registro por pedido (sem texto) até você desligar.")),
       h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Não guardamos"), h("p", { class: "bx-prose" },
-        "O texto dos pedidos e das respostas, nem um hash dele. Nada do playground fica salvo: a conversa vive só na aba do navegador. Chaves de API são guardadas só como SHA-256."))),
-    h("p", { class: "bx-small bx-muted bx-mt-6" }, "Os logs de acesso do servidor são desligados. Os pesos dos modelos rodam em servidores da Binary; o texto não é enviado a terceiros.")));
+        "Logs. O texto dos pedidos e das respostas, nem um hash dele. Registro por pedido (horário, IP, chave, modelo, tokens, status). Nada do playground: a conversa vive só na aba do navegador. Chaves de API ficam só como SHA-256."))),
+    h("p", { class: "bx-small bx-muted bx-mt-6" }, "Os logs de acesso do servidor web são desligados e as linhas por pedido dos motores dos modelos são filtradas antes de chegar ao disco. O banco apaga zerando o que foi apagado. Os pesos rodam em servidores da Binary; o texto não é enviado a terceiros. O provedor de rede vê que houve uma conexão, como em qualquer site.")));
 }
 
 async function pageTerms() {
@@ -555,14 +584,15 @@ async function pageConsole() {
   const d = daily(u.by_day, 30);
   const spent = d.reduce((a, x) => a + x.cost, 0);
   const reqs = d.reduce((a, x) => a + x.requests, 0);
+  const hist = u.history;
   const lowBalance = S.me.balance_usd < 1;
   return wrap(
-    pagehead("Console", "Visão geral", "Saldo, gasto e atalhos. Tudo o que é mostrado aqui são metadados: o conteúdo dos pedidos não é guardado."),
+    pagehead("Console", "Visão geral", hist ? "Saldo, gasto e atalhos. O histórico de uso está ligado (só metadados, nunca o texto)." : "Saldo, gasto e atalhos. Sem logs: não guardamos registro dos seus pedidos, só o saldo e o total gasto."),
     lowBalance ? h("div", { class: "st-banner" }, "Saldo baixo. ", h("a", { class: "bx-link", href: "#/console/creditos" }, "Pedir recarga")) : null,
     h("div", { class: "st-kpis bx-mt-5" },
-      kpi("Saldo", usd(S.me.balance_usd)), kpi("Gasto · 30 dias", usdTiny(spent)),
-      kpi("Pedidos · 30 dias", fmt(reqs)), kpi("Chaves ativas", fmt(keys.filter((k) => k.active).length))),
-    h("div", { class: "st-card bx-mt-5" }, h("div", { class: "bx-eyebrow" }, "Gasto por dia (US$)"), chart(d, (p) => p.cost, (p) => day(p.day))),
+      kpi("Saldo", usd(S.me.balance_usd)), hist ? kpi("Gasto · 30 dias", usdTiny(spent)) : kpi("Gasto total", usdTiny(u.spent_usd)),
+      hist ? kpi("Pedidos · 30 dias", fmt(reqs)) : kpi("Registro de pedidos", "nenhum", "sem logs"), kpi("Chaves ativas", fmt(keys.filter((k) => k.active).length))),
+    hist ? h("div", { class: "st-card bx-mt-5" }, h("div", { class: "bx-eyebrow" }, "Gasto por dia (US$)"), chart(d, (p) => p.cost, (p) => day(p.day))) : null,
     h("div", { class: "st-split bx-mt-5" },
       h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Primeira chamada"),
         h("p", { class: "bx-small bx-muted" }, keys.length ? "Use uma das suas chaves no lugar de bx_SUA_CHAVE." : "Crie uma chave e cole no lugar de bx_SUA_CHAVE."),
@@ -632,6 +662,14 @@ async function pageKeys() {
 async function pageUsage() {
   const days = +(sessionStorage.getItem("ablit_days") || 30);
   const u = await get(`/account/usage?days=${days}`);
+  if (!u.history) {
+    return wrap(
+      pagehead("Console", "Uso", "Sem logs: não existe registro dos seus pedidos para mostrar. Guardamos só o saldo e o total gasto."),
+      h("div", { class: "st-kpis" }, kpi("Saldo", usd(S.me.balance_usd)), kpi("Gasto total", usdTiny(u.spent_usd))),
+      h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Histórico de uso (opcional)"),
+        h("p", { class: "bx-prose" }, "Se quiser ver gráfico por dia e os últimos pedidos, ligue o histórico. Ele guarda só metadados de cada pedido da sua conta (horário, chave, modelo, tokens, custo, status), nunca o texto. Desligou, apagamos tudo."),
+        btn("Ligar histórico de uso", async () => { await api("/account/usage/history", { method: "POST", body: { enabled: true } }); toast("Histórico ligado. Vale a partir de agora."); render(); })));
+  }
   const d = daily(u.by_day, days);
   const byModel = {};
   for (const r of u.by_day) {
@@ -642,7 +680,11 @@ async function pageUsage() {
   const pills = h("div", { class: "st-pill-nav" }, [7, 30, 90].map((n) => h("a", { href: "#/console/uso", "aria-current": n === days ? "page" : null,
     onclick: (e) => { e.preventDefault(); sessionStorage.setItem("ablit_days", n); render(); } }, `${n} dias`)));
   return wrap(
-    pagehead("Console", "Uso", "Só metadados: modelo, tokens, custo, latência e status. Nenhum texto de pedido ou resposta."),
+    pagehead("Console", "Uso", "Histórico ligado: só metadados (modelo, tokens, custo, latência e status), nunca o texto.",
+      [btn("Desligar e apagar histórico", async () => {
+        if (!confirm("Desligar o histórico e apagar todos os registros de uso da conta?")) return;
+        await api("/account/usage/history", { method: "POST", body: { enabled: false } }); toast("Histórico desligado e apagado."); render();
+      }, "bx-btn--danger")]),
     pills,
     h("div", { class: "st-kpis" }, kpi("Pedidos", fmt(tot.r)), kpi("Tokens", fmt(tot.t)), kpi("Custo", usdTiny(tot.c)), kpi("Bloqueados", fmt(tot.b))),
     h("div", { class: "st-card bx-mt-5" }, h("div", { class: "bx-eyebrow" }, "Pedidos por dia"), chart(d, (p) => p.requests, (p) => day(p.day))),
@@ -1308,26 +1350,24 @@ async function adminModels() {
 
 async function adminUsage() {
   const [u, accounts] = await Promise.all([A("/admin/usage"), A("/admin/accounts")]);
-  const keyName = Object.fromEntries(u.keys.map((k) => [k.id, k.name]));
   const byModel = {};
   for (const r of u.by_model) {
     const m = byModel[r.model] || (byModel[r.model] = { model: r.model, requests: 0, tokens: 0, cost: 0, blocked: 0 });
     m.requests += r.requests; m.tokens += r.prompt_tokens + r.completion_tokens; m.cost += r.cost_usd; m.blocked += r.blocked;
   }
-  return awrap("Uso", "Agregados de metadados, desde o início. Nenhum conteúdo de pedido é guardado.",
+  return awrap("Uso", "Sem logs: totais por dia e modelo somados de todos os clientes (sem chave, conta, hora ou IP) e o gasto acumulado de cada chave.",
     h("h2", { class: "bx-h3" }, "Por modelo"),
     h("div", { class: "bx-mt-4" }, table([
       { label: "Modelo", get: (m) => m.model }, { label: "Pedidos", num: true, get: (m) => fmt(m.requests) },
       { label: "Tokens", num: true, get: (m) => fmt(m.tokens) }, { label: "Bloqueados", num: true, get: (m) => fmt(m.blocked) },
       { label: "Receita", num: true, get: (m) => usdTiny(m.cost) },
     ], Object.values(byModel), "Sem uso.")),
-    h("h2", { class: "bx-h3 bx-mt-6" }, "Por chave e modelo"),
+    h("h2", { class: "bx-h3 bx-mt-6" }, "Por chave (gasto acumulado)"),
     h("div", { class: "bx-mt-4" }, table([
-      { label: "Chave", get: (r) => h("div", {}, h("div", {}, keyName[r.key_id] || "—"), h("div", { class: "bx-hash" }, r.key_id)) },
-      { label: "Modelo", get: (r) => r.model }, { label: "Pedidos", num: true, get: (r) => fmt(r.requests) },
-      { label: "OK", num: true, get: (r) => fmt(r.ok) }, { label: "Bloqueados", num: true, get: (r) => fmt(r.blocked) },
-      { label: "Custo", num: true, get: (r) => usdTiny(r.cost_usd) },
-    ], u.by_model, "Sem uso.")),
+      { label: "Chave", get: (k) => h("div", {}, h("div", {}, k.name), h("div", { class: "bx-hash" }, k.id)) },
+      { label: "Projeto", get: (k) => k.project }, { label: "Ativa", get: (k) => (k.active ? "sim" : "não") },
+      { label: "Gasto", num: true, get: (k) => usdTiny(k.spent_usd || 0) },
+    ], u.keys.filter((k) => k.spent_usd > 0), "Sem gasto.")),
     h("h2", { class: "bx-h3 bx-mt-6" }, "Por conta"),
     h("div", { class: "bx-mt-4" }, table([
       { label: "Conta", get: (a) => a.email }, { label: "Chaves ativas", num: true, get: (a) => fmt(a.active_keys) },

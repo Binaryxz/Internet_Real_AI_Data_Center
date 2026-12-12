@@ -11,6 +11,10 @@ echo "dados em $DATA"
 
 # Uma nova versão do código reinicia este script: encerra o motor, os modelos e o Ollama da versão anterior.
 pkill -f "deploy/orbit/motor.py" 2>/dev/null; pkill -f "coli serve" 2>/dev/null; pkill -f "ollama serve" 2>/dev/null
+# sem logs: tira dos logs antigos as linhas por pedido (colibri e Ollama) que ficaram de antes
+for f in "$DATA"/colibri-*.log "$DATA/ollama.log"; do
+  [ -f "$f" ] && grep -av -E '^\[api\] [^ ]+ - "|\] turn [0-9]+:|^\[GIN\]' "$f" > "$f.tmp"; [ -f "$f.tmp" ] && mv -f "$f.tmp" "$f"
+done
 sleep 1
 
 cd "$ROOT"
@@ -25,7 +29,8 @@ export OLLAMA_HOST=127.0.0.1:11435 OLLAMA_MODELS="$DATA/ollama" OLLAMA_KEEP_ALIV
 OLLAMA_DIR="$DATA/ollama-bin"
 (
   python "$ROOT/deploy/orbit/get_ollama.py" "$OLLAMA_DIR" || echo "falhou o download do Ollama; o motor baixa direto do Hugging Face"
-  [ -x "$OLLAMA_DIR/bin/ollama" ] && "$OLLAMA_DIR/bin/ollama" serve > "$DATA/ollama.log" 2>&1 &
+  # sem logs: a linha por pedido do Ollama ([GIN] … POST …) não vai para o disco
+  [ -x "$OLLAMA_DIR/bin/ollama" ] && { "$OLLAMA_DIR/bin/ollama" serve 2>&1 | grep --line-buffered -v '^\[GIN\]' > "$DATA/ollama.log"; } &
   for _ in $(seq 1 60); do python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:11435/api/version',timeout=2)" 2>/dev/null && break; sleep 1; done
   # Modelos extras só pelo Ollama (os próprios estão em models.json e são do motor). BX_SKIP_PULL=1 desliga.
   if [ "${BX_SKIP_PULL:-0}" != "1" ]; then

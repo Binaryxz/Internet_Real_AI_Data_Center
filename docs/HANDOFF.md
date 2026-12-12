@@ -193,6 +193,7 @@ As outras ficam com o dono ou no volume do servidor.
 | 2026-12-08 | Provas de mercado | a IA faz as mesmas provas públicas usadas para medir outros modelos (MMLU-Pro no recorte da área, GPQA Diamond, Exame da OAB), com as mesmas perguntas e a mesma correção dos modelos de referência do motor; roda sozinha quando uma versão vai ao ar e pelo botão **Refazer e recomparar**; histórico com diferença entre rodadas; aviso no chat do pipeline |
 | 2026-12-12 | API obliterada | streaming (SSE) em `/v1/chat/completions` e `/v1/messages`, com cobrança no fim; `/v1/models` lista só o que responde; motor liga o 35B MoE com menos RAM |
 | 2026-12-12 | Prompts e RAG na API obliterada | (gerador com `stream: true`: em CPU passa dos ~100 s do gateway do Flux sem streaming) prompts de sistema salvos (`prompt_id`, `{{variaveis}}`), gerador de prompt por outra IA (`/v1/prompts/generate`, padrão o modelo com `prompt_writer: true` no `models.yaml`), bases de conhecimento com anexos (txt/md/csv/json/html/código/pdf/docx/pptx/xlsx, até 10 MB) e `collection_ids` no chat; tela **Console → Prompts e RAG** e seletores no Playground; código em `services/abliterated_api/app/workspace.py` |
+| 2026-12-12 | Sem logs na API obliterada | sem registro por pedido (padrão): só saldo, gasto acumulado (`spent_micro` em keys/users) e totais anônimos do dia por modelo (`usage_daily`, sem chave/conta/hora/IP); histórico por pedido só por opt-in no console (desligar apaga); parte do criador somada por dia; logs antigos dobrados e apagados na partida (`nolog_v1`, `secure_delete` + `VACUUM`); motor e start.sh filtram as linhas por pedido do colibri e do Ollama; seção "Sem logs, de verdade" na página inicial, privacidade e termos |
 
 A lista completa está em `git log --reverse --oneline`.
 
@@ -214,6 +215,11 @@ A lista completa está em `git log --reverse --oneline`.
   Importação amostra até 20 mil linhas (padrão 2 mil), espalhadas pelo conjunto. Licença: comercial /
   não comercial / a confirmar; a comunidade do Abliterated tem receita, então dado não comercial bloqueia publicar.
   O token do Google é sempre trocado em `oauth2.googleapis.com` (o `token_uri` do JSON é ignorado, contra SSRF).
+- **Sem logs:** nada liga um pedido a uma pessoa. O que fica: saldo, gasto acumulado por chave/conta (um número),
+  `usage_daily` (dia × modelo × formato, somado de todos) e o que o cliente pede para guardar (prompts, RAG,
+  histórico opt-in). A velocidade medida (`bench.measured`) e as estatísticas da comunidade saem do `usage_daily`.
+  Recargas e pagamentos continuam registrados (são financeiros). Não prometa o que a rede não garante: o Flux
+  vê a conexão; o site diz isso e sugere VPN/Tor.
 - **RAG sem embeddings:** busca por palavras (SQLite FTS5, BM25, sem acento) porque o servidor é só CPU e um modelo
   de embeddings disputaria RAM com os de chat. Trechos de ~1200 caracteres com sobreposição; até 8 mil caracteres
   de contexto por pedido. Os trechos entram na mensagem de sistema (uma só: alguns templates recusam duas) e passam

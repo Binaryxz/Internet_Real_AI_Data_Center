@@ -89,6 +89,7 @@ def test_login_ok_and_email_case(c):
 
 def test_customer_key_uses_account_wallet(c, up):
     signup(c)
+    assert c.post("/account/usage/history", json={"enabled": True}, headers=CSRF).json()["usage_history"] is True
     k = make_key(c)
     auth = {"authorization": f"Bearer {k['key']}"}
     r = c.post("/v1/chat/completions", headers=auth,
@@ -163,6 +164,7 @@ def test_account_policy_patch_and_delete(c):
 
 def test_playground_runs_with_own_key_only(c, up):
     signup(c)
+    c.post("/account/usage/history", json={"enabled": True}, headers=CSRF)
     k = make_key(c)
     body = {"key_id": k["id"], "model": "qwen3.6-binary-35b-a3b", "temperature": 0.3,
             "messages": [{"role": "user", "content": SECRET_PROMPT}]}
@@ -231,3 +233,60 @@ def test_web_has_no_inline_html_injection():
     assert "innerHTML" not in js and "insertAdjacentHTML" not in js and "eval(" not in js
     html = (ROOT / "web/index.html").read_text()
     assert "style=" not in html and "<script>" not in html
+
+
+def test_no_logs_by_default(c, up, tmp_path):
+    """Sem logs: nenhum registro por pedido; só saldo, gasto acumulado e totais anônimos do dia."""
+    import sqlite3
+    signup(c)
+    assert c.get("/account/me").json()["usage_history"] is False
+    k = make_key(c)
+    auth = {"authorization": f"Bearer {k['key']}"}
+    for _ in range(2):
+        assert c.post("/v1/chat/completions", headers=auth, json={"model": "qwen3.8-binary-27b", "max_tokens": 50,
+                      "messages": [{"role": "user", "content": SECRET_PROMPT}]}).status_code == 200
+    db = sqlite3.connect(tmp_path / "ablit.db")
+    assert db.execute("SELECT COUNT(*) FROM usage").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM ledger WHERE kind='usage'").fetchone()[0] == 0
+    daily = db.execute("SELECT * FROM usage_daily").fetchall()
+    assert len(daily) == 1 and daily[0][3] == 2  # um total do dia, com 2 pedidos
+    cols = [r[1] for r in db.execute("PRAGMA table_info(usage_daily)")]
+    assert not {"key_id", "owner_id", "ts", "ip"} & set(cols)  # nada que ligue o total a alguém ou a uma hora
+    assert SECRET_PROMPT.encode() not in (tmp_path / "ablit.db").read_bytes()
+    u = c.get("/account/usage").json()
+    assert u["history"] is False and u["recent"] == [] and u["spent_usd"] > 0
+    me = c.get("/account/me").json()
+    assert me["spent_usd"] == pytest.approx(u["spent_usd"]) and me["balance_usd"] == pytest.approx(1 - me["spent_usd"])
+    adm = c.get("/admin/usage", headers=A).json()
+    assert adm["no_logs"] and adm["by_model"][0]["requests"] == 2 and "key_id" not in adm["by_model"][0]
+    assert adm["keys"][0]["spent_usd"] == pytest.approx(me["spent_usd"])
+    # liga o histórico, usa, desliga: o que havia é apagado
+    c.post("/account/usage/history", json={"enabled": True}, headers=CSRF)
+    c.post("/v1/chat/completions", headers=auth, json={"model": "qwen3.8-binary-27b", "max_tokens": 50,
+                                                        "messages": [{"role": "user", "content": "oi"}]})
+    assert len(c.get("/account/usage").json()["recent"]) == 1
+    c.post("/account/usage/history", json={"enabled": False}, headers=CSRF)
+    assert db.execute("SELECT COUNT(*) FROM usage").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM ledger WHERE kind='usage'").fetchone()[0] == 0
+
+
+def test_old_per_request_logs_are_purged_on_start(tmp_path, up, monkeypatch):
+    import sqlite3
+    import time as _t
+    monkeypatch.setenv("ABLIT_SIGNUP_OPEN", "1")
+    c1 = make(tmp_path, up)
+    db = sqlite3.connect(tmp_path / "ablit.db")
+    db.execute("DELETE FROM settings WHERE k='nolog_v1'")  # simula um banco de antes do modo sem logs
+    db.execute("INSERT INTO keys (id, name, project, key_sha256, credits_micro, rpm, created) VALUES ('key_x','x','p','h',0,60,0)")
+    for i in range(3):
+        db.execute("INSERT INTO usage VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (_t.time() - i, "key_x", "qwen3.8-binary-27b", "openai", 200, 10, 40, 100, 2000.0, "[]", "", None))
+    db.execute("INSERT INTO ledger VALUES (?,?,?,?,?)", (_t.time(), "key_x", "usage", -100, "qwen3.8-binary-27b"))
+    db.commit()
+    db.close()
+    make(tmp_path, up)
+    db = sqlite3.connect(tmp_path / "ablit.db")
+    assert db.execute("SELECT COUNT(*) FROM usage").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM ledger WHERE kind='usage'").fetchone()[0] == 0
+    assert db.execute("SELECT SUM(requests), SUM(cost_micro) FROM usage_daily").fetchone() == (3, 300)
+    assert db.execute("SELECT spent_micro FROM keys WHERE id='key_x'").fetchone()[0] == 300

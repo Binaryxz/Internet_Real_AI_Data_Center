@@ -22,7 +22,7 @@ const LANDING_MODULES = [
   ["stack", "AI apps", "12 AI apps de referência: analytics por conversa, assistente financeiro, contabilidade, voz sintética, vídeo com avatar, edição de imagem e mais."],
   ["bars", "Modelos e Forja", "Modelos próprios obliterados rodando no Flux, que dão inteligência ao time e às IAs criadas. A Forja é o motor que vai ensinar cada IA com os seus dados."],
   ["wave", "Auditoria", "Toda ação assinada e encadeada: quem pediu, quem aprovou, o que rodou e o que mudou."],
-  ["play", "Abliterated", "Módulo de modelos do OS: os modelos obliterados da Binary numa API compatível com OpenAI, com chaves e políticas."],
+  ["play", "Abliterated", "Módulo de modelos do OS: os modelos obliterados da Binary numa API compatível com OpenAI e Anthropic, com chaves, políticas, prompts salvos, RAG e sem logs: nada do que você manda fica registrado."],
 ];
 
 const LANDING_GIFS = [

@@ -7,8 +7,9 @@ O que tem:
 - Chaves `bx_…`: só o sha256 é guardado; a chave aparece uma vez.
 - Créditos pré-pagos em USD (micro-dólares inteiros) e preço por 1M de tokens por modelo.
   A requisição é recusada ANTES da inferência se o pior caso (entrada + max_tokens) passar do saldo.
-- Zero retenção de conteúdo: só metadados (tokens, modelo, status, custo, tempo, ids de política).
-  Nem o texto nem hash do texto vão para o disco.
+- Sem logs: nem o texto (nem hash dele), nem registro por pedido. Ficam só o saldo, o gasto acumulado de cada
+  chave/conta e totais anônimos por dia e modelo (usage_daily: sem chave, conta, hora ou IP). Quem quiser o próprio
+  histórico por pedido liga no console (opt-in) e pode apagar quando quiser.
 - Policy gateway: regras do operador (regex ou pergunta sim/não a um modelo juiz), em modo
   monitorar ou bloquear, sobre a requisição, a resposta ou as duas.
 - Piso fixo: sexualização de menores é bloqueada sempre, em entrada e saída. Não dá para
@@ -54,7 +55,8 @@ TERMS = """Binary AI OS · Abliterated: termos de uso (rascunho, revisar com jur
 3. Proibido em qualquer caso, com bloqueio automático: conteúdo sexual envolvendo menores.
 4. Proibido: violar leis aplicáveis, assediar ou expor pessoas reais, burlar limites de taxa
    com várias contas, revender o acesso sem acordo.
-5. Conteúdo de prompts e respostas não é gravado. Guardamos só metadados de uso e cobrança.
+5. Sem logs: o conteúdo de prompts e respostas não é gravado, nem registro por pedido. Guardamos saldo,
+   gasto acumulado e totais diários anônimos por modelo. Histórico por pedido só se o cliente ligar.
 6. Créditos pré-pagos não são reembolsáveis, salvo exigência legal.
 """
 
@@ -144,6 +146,7 @@ class Store:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path), check_same_thread=False)
+        self.db.execute("PRAGMA secure_delete=ON")  # o que é apagado é zerado no arquivo, não só desmarcado
         self.lock = threading.Lock()
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS keys (id TEXT PRIMARY KEY, name TEXT, project TEXT, key_sha256 TEXT UNIQUE,
@@ -155,6 +158,10 @@ class Store:
             CREATE TABLE IF NOT EXISTS usage (ts REAL, key_id TEXT, model TEXT, api TEXT, status INTEGER,
               prompt_tokens INTEGER, completion_tokens INTEGER, cost_micro INTEGER, latency_ms REAL,
               policies TEXT, error TEXT);
+            CREATE TABLE IF NOT EXISTS usage_daily (day INTEGER, model TEXT, api TEXT, requests INTEGER DEFAULT 0,
+              ok INTEGER DEFAULT 0, blocked INTEGER DEFAULT 0, prompt_tokens INTEGER DEFAULT 0,
+              completion_tokens INTEGER DEFAULT 0, cost_micro INTEGER DEFAULT 0, tps_n INTEGER DEFAULT 0,
+              tps_sum REAL DEFAULT 0, PRIMARY KEY (day, model, api));
             CREATE TABLE IF NOT EXISTS policies (id TEXT PRIMARY KEY, name TEXT, question TEXT, kind TEXT,
               pattern TEXT, evaluates TEXT, mode TEXT, state TEXT, applies_to TEXT, projects TEXT, created REAL);
         """)
@@ -162,6 +169,8 @@ class Store:
             cols = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
             if "owner_id" not in cols:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN owner_id TEXT")
+        if "spent_micro" not in {r[1] for r in self.db.execute("PRAGMA table_info(keys)")}:
+            self.db.execute("ALTER TABLE keys ADD COLUMN spent_micro INTEGER DEFAULT 0")
         self.db.commit()
 
     def q(self, sql: str, args: tuple = ()) -> list[tuple]:
@@ -406,6 +415,52 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     def blocked(hits: list[dict]) -> str | None:
         return next((h["policy"] for h in hits if h["decision"] == "block"), None)
 
+    # ------------------------------------------------------------- sem logs
+    def history_on(key: dict) -> bool:
+        """Histórico de uso por pedido: desligado por padrão; só a conta que pediu (opt-in) tem."""
+        if not key.get("owner"):
+            return False
+        r = store.q("SELECT usage_history FROM users WHERE id=?", (key["owner"],))
+        return bool(r and r[0][0])
+
+    def add_revenue(owner: str, micro: int, model: str) -> None:
+        """Parte do criador, somada por dia (um registro por pedido diria quando alguém usou o modelo)."""
+        day = float(int(time.time() // 86400) * 86400)
+        with store.lock:
+            cur = store.db.execute("UPDATE ledger SET micro = micro + ? WHERE ts=? AND key_id=? AND kind='revenue_share' "
+                                   "AND ref=?", (micro, day, owner, model))
+            if cur.rowcount == 0:
+                store.db.execute("INSERT INTO ledger VALUES (?,?,?,?,?)", (day, owner, "revenue_share", micro, model))
+            store.db.commit()
+
+    def purge_logs() -> None:
+        """Uma vez: dobra o que já existia por pedido nos totais anônimos e apaga (antes do modo sem logs)."""
+        if store.q("SELECT 1 FROM settings WHERE k='nolog_v1'"):
+            return
+        with store.lock:
+            db = store.db
+            db.execute("INSERT INTO usage_daily SELECT CAST(ts/86400 AS INTEGER), model, api, COUNT(*), SUM(status=200), "
+                       "SUM(status=403), SUM(prompt_tokens), SUM(completion_tokens), SUM(cost_micro), "
+                       "SUM(status=200 AND completion_tokens>=20 AND latency_ms>0), "
+                       "SUM(CASE WHEN status=200 AND completion_tokens>=20 AND latency_ms>0 "
+                       "THEN completion_tokens*1000.0/latency_ms ELSE 0 END) FROM usage GROUP BY 1, 2, 3 "
+                       "ON CONFLICT(day, model, api) DO NOTHING")
+            db.execute("UPDATE keys SET spent_micro = COALESCE(spent_micro,0) + "
+                       "(SELECT COALESCE(SUM(cost_micro),0) FROM usage u WHERE u.key_id = keys.id)")
+            db.execute("UPDATE users SET spent_micro = COALESCE(spent_micro,0) + "
+                       "(SELECT COALESCE(SUM(cost_micro),0) FROM usage u WHERE u.owner_id = users.id)")
+            db.execute("DELETE FROM usage WHERE owner_id IS NULL OR owner_id NOT IN (SELECT id FROM users WHERE usage_history=1)")
+            db.execute("DELETE FROM ledger WHERE kind='usage' AND key_id NOT IN (SELECT id FROM users WHERE usage_history=1)")
+            rev = db.execute("SELECT CAST(ts/86400 AS INTEGER)*86400.0, key_id, SUM(micro), ref FROM ledger "
+                             "WHERE kind='revenue_share' GROUP BY 1, 2, 4").fetchall()
+            db.execute("DELETE FROM ledger WHERE kind='revenue_share'")
+            db.executemany("INSERT INTO ledger VALUES (?,?,'revenue_share',?,?)", rev)
+            db.execute("INSERT INTO settings VALUES ('nolog_v1', ?)", (str(time.time()),))
+            db.commit()
+            db.execute("VACUUM")  # o arquivo é reescrito sem as páginas apagadas
+
+    app.state.purge_usage = purge_logs
+
     # ------------------------------------------------------------- núcleo
     def run_chat(key: dict, req: ChatRequest, api: str, stream: bool = False):
         """Valida, cobra e chama o modelo. stream=True devolve um gerador de pedaços (dict no formato OpenAI)."""
@@ -413,9 +468,20 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         hits: list[dict] = []
 
         def log(status: int, pt: int = 0, ct: int = 0, cost: int = 0, error: str = "") -> None:
-            store.q("INSERT INTO usage VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (time.time(), key["id"], req.model, api, status, pt, ct, cost,
-                     (time.perf_counter() - t0) * 1000, json.dumps(hits), error, key.get("owner")))
+            """Sem logs: só soma nos totais anônimos do dia (sem chave, conta, hora nem IP). O registro por pedido
+            existe só para quem ligou o próprio histórico de uso no console."""
+            ms = (time.perf_counter() - t0) * 1000
+            tps = ct / (ms / 1000) if status == 200 and ct >= 20 and ms > 0 else None
+            store.q("INSERT INTO usage_daily VALUES (?,?,?,1,?,?,?,?,?,?,?) ON CONFLICT(day, model, api) DO UPDATE SET "
+                    "requests=requests+1, ok=ok+excluded.ok, blocked=blocked+excluded.blocked, "
+                    "prompt_tokens=prompt_tokens+excluded.prompt_tokens, completion_tokens=completion_tokens+excluded.completion_tokens, "
+                    "cost_micro=cost_micro+excluded.cost_micro, tps_n=tps_n+excluded.tps_n, tps_sum=tps_sum+excluded.tps_sum",
+                    (int(time.time() // 86400), req.model, api, int(status == 200), int(status == 403), pt, ct, cost,
+                     int(tps is not None), tps or 0.0))
+            if history_on(key):
+                store.q("INSERT INTO usage VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (time.time(), key["id"], req.model, api, status, pt, ct, cost, ms, json.dumps(hits), error,
+                         key.get("owner")))
 
         def fail(status: int, code: str, **extra) -> HTTPException:
             log(status, error=code)
@@ -461,12 +527,16 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             cost = int(pt * m["price"]["input"] + ct * m["price"]["output"])
             table, wid = key["wallet"]
             store.q(f"UPDATE {table} SET credits_micro = credits_micro - ? WHERE id=?", (cost, wid))
-            store.q("INSERT INTO ledger VALUES (?,?,?,?,?)", (time.time(), wid, "usage", -cost, req.model))
+            store.q("UPDATE keys SET spent_micro = COALESCE(spent_micro, 0) + ? WHERE id=?", (cost, key["id"]))
+            if key.get("owner"):
+                store.q("UPDATE users SET spent_micro = COALESCE(spent_micro, 0) + ? WHERE id=?", (cost, key["owner"]))
+            if history_on(key):  # extrato por pedido só com o histórico ligado
+                store.q("INSERT INTO ledger VALUES (?,?,?,?,?)", (time.time(), wid, "usage", -cost, req.model))
             if m.get("forja") and cost > 0:  # modelo da comunidade: parte da receita vai para o criador
                 owner, _ = community_row(req.model)
                 if owner and owner != key.get("owner") and (share := int(cost * revenue_share())) > 0:
                     store.q("UPDATE users SET credits_micro = credits_micro + ? WHERE id=?", (share, owner))
-                    store.q("INSERT INTO ledger VALUES (?,?,?,?,?)", (time.time(), owner, "revenue_share", share, req.model))
+                    add_revenue(owner, share, req.model)
             pid = blocked(hits)
             log(403 if pid else 200, pt, ct, cost, "policy_blocked_response" if pid else "")
             return cost, pid
@@ -673,14 +743,18 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
 
     @app.get("/admin/usage", dependencies=[Depends(require_admin)])
     def usage():
-        keys = store.q("SELECT id, name, project, credits_micro, rpm, active, owner_id FROM keys")
-        agg = store.q("SELECT key_id, model, COUNT(*), SUM(prompt_tokens), SUM(completion_tokens), SUM(cost_micro), "
-                      "SUM(status=200), SUM(status=403) FROM usage GROUP BY key_id, model")
-        return {"keys": [{"id": k[0], "name": k[1], "project": k[2], "rpm": k[4], "active": bool(k[5]), "owner_id": k[6],
-                          "balance_usd": None if k[3] is None else k[3] / MICRO} for k in keys],
-                "by_model": [{"key_id": a[0], "model": a[1], "requests": a[2], "prompt_tokens": a[3] or 0,
-                              "completion_tokens": a[4] or 0, "cost_usd": (a[5] or 0) / MICRO, "ok": a[6] or 0,
-                              "blocked": a[7] or 0} for a in agg]}
+        """Sem logs: totais anônimos por modelo (não por chave nem por conta) e o gasto acumulado de cada chave."""
+        keys = store.q("SELECT id, name, project, credits_micro, rpm, active, owner_id, COALESCE(spent_micro,0) FROM keys")
+        agg = store.q("SELECT model, SUM(requests), SUM(prompt_tokens), SUM(completion_tokens), SUM(cost_micro), "
+                      "SUM(ok), SUM(blocked) FROM usage_daily GROUP BY model")
+        days = store.q("SELECT day, SUM(requests), SUM(cost_micro) FROM usage_daily GROUP BY day ORDER BY day DESC LIMIT 90")
+        return {"no_logs": True,
+                "keys": [{"id": k[0], "name": k[1], "project": k[2], "rpm": k[4], "active": bool(k[5]), "owner_id": k[6],
+                          "balance_usd": None if k[3] is None else k[3] / MICRO, "spent_usd": k[7] / MICRO} for k in keys],
+                "by_model": [{"model": a[0], "requests": a[1] or 0, "prompt_tokens": a[2] or 0,
+                              "completion_tokens": a[3] or 0, "cost_usd": (a[4] or 0) / MICRO, "ok": a[5] or 0,
+                              "blocked": a[6] or 0} for a in agg],
+                "by_day": [{"day": d * 86400, "requests": n or 0, "cost_usd": (c or 0) / MICRO} for d, n, c in days]}
 
     # ------------------------------------------------------------- modelos no servidor de inferência
     def ollama_base() -> str:
@@ -798,5 +872,6 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     workspace.mount(app, ws, models=models, run_chat=run_chat, chat_model=ChatRequest, require_key=require_key,
                     owner_of=owner_of, load_key=load_key, current_user=acc["current_user"], csrf=acc["csrf"],
                     own_key=acc["own_key"], env=env)
+    purge_logs()
     return app
 

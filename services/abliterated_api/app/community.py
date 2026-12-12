@@ -56,7 +56,7 @@ def mount(app: FastAPI, *, store, models, sync_models, current_user, csrf, requi
         return m
 
     def stats(mid: str) -> dict:
-        r = store.q("SELECT COUNT(*), COALESCE(SUM(cost_micro),0) FROM usage WHERE model=? AND status=200", (mid,))[0]
+        r = store.q("SELECT COALESCE(SUM(ok),0), COALESCE(SUM(cost_micro),0) FROM usage_daily WHERE model=?", (mid,))[0]
         earned = store.q("SELECT COALESCE(SUM(micro),0) FROM ledger WHERE kind='revenue_share' AND ref=?", (mid,))[0][0]
         return {"calls": r[0], "revenue_usd": r[1] / MICRO, "creator_earned_usd": earned / MICRO}
 

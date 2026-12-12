@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -56,6 +57,19 @@ def sha256_file(path: Path) -> str:
         while b := f.read(CHUNK):
             h.update(b)
     return h.hexdigest()
+
+
+# Sem logs: o colibri escreve uma linha por pedido ("[api] … POST /v1/chat/completions") e as estatísticas de cada
+# resposta ("turn N: …"). Nada disso vai para o disco; ficam só partida, erros e avisos do motor.
+PER_REQUEST = re.compile(rb'^\[api\] \S+ - "|\] turn \d+:|^\[api\] tool')
+
+
+def keep_log(stream, logf) -> None:
+    with logf:
+        for line in iter(stream.readline, b""):
+            if not PER_REQUEST.search(line):
+                logf.write(line)
+                logf.flush()
 
 
 def free_port() -> int:
@@ -308,7 +322,8 @@ class Motor:
         logf = (self.data / f"colibri-{m.id}.log").open("ab")
         m.proc = subprocess.Popen([str(self.coli()), "serve", "--model", str(out), "--host", "127.0.0.1",
                                    "--port", str(m.port), "--model-id", m.id, "--ram", str(int(m.ram_used or m.ram_gb)), "--no-think"],
-                                  stdout=logf, stderr=subprocess.STDOUT)
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        threading.Thread(target=keep_log, args=(m.proc.stdout, logf), daemon=True, name=f"log-{m.id}").start()
         for _ in range(600):
             if m.proc.poll() is not None:
                 self.set(m, "falhou", f"o motor saiu (código {m.proc.returncode}); ver colibri-{m.id}.log")
