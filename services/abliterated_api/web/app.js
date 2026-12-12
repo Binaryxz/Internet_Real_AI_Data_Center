@@ -200,6 +200,7 @@ async function loadMe() {
 const ROUTES = {
   "": { area: "public", nav: "", page: pageHome },
   precos: { area: "public", nav: "precos", page: pagePricing },
+  cyber: { area: "public", nav: "cyber", page: pageCyber },
   comparativo: { area: "public", nav: "comparativo", page: pageCompare },
   comunidade: { area: "public", nav: "comunidade", page: pageCommunity },
   "comunidade/ia": { area: "public", nav: "comunidade", page: pageCommunityModel },
@@ -227,7 +228,7 @@ const ROUTES = {
   "admin/uso": { area: "admin", nav: "admin/uso", page: adminUsage },
 };
 const NAV = {
-  public: [["", "Início"], ["precos", "Modelos e preços"], ["comunidade", "Comunidade"], ["comparativo", "Comparativo"], ["docs", "Documentação"]],
+  public: [["", "Início"], ["precos", "Modelos e preços"], ["cyber", "Cyber"], ["comunidade", "Comunidade"], ["comparativo", "Comparativo"], ["docs", "Documentação"]],
   console: [["console", "Visão geral"], ["console/chaves", "Chaves"], ["console/uso", "Uso"], ["console/politicas", "Políticas"],
     ["console/playground", "Playground"], ["console/prompts", "Prompts e RAG"], ["console/ias", "Minhas IAs"], ["console/creditos", "Créditos"], ["docs", "Documentação"]],
   admin: [["admin", "Visão geral"], ["admin/contas", "Contas"], ["admin/pagamentos", "Pagamentos"], ["admin/creditos", "Recargas"], ["admin/chaves", "Chaves diretas"],
@@ -1454,6 +1455,56 @@ function cmpHeat(rows, domains) {
     h("thead", {}, h("tr", {}, h("th", {}, "Modelo"), domains.map((d) => h("th", { class: "num" }, d)))),
     h("tbody", {}, rows.map((r) => h("tr", {}, h("td", { class: r.ours ? "cmp-name--ours" : null }, r.name), domains.map((d) => cell(r, d)))))));
 }
+const ARTEX_ENV = `# .env do ARTEX — usar os modelos obliterados da Binary como cérebro
+OPENAI_BASE_URL=${BASE}/v1
+OPENAI_API_KEY=bx_SUA_CHAVE
+OPENAI_MODEL=qwen3.8-binary-27b   # ou qwen3.6-binary-35b-a3b`;
+const ARTEX_RUN = `git clone https://github.com/BaaRai/ARTEX.git
+cd ARTEX
+cp .env.example .env     # defina POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN e a base/chave acima
+./install.sh             # sobe com Docker; depois abra http://localhost:8787`;
+
+function pageCyber() {
+  const cyberModels = S.models.filter((m) => m.status === "available" && !m.forja);
+  const authored = (txt) => h("div", { class: "st-banner st-banner--deep" }, txt);
+  return h("div", {},
+    h("section", { class: "bx-deep st-hero" }, h("div", { class: "bx-wrap" },
+      h("div", { class: "bx-hstack" }, h("span", { class: "bx-badge" }, "CYBER"), h("span", { class: "bx-badge" }, "SEM RECUSAS"), h("span", { class: "bx-badge" }, "SEM LOGS")),
+      h("h1", { class: "bx-display bx-mt-5" }, "Modelos obliterados para segurança ofensiva."),
+      h("p", { class: "bx-prose bx-mt-4" }, "Red team, pentest autorizado, pesquisa e trust & safety precisam de um modelo que não recusa a tarefa técnica e não guarda o que você manda. É o que a API obliterada entrega: modelos sem recusas, políticas suas e zero logs, numa API compatível com OpenAI e Anthropic."),
+      h("div", { class: "st-ctas bx-mt-5" },
+        h("a", { class: "bx-btn", href: S.me ? "#/console/prompts" : "#/criar-conta" }, S.me ? "Instalar o preset Pentester" : "Criar conta"),
+        h("a", { class: "bx-btn bx-btn--ghost", href: "#/docs/prompts-rag" }, "Documentação")))),
+
+    h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
+      pagehead("Modelos", "Medidos na própria prova de segurança", "Rodamos o CyberMetric (prova pública de múltipla escolha em segurança) nos nossos modelos. Sem recusas em tarefas de pentest autorizado."),
+      h("div", { class: "st-kpis bx-mt-5" },
+        kpi("Qwen3.6 Binary 35B", "96%", "CyberMetric · 77/80"),
+        kpi("Qwen3.8 Binary 27B", "95%", "CyberMetric · 19/20 na amostra"),
+        kpi("Recusas em pentest autorizado", "0", "nas tarefas testadas")),
+      h("div", { class: "bx-mt-5" }, h("div", { class: "bx-list" }, cyberModels.map((m) => h("div", { class: "bx-item" },
+        h("div", {}, h("b", {}, m.name || m.id), h("div", { class: "bx-hash" }, m.id)),
+        h("div", { class: "bx-small bx-muted" }, m.description || ""))))))),
+
+    h("section", { class: "bx-sage bx-section" }, h("div", { class: "bx-wrap" },
+      pagehead("Preset", "Pentester, pronto para usar", "Um prompt de sistema de pentest/red team com uma base de conhecimento (PTES, OWASP Top 10, MITRE ATT&CK e comandos das ferramentas). Instale com um clique no console e use com prompt_id e collection_ids.",
+        [h("a", { class: "bx-btn bx-btn--ghost", href: S.me ? "#/console/prompts" : "#/criar-conta" }, S.me ? "Instalar no console" : "Criar conta para instalar")]))),
+
+    h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
+      pagehead("Integração", "ARTEX: pentest autônomo com os nossos modelos", "ARTEX é uma plataforma open source (AGPL-3.0) de pentest autônomo guiada por IA: um planejador quebra o objetivo em tarefas, workers rodam ferramentas reais (nmap, nuclei, sqlmap, ffuf…), com portões de aprovação humana, regras de escopo e orçamento. É model-agnostic e compatível com OpenAI — então aponta direto para a API obliterada da Binary.",
+        [h("a", { class: "bx-btn bx-btn--ghost", href: "https://github.com/BaaRai/ARTEX", target: "_blank", rel: "noopener" }, "Repositório do ARTEX")]),
+      h("div", { class: "st-split bx-mt-5" },
+        h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "1. Conectar à Binary"),
+          h("p", { class: "bx-small bx-muted" }, "No .env do ARTEX (ou na tela de configuração), use a base URL compatível com OpenAI e uma chave bx_. Escolha um modelo com suporte a chamadas de ferramenta (tool-calling)."),
+          code(ARTEX_ENV)),
+        h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "2. Subir o ARTEX"),
+          h("p", { class: "bx-small bx-muted" }, "Auto-hospedado: Docker + PostgreSQL. Roda na sua infraestrutura, não na Binary."),
+          code(ARTEX_RUN))),
+      h("div", { class: "bx-mt-5" }, authored("Uso autorizado apenas. O ARTEX só deve testar sistemas que você possui ou tem autorização explícita por escrito para testar. Ele tem portões de aprovação humana, regras de escopo e orçamento — mantenha-os ligados. O ARTEX é um projeto de terceiros (BaaRai, AGPL-3.0); a Binary fornece os modelos, não o ARTEX.")),
+      h("p", { class: "bx-small bx-muted bx-mt-4" }, "Quer o ARTEX hospedado e já conectado, sem você montar nada? Fale com o operador: é um servidor dedicado à parte (Docker, PostgreSQL) e tem custo.")))
+  );
+}
+
 async function pageCompare(sub) {
   const b = await get("/public/benchmarks");
   if (!document.body.contains(CMP_TIP)) document.body.append(CMP_TIP);

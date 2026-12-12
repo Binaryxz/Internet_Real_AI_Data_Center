@@ -196,6 +196,7 @@ As outras ficam com o dono ou no volume do servidor.
 | 2026-12-12 | Streaming com keepalive | modelo ocupado não derruba mais o stream: abre em 5 s e manda keepalive (comentário SSE / ping Anthropic) a cada 10 s; erro depois de aberto vira evento de erro, sem cobrança |
 | 2026-12-12 | Preset Pentester | prompt pronto de pentest/red team + base de RAG (PTES, OWASP Top 10, MITRE ATT&CK, comandos das ferramentas) que a conta instala com um clique; arquivos em `services/abliterated_api/presets/pentester/`, módulo `app/presets.py`, rotas `/v1/presets`, `/account/presets[/{slug}/install]`, seção "Presets prontos" no console |
 | 2026-12-12 | Sem logs na API obliterada | sem registro por pedido (padrão): só saldo, gasto acumulado (`spent_micro` em keys/users) e totais anônimos do dia por modelo (`usage_daily`, sem chave/conta/hora/IP); histórico por pedido só por opt-in no console (desligar apaga); parte do criador somada por dia; logs antigos dobrados e apagados na partida (`nolog_v1`, `secure_delete` + `VACUUM`); motor e start.sh filtram as linhas por pedido do colibri e do Ollama; seção "Sem logs, de verdade" na página inicial, privacidade e termos |
+| 2026-12-12 | Aba Cyber | página `#/cyber` no site da API obliterada: modelos obliterados para segurança ofensiva (KPIs do CyberMetric: 35B 96%, 27B 95%, 0 recusas em pentest autorizado), chamada para o preset Pentester e integração com o **ARTEX** (projeto de terceiros, BaaRai, AGPL-3.0) — mostra o `.env` apontando a base URL compatível com OpenAI para a API obliterada (`OPENAI_BASE_URL=.../v1`, chave `bx_`, modelo com tool-calling) e os passos de subir (Docker + PostgreSQL, auto-hospedado). Banner de uso autorizado; ARTEX **não** foi subido na produção (servidor dedicado + custo = decisão do dono). `web/app.js` (`pageCyber`, rota `cyber`, nav pública) |
 
 A lista completa está em `git log --reverse --oneline`.
 
@@ -246,6 +247,7 @@ No ar: tudo da seção 7 (deploy `d3a2aed`, conferido por hash em 2026-12-08).
 Esperando o dono:
 - **Kimi K3 obliterado** (via kimi-k3-in-c): precisa de servidor dedicado, cerca de US$ 700/mês + US$ 350 de instalação. Nada contratado.
 - **Modelo de 35B** (`qwen3.6-binary-35b-a3b`): agora liga com parte dos especialistas na RAM (`min_ram_gb` no `models.json`); conferir velocidade no servidor. Se ficar lento demais, decidir: tirar, trocar ou servidor maior.
+- **ARTEX hospedado:** a aba Cyber mostra como conectar o ARTEX (open source, de terceiros) à API obliterada, mas **não** o subimos na produção. Rodar o ARTEX ao vivo é um servidor dedicado à parte (Docker + PostgreSQL + orçamento de LLM) e tem custo — decisão do dono. Se autorizado, subir num servidor próprio, não na infra da Binary.
 - **Chaves do Stripe** no painel `#/admin/pagamentos`.
 - **IA "monitorar dados públicos"** (`pl_dc482ea46330`, versão no ar `pl_699c0e8194e0`): app voltou sozinho após o reinício (status operacional).
 
