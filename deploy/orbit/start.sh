@@ -18,6 +18,21 @@ done
 sleep 1
 
 cd "$ROOT"
+
+# Chaves estáticas do console (só hash sha256; a chave em claro nunca entra no git).
+# As chaves de operador criadas em runtime ficam no console_keys.json do volume e se perdem
+# quando o app é reagendado para outro nó (volume novo). Garantir aqui a chave do dono faz ela
+# sobreviver a qualquer reinício e vale sem precisar re-registrar o app na Flux (que só pega o
+# environmentParameters do flux-plataforma.json no registro). operador=admin; dono-polimata=operator.
+OS_STATIC_KEYS="operador:admin:sha256:10d06c784e260ed23ac97d69de9899a512c76d75b7be0bd7a338769d60d55a3b,dono-polimata:operator:sha256:1d1e3e17d8bfd0799463f77a57f289ea2a95780785a28743436581cab85b38af"
+for pair in ${OS_STATIC_KEYS//,/ }; do
+  case ",${BAIOS_API_KEYS:-}," in
+    *",$pair,"*) : ;;
+    *) BAIOS_API_KEYS="${BAIOS_API_KEYS:+$BAIOS_API_KEYS,}$pair" ;;
+  esac
+done
+export BAIOS_API_KEYS
+
 BAIOS_DATA_DIR="$DATA/os" BAIOS_WORKSPACE_VENV=1 BAIOS_SANDBOX_MEM_MB="${BAIOS_SANDBOX_MEM_MB:-16384}" BAIOS_OLLAMA_URL=http://127.0.0.1:11434 BAIOS_FORJA="${BAIOS_FORJA:-cpu}" BX_MODELS_LOG="$DATA/models.log" BX_OLLAMA_LOG="$DATA/ollama.log" \
 ABLIT_DATA_DIR="$DATA/api" ABLIT_FORJA_REGISTRY="$DATA/os/forja/registry.json" ABLIT_UPSTREAM_URL=http://127.0.0.1:11434/v1 \
   python -m uvicorn --factory combined:create_app --app-dir "$ROOT/deploy/orbit" \

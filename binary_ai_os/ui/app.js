@@ -633,6 +633,11 @@ $("#apikey").addEventListener("change", () => $("#keyform").requestSubmit());
 window.addEventListener("hashchange", () => { S.openArtifact = {}; render(); window.scrollTo(0, 0); });
 
 (async () => {
-  if (KEY) { await whoami(); await refresh(); connectStream(); } else render();
+  if (KEY) {
+    await whoami();
+    if (!S.meRole) toast("Sua chave de API não é mais válida. Confira a chave no topo.", true);
+    await refresh();
+    connectStream();
+  } else render();
   poll();
 })();

@@ -196,6 +196,7 @@ As outras ficam com o dono ou no volume do servidor.
 | 2026-12-12 | Streaming com keepalive | modelo ocupado não derruba mais o stream: abre em 5 s e manda keepalive (comentário SSE / ping Anthropic) a cada 10 s; erro depois de aberto vira evento de erro, sem cobrança |
 | 2026-12-12 | Preset Pentester | prompt pronto de pentest/red team + base de RAG (PTES, OWASP Top 10, MITRE ATT&CK, comandos das ferramentas) que a conta instala com um clique; arquivos em `services/abliterated_api/presets/pentester/`, módulo `app/presets.py`, rotas `/v1/presets`, `/account/presets[/{slug}/install]`, seção "Presets prontos" no console |
 | 2026-12-12 | Sem logs na API obliterada | sem registro por pedido (padrão): só saldo, gasto acumulado (`spent_micro` em keys/users) e totais anônimos do dia por modelo (`usage_daily`, sem chave/conta/hora/IP); histórico por pedido só por opt-in no console (desligar apaga); parte do criador somada por dia; logs antigos dobrados e apagados na partida (`nolog_v1`, `secure_delete` + `VACUUM`); motor e start.sh filtram as linhas por pedido do colibri e do Ollama; seção "Sem logs, de verdade" na página inicial, privacidade e termos |
+| 2026-12-12 | Correção: chave do dono no Polímata | criar IA e os inputs do console davam erro (401) porque a chave de operador do dono (`bxo_`, `dono-polimata`) era uma *console key* de runtime no `console_keys.json` do volume e sumiu quando o app foi reagendado (volume novo). Promovida a chave estática (só hash sha256) em `BAIOS_API_KEYS`: no `flux-plataforma.json` (fonte da verdade) e garantida no `start.sh` a cada boot — assim vale sem re-registrar o app na Flux e sobrevive a qualquer reinício. Console agora avisa "chave não é mais válida" em vez de falhar calado |
 | 2026-12-12 | Aba Cyber | página `#/cyber` no site da API obliterada: modelos obliterados para segurança ofensiva (KPIs do CyberMetric: 35B 96%, 27B 95%, 0 recusas em pentest autorizado), chamada para o preset Pentester e integração com o **ARTEX** (projeto de terceiros, BaaRai, AGPL-3.0) — mostra o `.env` apontando a base URL compatível com OpenAI para a API obliterada (`OPENAI_BASE_URL=.../v1`, chave `bx_`, modelo com tool-calling) e os passos de subir (Docker + PostgreSQL, auto-hospedado). Banner de uso autorizado; ARTEX **não** foi subido na produção (servidor dedicado + custo = decisão do dono). `web/app.js` (`pageCyber`, rota `cyber`, nav pública) |
 
 A lista completa está em `git log --reverse --oneline`.
@@ -218,6 +219,12 @@ A lista completa está em `git log --reverse --oneline`.
   Importação amostra até 20 mil linhas (padrão 2 mil), espalhadas pelo conjunto. Licença: comercial /
   não comercial / a confirmar; a comunidade do Abliterated tem receita, então dado não comercial bloqueia publicar.
   O token do Google é sempre trocado em `oauth2.googleapis.com` (o `token_uri` do JSON é ignorado, contra SSRF).
+- **Chaves do console do OS:** a chave `bxos_` (admin `operador`) e a `bxo_` do dono (`dono-polimata`, operator)
+  são estáticas, guardadas só como hash sha256 em `BAIOS_API_KEYS` (no `flux-plataforma.json` e garantidas no
+  `start.sh`). Chaves criadas em runtime por `POST /os/keys` ficam no `console_keys.json` do volume e **somem**
+  quando a Flux reagenda o app para outro nó (volume novo). Por isso a chave que o dono usa no dia a dia é
+  estática. Env da Flux só muda ao re-registrar o app; o `start.sh` injeta as estáticas a cada boot, então um
+  push no `deploy` basta. Nunca ponha a chave em claro no git — só o hash.
 - **Presets** (`app/presets.py`): prompt + base de RAG prontos, lidos de `presets/<slug>/` (system.md + *.md).
   Instalar copia para a conta (vira dela, editável). Para uso autorizado; o prompt e a nota deixam isso explícito.
   Para um novo preset: criar a pasta e um item no `CATALOG`. O orbit lê do repo clonado; o Dockerfile copia `presets/`.

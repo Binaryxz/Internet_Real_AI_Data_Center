@@ -12,7 +12,7 @@
       "containerPorts": [8800],
       "domains": [""],
       "environmentParameters": [
-        "BAIOS_API_KEYS=operador:admin:sha256:10d06c784e260ed23ac97d69de9899a512c76d75b7be0bd7a338769d60d55a3b",
+        "BAIOS_API_KEYS=operador:admin:sha256:10d06c784e260ed23ac97d69de9899a512c76d75b7be0bd7a338769d60d55a3b,dono-polimata:operator:sha256:1d1e3e17d8bfd0799463f77a57f289ea2a95780785a28743436581cab85b38af",
         "BAIOS_OLLAMA_URL=http://fluxollama_binaryplat:11434",
         "BAIOS_DATA_DIR=/appdata"
       ],
