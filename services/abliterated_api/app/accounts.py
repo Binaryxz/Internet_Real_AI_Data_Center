@@ -82,6 +82,10 @@ class PlaygroundIn(BaseModel):
     messages: list[dict] = Field(min_length=1, max_length=50)
     max_tokens: int = Field(default=512, ge=1, le=8192)
     temperature: float | None = Field(default=None, ge=0, le=2)
+    prompt_id: str | None = None
+    variables: dict[str, str] | None = None
+    collection_ids: list[str] | None = Field(default=None, max_length=20)
+    rag_top_k: int | None = Field(default=None, ge=1, le=12)
 
 
 class TopUpRequestIn(BaseModel):
@@ -299,6 +303,8 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
         store.q("UPDATE keys SET active=0 WHERE id=?", (kid,))
         return {"id": kid, "active": False}
 
+    app.state.account_deps = {"current_user": current_user, "csrf": csrf, "own_key": own_key}
+
     # ------------------------------------------------------------- uso do cliente (só metadados)
     @app.get("/account/usage")
     def usage(days: int = 30, user: dict = Depends(current_user)):
@@ -369,6 +375,8 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
         if key is None:
             raise HTTPException(403, {"code": "key_inactive"})
         extra = {"temperature": body.temperature} if body.temperature is not None else {}
+        extra.update({k: v for k in ("prompt_id", "variables", "collection_ids", "rag_top_k")
+                      if (v := getattr(body, k)) is not None})
         req = chat_model(model=body.model, messages=body.messages, max_tokens=body.max_tokens, **extra)
         data, headers = run_chat(key, req, "playground")
         return JSONResponse(data, headers=headers)

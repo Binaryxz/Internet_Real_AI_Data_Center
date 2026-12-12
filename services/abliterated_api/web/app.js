@@ -75,6 +75,19 @@ const ERR = {
   bad_btc_address: "Endereço Bitcoin inválido.",
   bad_xmr_address: "Endereço Monero inválido.",
   bad_view_key: "Chave de visualização inválida.",
+  prompt_not_found: "Prompt salvo não encontrado.",
+  collection_not_found: "Base de conhecimento não encontrada.",
+  file_not_found: "Arquivo não encontrado.",
+  file_too_large: "Arquivo grande demais (máximo 10 MB).",
+  file_empty: "Não achei texto nesse arquivo.",
+  unsupported_file: "Formato de arquivo não suportado.",
+  pdf_unsupported: "Leitura de PDF indisponível no servidor.",
+  bad_file: "Não consegui ler o arquivo.",
+  too_many_prompts: "Limite de prompts salvos atingido.",
+  too_many_collections: "Limite de bases de conhecimento atingido.",
+  too_many_files: "Limite de arquivos nesta base atingido.",
+  key_required: "Escolha a chave que paga a geração.",
+  empty_generation: "O modelo não devolveu texto. Tente de novo ou aumente o limite.",
 };
 const canSignup = () => S.info.anon_signup || S.info.signup_open;
 const who = (me) => me.email || `Conta ${me.account_hint || ""}`;
@@ -202,6 +215,7 @@ const ROUTES = {
   "console/uso": { area: "console", nav: "console/uso", page: pageUsage },
   "console/politicas": { area: "console", nav: "console/politicas", page: pagePolicies },
   "console/playground": { area: "console", nav: "console/playground", page: pagePlayground },
+  "console/prompts": { area: "console", nav: "console/prompts", page: pageKnowledge },
   "console/creditos": { area: "console", nav: "console/creditos", page: pageCredits },
   admin: { area: "admin", nav: "admin", page: adminHome },
   "admin/contas": { area: "admin", nav: "admin/contas", page: adminAccounts },
@@ -215,7 +229,7 @@ const ROUTES = {
 const NAV = {
   public: [["", "Início"], ["precos", "Modelos e preços"], ["comunidade", "Comunidade"], ["comparativo", "Comparativo"], ["docs", "Documentação"]],
   console: [["console", "Visão geral"], ["console/chaves", "Chaves"], ["console/uso", "Uso"], ["console/politicas", "Políticas"],
-    ["console/playground", "Playground"], ["console/ias", "Minhas IAs"], ["console/creditos", "Créditos"], ["docs", "Documentação"]],
+    ["console/playground", "Playground"], ["console/prompts", "Prompts e RAG"], ["console/ias", "Minhas IAs"], ["console/creditos", "Créditos"], ["docs", "Documentação"]],
   admin: [["admin", "Visão geral"], ["admin/contas", "Contas"], ["admin/pagamentos", "Pagamentos"], ["admin/creditos", "Recargas"], ["admin/chaves", "Chaves diretas"],
     ["admin/politicas", "Políticas globais"], ["admin/modelos", "Modelos"], ["admin/comunidade", "Comunidade"], ["admin/uso", "Uso"]],
 };
@@ -373,11 +387,38 @@ const DOCS = [
   ["chat", "Chat Completions", () => [
     h("p", {}, "POST /v1/chat/completions — formato OpenAI. Campos aceitos: model, messages, max_tokens ou max_completion_tokens, temperature, top_p, stop, seed, include_reasoning (padrão true) e policy_ids."),
     code(`{\n  "model": "qwen3.8-binary-27b",\n  "messages": [\n    {"role": "system", "content": "Responda em português."},\n    {"role": "user", "content": "..."}\n  ],\n  "max_tokens": 800,\n  "policy_ids": ["pol_abc123"]\n}`),
-    h("p", {}, "A resposta inclui usage.cost_usd com o custo exato do pedido. Streaming ainda não está disponível (stream: true devolve 400)."),
+    h("p", {}, "A resposta inclui usage.cost_usd com o custo exato do pedido. Com stream: true a resposta vem em SSE (formato OpenAI) e o último pedaço traz usage com cost_usd."),
+    h("p", {}, "Campos extras: prompt_id e variables (prompt salvo), collection_ids e rag_top_k (RAG). Veja Prompts e RAG."),
   ]],
   ["messages", "Messages (Anthropic)", () => [
     h("p", {}, "POST /v1/messages — formato Anthropic: model, max_tokens, system, messages, temperature, stop_sequences. Só texto."),
     code(`curl ${BASE}/v1/messages \\\n  -H "x-api-key: bx_SUA_CHAVE" -H "Content-Type: application/json" \\\n  -d '{"model":"qwen3.8-binary-27b","max_tokens":400,"messages":[{"role":"user","content":"Olá"}]}'`),
+  ]],
+  ["prompts-rag", "Prompts e RAG", () => [
+    h("p", {}, "Prompt salvo: guarde um prompt de sistema e use pelo id. {{variavel}} é trocada pelo valor em variables. O prompt salvo vem antes do system do pedido."),
+    code(`curl ${BASE}/v1/prompts -H "Authorization: Bearer bx_SUA_CHAVE" -H "Content-Type: application/json" \\
+  -d '{"name":"Suporte","content":"Você é o suporte da {{empresa}}. Seja breve."}'
+# → {"id":"pr_…", "variables":["empresa"], …}`),
+    h("p", {}, "Gerar com outra IA: descreva o assistente e um modelo escreve o prompt de sistema (cobra do saldo, como um chat). Com prompt_id ele melhora o prompt salvo. save: true já guarda."),
+    code(`curl ${BASE}/v1/prompts/generate -H "Authorization: Bearer bx_SUA_CHAVE" -H "Content-Type: application/json" \\
+  -d '{"description":"advogado trabalhista que atende o RH","save":true,"name":"Advogado"}'`),
+    h("p", {}, "RAG com anexos: crie uma base, envie arquivos (txt, md, csv, json, html, código, pdf, docx, pptx, xlsx; até 10 MB cada, em base64 ou como texto) e passe collection_ids no chat. Os trechos mais próximos da última pergunta vão ao modelo como contexto numerado, e a resposta traz rag_sources com as fontes."),
+    code(`# 1. base
+curl ${BASE}/v1/rag/collections -H "Authorization: Bearer bx_SUA_CHAVE" -H "Content-Type: application/json" -d '{"name":"Manual"}'
+# 2. arquivo
+curl ${BASE}/v1/rag/collections/kb_…/files -H "Authorization: Bearer bx_SUA_CHAVE" -H "Content-Type: application/json" \\
+  -d "{\\"filename\\":\\"manual.pdf\\",\\"content_base64\\":\\"$(base64 -w0 manual.pdf)\\"}"
+# 3. chat com o prompt salvo e a base
+curl ${BASE}/v1/chat/completions -H "Authorization: Bearer bx_SUA_CHAVE" -H "Content-Type: application/json" \\
+  -d '{"model":"qwen3.8-binary-27b","prompt_id":"pr_…","variables":{"empresa":"Loja Azul"},"collection_ids":["kb_…"],"messages":[{"role":"user","content":"Qual o prazo de troca?"}]}'`),
+    table([{ label: "Rota", get: (r) => h("span", { class: "bx-hash" }, r[0]) }, { label: "Para quê", get: (r) => r[1] }], [
+      ["GET/POST /v1/prompts", "listar e criar prompts"], ["GET/PATCH/DELETE /v1/prompts/{id}", "ver, editar, apagar"],
+      ["POST /v1/prompts/generate", "outra IA escreve ou melhora o prompt"],
+      ["GET/POST /v1/rag/collections", "listar e criar bases"], ["DELETE /v1/rag/collections/{id}", "apagar a base e os arquivos"],
+      ["GET/POST /v1/rag/collections/{id}/files", "listar e enviar arquivos"], ["DELETE /v1/rag/collections/{id}/files/{file}", "apagar um arquivo"],
+      ["POST /v1/rag/search", "testar a busca: query, collection_ids, top_k"],
+    ]),
+    h("p", {}, "Prompts e arquivos ficam guardados até você apagar e só a sua conta (e as chaves dela) os vê. Os pedidos e as respostas continuam sem retenção. O piso de menores também vale para o texto dos documentos."),
   ]],
   ["modelos", "Modelos e saldo", () => [
     h("p", {}, "GET /v1/models lista os modelos liberados para a chave, com preço e status. GET /v1/balance devolve o saldo que a chave pode usar."),
@@ -418,7 +459,7 @@ function pagePrivacy() {
     pagehead("Dados", "O que guardamos e o que não guardamos"),
     h("div", { class: "st-split" },
       h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Guardamos"), h("p", { class: "bx-prose" },
-        "Para cada pedido: data, chave, modelo, formato (OpenAI/Anthropic/playground), status, tokens de entrada e saída, custo, latência e o código da política que barrou, se houver. Da conta: email, hash da senha (scrypt), saldo, versão dos termos aceita.")),
+        "Para cada pedido: data, chave, modelo, formato (OpenAI/Anthropic/playground), status, tokens de entrada e saída, custo, latência e o código da política que barrou, se houver. Da conta: email, hash da senha (scrypt), saldo, versão dos termos aceita. O que você mesmo salva: prompts de sistema e arquivos das bases de conhecimento (RAG), até você apagar.")),
       h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Não guardamos"), h("p", { class: "bx-prose" },
         "O texto dos pedidos e das respostas, nem um hash dele. Nada do playground fica salvo: a conversa vive só na aba do navegador. Chaves de API são guardadas só como SHA-256."))),
     h("p", { class: "bx-small bx-muted bx-mt-6" }, "Os logs de acesso do servidor são desligados. Os pesos dos modelos rodam em servidores da Binary; o texto não é enviado a terceiros.")));
@@ -690,6 +731,150 @@ async function pagePolicies() {
       policyForm(async (body) => { await api("/account/policies", { method: "POST", body }); toast("Política criada."); render(); })));
 }
 
+
+// ------------------------------------------------------------------ prompts salvos e RAG
+const KB_ACCEPT = ".txt,.md,.csv,.tsv,.json,.jsonl,.xml,.yaml,.yml,.html,.htm,.pdf,.docx,.pptx,.xlsx,.odt,.py,.js,.ts,.sql,.log,.rst,.srt";
+const readAsDataURL = (file) => new Promise((ok, bad) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result);
+  r.onerror = () => bad(new Error(`Não consegui ler ${file.name}.`));
+  r.readAsDataURL(file);
+});
+const kbChecks = (kbs, chosen = []) => h("div", { class: "bx-stack-v" }, kbs.length ? kbs.map((k) =>
+  h("label", { class: "st-check" }, h("input", { type: "checkbox", value: k.id, checked: chosen.includes(k.id) || undefined }),
+    h("span", {}, `${k.name} · ${fmt(k.files)} arquivo(s)`)))
+  : h("span", { class: "bx-small bx-muted" }, "Nenhuma base ainda. Crie abaixo."));
+const checkedIn = (box) => [...box.querySelectorAll("input:checked")].map((i) => i.value);
+const kbSize = (b) => (b >= 1048576 ? `${fmt(b / 1048576, 1)} MB` : `${fmt(Math.max(1, b / 1024))} KB`);
+
+async function pageKnowledge() {
+  const [prompts, kbs, keys] = await Promise.all([get("/account/prompts"), get("/account/rag/collections"), get("/account/keys")]);
+  const active = keys.filter((k) => k.active);
+  const avail = S.models.filter((m) => m.status === "available" && !m.forja);
+  let editing = null;
+
+  // editor
+  const name = input({ placeholder: "Ex.: Suporte da loja" });
+  const content = h("textarea", { class: "bx-textarea", id: `f${++uid}`, rows: 12, placeholder: "Você é… Use {{variavel}} nas partes que mudam a cada uso." });
+  let kbBox = kbChecks(kbs);
+  const kbSlot = h("div", {}, kbBox);
+  const title = h("h3", { class: "bx-h3" }, "Novo prompt de sistema");
+  const save = h("button", { class: "bx-btn", type: "submit" }, "Salvar prompt");
+  const reset = () => { editing = null; name.value = ""; content.value = ""; kbBox = kbChecks(kbs); kbSlot.replaceChildren(kbBox); title.textContent = "Novo prompt de sistema"; save.textContent = "Salvar prompt"; improve.hidden = true; };
+  const edit = (p) => {
+    editing = p; name.value = p.name; content.value = p.content; kbBox = kbChecks(kbs, p.collection_ids); kbSlot.replaceChildren(kbBox);
+    title.textContent = `Editando: ${p.name}`; save.textContent = "Salvar alterações"; improve.hidden = false;
+    editor.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const form = h("form", { class: "st-form" }, title, field("Nome", name), field("Prompt de sistema", content),
+    h("div", { class: "bx-field" }, h("span", { class: "bx-small" }, "Bases de conhecimento que vão junto (RAG automático)"), kbSlot),
+    h("div", { class: "bx-hstack" }, save, h("button", { class: "bx-btn bx-btn--ghost bx-btn--plain bx-btn--sm", type: "button", onclick: reset }, "Novo")));
+  form.addEventListener("submit", busy(save, async () => {
+    const body = { name: name.value.trim(), content: content.value.trim(), collection_ids: checkedIn(kbBox) };
+    if (!body.name || !body.content) { toast("Dê um nome e escreva o prompt.", true); return; }
+    if (editing) await api(`/account/prompts/${editing.id}`, { method: "PATCH", body });
+    else await api("/account/prompts", { method: "POST", body });
+    toast("Prompt salvo.");
+    render();
+  }));
+
+  // gerador
+  const desc = h("textarea", { class: "bx-textarea", id: `f${++uid}`, rows: 4, placeholder: "Ex.: atendente de uma loja de roupas que responde no WhatsApp, simpático, sem prometer prazos." });
+  const gkey = select(active.map((k) => [k.id, `${k.name} · ${k.project}`]));
+  const gmodel = select([["", "Automático"], ...avail.map((m) => [m.id, m.id])]);
+  const gnote = h("div", { class: "bx-small bx-muted" });
+  const run = async (button, improving) => {
+    if (!active.length) { toast("Crie uma chave primeiro: ela paga a geração.", true); return; }
+    if (desc.value.trim().length < 3) { toast("Descreva o que o assistente deve fazer.", true); return; }
+    gnote.textContent = "a outra IA está escrevendo… em CPU leva de 30 s a 2 min";
+    try {
+      const d = await get("/account/prompts/generate", { method: "POST", body: {
+        description: desc.value.trim(), key_id: gkey.value, model: gmodel.value || null,
+        prompt_id: improving && editing ? editing.id : null, collection_ids: checkedIn(kbBox) } });
+      content.value = d.content;
+      if (!name.value.trim()) name.value = desc.value.trim().slice(0, 60);
+      gnote.textContent = `Escrito por ${d.model} · ${usdTiny(d.usage.cost_usd)}${d.variables.length ? ` · variáveis: ${d.variables.join(", ")}` : ""}. Revise e salve.`;
+    } catch (e) { gnote.textContent = ""; throw e; }
+  };
+  const gen = btn("Gerar com IA", () => run(gen, false));
+  const improve = btn("Melhorar o prompt aberto", () => run(improve, true), "bx-btn--ghost", { hidden: true });
+  const generator = h("div", { class: "st-card st-form" }, h("h3", { class: "bx-h3" }, "Gerar com outra IA"),
+    h("p", { class: "bx-small bx-muted" }, "Descreva o assistente. Um modelo escreve o prompt de sistema no editor; você revisa e salva. Cobra do saldo como um chat."),
+    field("O que o assistente deve fazer", desc), h("div", { class: "st-form st-form--row" }, field("Chave que paga", gkey), field("Modelo que escreve", gmodel)),
+    h("div", { class: "bx-hstack" }, gen, improve), gnote);
+  const editor = h("div", { class: "st-split" }, h("div", { class: "st-card" }, form), generator);
+
+  // lista de prompts
+  const list = table([
+    { label: "Prompt", get: (p) => h("div", {}, h("div", {}, p.name), h("div", { class: "bx-small bx-muted" }, p.content.slice(0, 140) + (p.content.length > 140 ? "…" : "")), h("div", { class: "bx-hash" }, p.id)) },
+    { label: "Variáveis", get: (p) => (p.variables.length ? p.variables.join(", ") : "—") },
+    { label: "Bases", get: (p) => (p.collection_ids.length ? p.collection_ids.map((id) => kbs.find((k) => k.id === id)?.name || id).join(", ") : "—") },
+    { label: "", get: (p) => h("div", { class: "bx-hstack" },
+      btn("Editar", () => edit(p), "bx-btn--ghost"),
+      btn("Copiar id", async () => { await navigator.clipboard.writeText(p.id); toast("Id copiado."); }, "bx-btn--plain"),
+      btn("Apagar", async () => { if (!confirm(`Apagar o prompt ${p.name}?`)) return; await api(`/account/prompts/${p.id}`, { method: "DELETE" }); toast("Prompt apagado."); render(); }, "bx-btn--danger")) },
+  ], prompts, "Nenhum prompt salvo ainda.");
+
+  // bases de conhecimento
+  const kbName = input({ placeholder: "Ex.: Manual do produto" });
+  const kbGo = h("button", { class: "bx-btn bx-btn--sm", type: "submit" }, "Criar base");
+  const kbForm = h("form", { class: "bx-hstack" }, field("Nova base de conhecimento", kbName), kbGo);
+  kbForm.addEventListener("submit", busy(kbGo, async () => {
+    if (!kbName.value.trim()) return;
+    await api("/account/rag/collections", { method: "POST", body: { name: kbName.value.trim() } });
+    toast("Base criada. Envie os arquivos.");
+    render();
+  }));
+  const kbCards = await Promise.all(kbs.map(async (k) => {
+    const files = await get(`/account/rag/collections/${k.id}/files`);
+    const picker = h("input", { type: "file", multiple: true, accept: KB_ACCEPT, class: "bx-input", id: `f${++uid}` });
+    const status = h("div", { class: "bx-small bx-muted" });
+    picker.addEventListener("change", busy(null, async () => {
+      const list = [...picker.files];
+      let ok = 0;
+      for (const [i, f] of list.entries()) {
+        status.textContent = `enviando ${i + 1} de ${list.length}: ${f.name}…`;
+        if (f.size > 10 * 1024 * 1024) { toast(`${f.name}: maior que 10 MB.`, true); continue; }
+        try {
+          await api(`/account/rag/collections/${k.id}/files`, { method: "POST", body: { filename: f.name, content_base64: await readAsDataURL(f) } });
+          ok++;
+        } catch (e) { toast(`${f.name}: ${e.message}`, true); }
+      }
+      status.textContent = "";
+      if (ok) { toast(`${ok} arquivo(s) indexado(s).`); render(); }
+    }));
+    const q = input({ placeholder: "Pergunte algo para ver os trechos que o modelo receberia" });
+    const hits = h("div", { class: "bx-stack-v" });
+    const qGo = btn("Testar busca", async () => {
+      if (!q.value.trim()) return;
+      const res = await get("/account/rag/search", { method: "POST", body: { query: q.value.trim(), collection_ids: [k.id], top_k: 4 } });
+      hits.replaceChildren(...(res.length ? res.map((r, i) => code(`[${i + 1}] ${r.filename} · trecho ${r.chunk + 1}\n\n${r.text.slice(0, 600)}`))
+        : [h("div", { class: "bx-empty" }, "Nenhum trecho encontrado.")]));
+    }, "bx-btn--ghost");
+    return h("div", { class: "st-card bx-mt-5" },
+      h("div", { class: "bx-hstack" }, h("h3", { class: "bx-h3" }, k.name), tag(`${fmt(k.files)} arquivo(s) · ${fmt(k.chunks)} trechos`), h("span", { class: "bx-hash" }, k.id),
+        btn("Apagar base", async () => { if (!confirm(`Apagar a base ${k.name} e todos os arquivos?`)) return; await api(`/account/rag/collections/${k.id}`, { method: "DELETE" }); toast("Base apagada."); render(); }, "bx-btn--danger")),
+      field("Adicionar arquivos (até 10 MB cada)", picker), status,
+      table([
+        { label: "Arquivo", get: (f) => h("div", {}, f.filename, h("div", { class: "bx-hash" }, f.id)) },
+        { label: "Tamanho", num: true, get: (f) => kbSize(f.bytes) },
+        { label: "Trechos", num: true, get: (f) => fmt(f.chunks) },
+        { label: "Enviado", get: (f) => when(f.created) },
+        { label: "", get: (f) => btn("Remover", async () => { await api(`/account/rag/collections/${k.id}/files/${f.id}`, { method: "DELETE" }); toast("Arquivo removido."); render(); }, "bx-btn--danger") },
+      ], files, "Nenhum arquivo ainda."),
+      h("div", { class: "bx-hstack bx-mt-4" }, q, qGo), hits);
+  }));
+
+  return wrap(
+    pagehead("Console", "Prompts e RAG", "Guarde prompts de sistema, peça para outra IA escrever ou melhorar, e ligue bases de conhecimento com seus arquivos. Use na API com prompt_id e collection_ids, ou no Playground.",
+      [h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/docs/prompts-rag" }, "Como usar na API")]),
+    editor,
+    h("h2", { class: "bx-h3 bx-mt-6" }, "Prompts salvos"), list,
+    h("h2", { class: "bx-h3 bx-mt-6" }, "Bases de conhecimento (RAG)"),
+    h("p", { class: "bx-small bx-muted" }, "Arquivos aceitos: txt, md, csv, json, html, código, pdf, docx, pptx, xlsx. O texto é dividido em trechos e indexado; a cada pergunta, os trechos mais próximos vão para o modelo com a fonte."),
+    h("div", { class: "st-card" }, kbForm), ...kbCards);
+}
+
 const PG = { history: [] }; // conversa do playground: só na memória da aba
 async function pagePlayground() {
   const keys = (await get("/account/keys")).filter((k) => k.active);
@@ -698,6 +883,10 @@ async function pagePlayground() {
       h("a", { class: "bx-btn", href: "#/console/chaves" }, "Criar chave")));
   }
   const avail = S.models.filter((m) => m.status === "available");
+  const [prompts, kbs] = await Promise.all([get("/account/prompts"), get("/account/rag/collections")]);
+  const prompt = select([["", "Nenhum"], ...prompts.map((p) => [p.id, p.name])], { value: PG.prompt || "" });
+  const vars = input({ placeholder: "empresa=Loja Azul; idioma=português", value: PG.vars || "" });
+  const kbBox = kbChecks(kbs, PG.kbs || []);
   const key = select(keys.map((k) => [k.id, `${k.name} · ${k.project}`]), { value: PG.key });
   const model = select(avail.map((m) => [m.id, m.id]), { value: PG.model });
   const temp = input({ type: "number", min: 0, max: 2, step: 0.1, value: PG.temp ?? 0.7 });
@@ -712,8 +901,11 @@ async function pagePlayground() {
   const send = h("button", { class: "bx-btn", type: "submit" }, "Enviar");
   const form = h("form", { class: "bx-stack-v" }, field("Mensagem", msg), h("div", { class: "bx-hstack" }, send,
     h("button", { class: "bx-btn bx-btn--ghost bx-btn--plain bx-btn--sm", type: "button", onclick: () => { PG.history = []; meta.textContent = ""; draw(); } }, "Limpar conversa"), meta));
-  const save = () => Object.assign(PG, { key: key.value, model: model.value, temp: temp.value, max: maxTok.value, system: system.value });
-  [key, model, temp, maxTok, system].forEach((i) => i.addEventListener("change", save));
+  const save = () => Object.assign(PG, { key: key.value, model: model.value, temp: temp.value, max: maxTok.value, system: system.value,
+    prompt: prompt.value, vars: vars.value, kbs: checkedIn(kbBox) });
+  [key, model, temp, maxTok, system, prompt, vars, kbBox].forEach((i) => i.addEventListener("change", save));
+  const variables = () => Object.fromEntries(vars.value.split(";").map((s) => s.split("=")).filter((p) => p.length >= 2 && p[0].trim())
+    .map(([k, ...v]) => [k.trim(), v.join("=").trim()]));
   msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
   form.addEventListener("submit", busy(send, async () => {
     const text = msg.value.trim();
@@ -728,8 +920,11 @@ async function pagePlayground() {
     try {
       const t0 = performance.now();
       const { data, headers } = await api("/account/playground", { method: "POST",
-        body: { key_id: key.value, model: model.value, messages, max_tokens: +maxTok.value, temperature: +temp.value } });
+        body: { key_id: key.value, model: model.value, messages, max_tokens: +maxTok.value, temperature: +temp.value,
+          prompt_id: prompt.value || null, variables: prompt.value ? variables() : null,
+          collection_ids: checkedIn(kbBox).length ? checkedIn(kbBox) : null } });
       PG.history.push({ role: "assistant", content: data.choices[0].message.content || "" });
+      if (data.rag_sources?.length) PG.history.push({ role: "note", content: `Fontes: ${data.rag_sources.map((s) => `[${s.n}] ${s.filename}`).join(" · ")}` });
       const flags = headers.get("x-binary-policy-flags");
       meta.textContent = `${fmt(data.usage.prompt_tokens)} → ${fmt(data.usage.completion_tokens)} tokens · ${usdTiny(data.usage.cost_usd)} · ${fmt((performance.now() - t0) / 1000, 1)} s${flags ? ` · marcado por ${flags}` : ""}`;
       S.me = null; loadMe().then(() => drawNav("console", "console/playground"));
@@ -745,7 +940,11 @@ async function pagePlayground() {
     pagehead("Console", "Playground", "Teste os modelos com uma das suas chaves. Cobra do saldo como a API. Nada da conversa é salvo."),
     h("div", { class: "st-split" },
       h("div", { class: "bx-stack-v" }, chat, form),
-      h("div", { class: "st-card st-form" }, field("Chave", key), field("Modelo", model), field("Temperatura", temp), field("Máximo de tokens de saída", maxTok), field("Sistema", system))));
+      h("div", { class: "st-card st-form" }, field("Chave", key), field("Modelo", model), field("Temperatura", temp), field("Máximo de tokens de saída", maxTok),
+        field("Prompt salvo", prompt), field("Variáveis do prompt", vars),
+        h("div", { class: "bx-field" }, h("span", { class: "bx-small" }, "Bases de conhecimento (RAG)"), kbBox),
+        field("Sistema (somado ao prompt salvo)", system),
+        h("a", { class: "bx-link bx-small", href: "#/console/prompts" }, "Gerenciar prompts e bases"))));
 }
 
 const INV_ST = { open: ["aguardando pagamento", "wait"], detected: ["recebido, confirmando", "wait"], paid: ["pago", "ok"],

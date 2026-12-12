@@ -192,6 +192,7 @@ As outras ficam com o dono ou no volume do servidor.
 | 2026-12-08 | Catálogo de dados | importar conjuntos do Hugging Face, Kaggle e Google Cloud Storage na criação, na página da IA e pela API (`/os/market/*`, `/os/ai/<id>/datasets/import`); tabela vira conhecimento; origem e licença viajam com o modelo; Abliterated mostra fontes e instruções ao dono e bloqueia publicar na comunidade com dado não comercial |
 | 2026-12-08 | Provas de mercado | a IA faz as mesmas provas públicas usadas para medir outros modelos (MMLU-Pro no recorte da área, GPQA Diamond, Exame da OAB), com as mesmas perguntas e a mesma correção dos modelos de referência do motor; roda sozinha quando uma versão vai ao ar e pelo botão **Refazer e recomparar**; histórico com diferença entre rodadas; aviso no chat do pipeline |
 | 2026-12-12 | API obliterada | streaming (SSE) em `/v1/chat/completions` e `/v1/messages`, com cobrança no fim; `/v1/models` lista só o que responde; motor liga o 35B MoE com menos RAM |
+| 2026-12-12 | Prompts e RAG na API obliterada | prompts de sistema salvos (`prompt_id`, `{{variaveis}}`), gerador de prompt por outra IA (`/v1/prompts/generate`, padrão o modelo com `prompt_writer: true` no `models.yaml`), bases de conhecimento com anexos (txt/md/csv/json/html/código/pdf/docx/pptx/xlsx, até 10 MB) e `collection_ids` no chat; tela **Console → Prompts e RAG** e seletores no Playground; código em `services/abliterated_api/app/workspace.py` |
 
 A lista completa está em `git log --reverse --oneline`.
 
@@ -213,6 +214,11 @@ A lista completa está em `git log --reverse --oneline`.
   Importação amostra até 20 mil linhas (padrão 2 mil), espalhadas pelo conjunto. Licença: comercial /
   não comercial / a confirmar; a comunidade do Abliterated tem receita, então dado não comercial bloqueia publicar.
   O token do Google é sempre trocado em `oauth2.googleapis.com` (o `token_uri` do JSON é ignorado, contra SSRF).
+- **RAG sem embeddings:** busca por palavras (SQLite FTS5, BM25, sem acento) porque o servidor é só CPU e um modelo
+  de embeddings disputaria RAM com os de chat. Trechos de ~1200 caracteres com sobreposição; até 8 mil caracteres
+  de contexto por pedido. Os trechos entram na mensagem de sistema (uma só: alguns templates recusam duas) e passam
+  pelo piso de menores e pelas políticas como o resto do pedido. Prompts e arquivos são o que o cliente PEDE para
+  guardar; pedidos e respostas continuam sem retenção. Dono = conta (`usr_…`) ou, para chave sem conta, `key:<id>`.
 - **Provas de mercado** (`ai_bench.py`): o plano gratuito da Artificial Analysis só traz índices gerais, não a nota
   por prova. Por isso a régua é a mesma rodando aqui: a IA (pelo modelo que fala por ela, sem o endpoint do app)
   e as referências do motor (`BAIOS_BENCH_REFS`, padrão `BAIOS_CHAT_MODEL`) respondem às mesmas perguntas.
@@ -244,6 +250,8 @@ A fazer:
 - Testar o botão **Religar app** no servidor quando um app cair.
 - Tela no console para criar e revogar chaves `bxo_` (hoje só pela API).
 - Ciclo completo do Polímata no servidor até o ar com uma ideia nova, de ponta a ponta.
+- `tests/test_property.py::test_state_machine_invariants` falha (hypothesis acha `advance_ok`×6, `kill`, `reject`); falha igual sem as mudanças de 2026-12-12, não investigado.
+- RAG: se a busca por palavras não bastar (sinônimos, outra língua), ligar embeddings quando houver RAM ou GPU.
 
 ## 9. Passo a passo para quem chega agora
 

@@ -2,6 +2,8 @@
 
 O que tem:
 - `/v1/chat/completions`, `/v1/models` (OpenAI) e `/v1/messages` (Anthropic), com e sem streaming (SSE).
+- Prompts de sistema salvos (`prompt_id`), gerador de prompt por outra IA e RAG com anexos (`collection_ids`):
+  ver app/workspace.py. Isso o cliente pede para guardar; os pedidos e respostas continuam sem retenção.
 - Chaves `bx_…`: só o sha256 é guardado; a chave aparece uma vez.
 - Créditos pré-pagos em USD (micro-dólares inteiros) e preço por 1M de tokens por modelo.
   A requisição é recusada ANTES da inferência se o pior caso (entrada + max_tokens) passar do saldo.
@@ -42,6 +44,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MICRO = 1_000_000
 PASSTHROUGH = ("temperature", "top_p", "stop", "seed", "response_format", "tools", "tool_choice",
                "presence_penalty", "frequency_penalty")
+WORKSPACE_FIELDS = ("prompt_id", "variables", "collection_ids", "rag_top_k")  # prompt salvo e RAG (workspace.py)
 
 TERMS = """Binary AI OS · Abliterated: termos de uso (rascunho, revisar com jurídico antes de abrir ao público)
 
@@ -246,6 +249,11 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     if judge is None and env.get("ABLIT_JUDGE_URL") and env.get("ABLIT_JUDGE_MODEL"):
         judge = Judge(env["ABLIT_JUDGE_URL"], env["ABLIT_JUDGE_MODEL"], env.get("ABLIT_JUDGE_KEY"))
     store = Store(data_dir / "ablit.db")
+    from .workspace import Workspace
+    ws = Workspace(store)  # prompts salvos e RAG
+
+    def owner_of(key: dict) -> str:
+        return key.get("owner") or f"key:{key['id']}"
     forja_reg = Path(env["ABLIT_FORJA_REGISTRY"]) if env.get("ABLIT_FORJA_REGISTRY") else None
     forja_seen: dict = {"mtime": None, "ids": set()}
 
@@ -421,6 +429,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         if m.get("status") != "available":
             raise fail(503, "model_unavailable", message="modelo ainda sem servidor")
         rate_limit(key)
+        sources = ws.augment(owner_of(key), req)  # prompt salvo e trechos dos documentos (RAG) entram como sistema
         text = "\n".join(message_text(msg.content) for msg in req.messages)
         max_out = req.max_completion_tokens or req.max_tokens or 1024
         est_in = estimate_tokens(text)
@@ -511,6 +520,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 end = {"id": cid, "object": "chat.completion.chunk", "created": int(time.time()), "model": req.model,
                        "choices": [{"index": 0, "delta": {}, "finish_reason": "content_filter" if pid else finish}],
                        "usage": {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct, "cost_usd": cost / MICRO}}
+                if sources:
+                    end["rag_sources"] = sources
                 if pid:
                     end["error"] = {"code": "policy_blocked", "policy": pid, "stage": "response"}
                 yield end
@@ -538,6 +549,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         data["model"] = req.model
         data["usage"] = {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct,
                          "cost_usd": cost / MICRO}
+        if sources:
+            data["rag_sources"] = sources
         flags = [h for h in hits if h["decision"] == "flag"]
         return data, {"x-binary-policy-flags": ",".join(h["policy"] for h in flags)} if flags else {}
 
@@ -583,6 +596,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         extra = {"temperature": req.temperature} if req.temperature is not None else {}
         if req.stop_sequences:
             extra["stop"] = req.stop_sequences
+        extra.update({k: v for k, v in (req.model_extra or {}).items() if k in WORKSPACE_FIELDS})
         creq = ChatRequest(model=req.model, messages=msgs, max_tokens=req.max_tokens, **extra)
         if req.stream:
             gen = run_chat(key, creq, "anthropic", stream=True)
@@ -604,6 +618,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 yield ev("content_block_stop", {"index": 0})
                 fin = (last.get("choices") or [{}])[0].get("finish_reason")
                 u = last.get("usage") or {}
+                if last.get("rag_sources"):
+                    yield ev("rag_sources", {"sources": last["rag_sources"]})
                 yield ev("message_delta", {"delta": {"stop_reason": "max_tokens" if fin == "length" else "end_turn",
                                                      "stop_sequence": None},
                                            "usage": {"input_tokens": u.get("prompt_tokens", 0), "output_tokens": u.get("completion_tokens", 0)}})
@@ -611,12 +627,15 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             return StreamingResponse(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
         data, _ = run_chat(key, creq, "anthropic")
         ch = data["choices"][0]
-        return {"id": data.get("id") or f"msg_{secrets.token_hex(8)}", "type": "message", "role": "assistant",
+        out = {"id": data.get("id") or f"msg_{secrets.token_hex(8)}", "type": "message", "role": "assistant",
                 "model": req.model, "content": [{"type": "text", "text": ch["message"].get("content") or ""}],
                 "stop_reason": "max_tokens" if ch.get("finish_reason") == "length" else "end_turn",
                 "stop_sequence": None,
                 "usage": {"input_tokens": data["usage"]["prompt_tokens"],
                           "output_tokens": data["usage"]["completion_tokens"]}}
+        if data.get("rag_sources"):
+            out["rag_sources"] = data["rag_sources"]
+        return out
 
     @app.get("/v1/balance")
     def balance(key: dict = Depends(require_key)):
@@ -774,5 +793,10 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     accounts.mount(app, store=store, models=models, run_chat=run_chat, require_admin=require_admin,
                    load_key=load_key, policy_model=NewPolicy, patch_model=PolicyPatch,
                    chat_model=ChatRequest, env=env, data_dir=data_dir)
+    from . import workspace
+    acc = app.state.account_deps
+    workspace.mount(app, ws, models=models, run_chat=run_chat, chat_model=ChatRequest, require_key=require_key,
+                    owner_of=owner_of, load_key=load_key, current_user=acc["current_user"], csrf=acc["csrf"],
+                    own_key=acc["own_key"], env=env)
     return app
 

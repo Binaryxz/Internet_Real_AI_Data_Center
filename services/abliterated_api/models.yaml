@@ -12,6 +12,7 @@ models:
     description: MoE 35B com 3B ativos, sem recusas. Rápido em CPU.
     price: {input: 0.30, output: 0.90}
     status: available
+    prompt_writer: true  # escreve os prompts de sistema no gerador (MoE: rápido em CPU)
   - id: qwen3.8-binary-27b
     name: Qwen3.8 Binary 27B
     aliases: [binary-abliterated]
