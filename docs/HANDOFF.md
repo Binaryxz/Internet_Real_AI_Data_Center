@@ -199,6 +199,8 @@ As outras ficam com o dono ou no volume do servidor.
 | 2026-12-12 | Correção: chave do dono no Polímata | criar IA e os inputs do console davam erro (401) porque a chave de operador do dono (`bxo_`, `dono-polimata`) era uma *console key* de runtime no `console_keys.json` do volume e sumiu quando o app foi reagendado (volume novo). Promovida a chave estática (só hash sha256) em `BAIOS_API_KEYS`: no `flux-plataforma.json` (fonte da verdade) e garantida no `start.sh` a cada boot — assim vale sem re-registrar o app na Flux e sobrevive a qualquer reinício. Console agora avisa "chave não é mais válida" em vez de falhar calado |
 | 2026-12-12 | Aba Cyber | página `#/cyber` no site da API obliterada: modelos obliterados para segurança ofensiva (KPIs do CyberMetric: 35B 96%, 27B 95%, 0 recusas em pentest autorizado), chamada para o preset Pentester e integração com o **ARTEX** (projeto de terceiros, BaaRai, AGPL-3.0) — mostra o `.env` apontando a base URL compatível com OpenAI para a API obliterada (`OPENAI_BASE_URL=.../v1`, chave `bx_`, modelo com tool-calling) e os passos de subir (Docker + PostgreSQL, auto-hospedado). Banner de uso autorizado; ARTEX **não** foi subido na produção (servidor dedicado + custo = decisão do dono). `web/app.js` (`pageCyber`, rota `cyber`, nav pública) |
 
+| 2026-12-12 | Pagamentos de volta + QR + bug das faturas | o reset do volume apagou `pay_config`: BTC e Monero religados pelo painel admin (`POST /admin/payments`) com os endereços do dono (BTC estático `bc1qrkpn0u...`, Monero manual `85G55ZeSr...`); conta terminada em 6579 recreditada em US$ 100. Bug nas faturas: o helper `h()` achatava os filhos só um nível (`kids.flat()`) e a seção "Pedidos ao operador" (array aninhado passado por `wrap(...)`) virava o texto `[object HTMLHeadingElement],...` — trocado para `kids.flat(Infinity)`. O QR já funcionava (backend devolve `data:image/svg+xml` em `/account/invoices`, frontend desenha o `img`); confirmado no ar criando conta anon e fatura |
+
 A lista completa está em `git log --reverse --oneline`.
 
 ### Decisões que não são óbvias
@@ -249,7 +251,7 @@ A lista completa está em `git log --reverse --oneline`.
 
 ## 8. Estado atual e pendências
 
-No ar: tudo da seção 7 (deploy `d3a2aed`, conferido por hash em 2026-12-08).
+No ar: tudo da seção 7 (deploy `2e9d315`, publicado em 2026-12-12; o Orbit puxa o branch `deploy` a cada ~5 min e reroda o `start.sh`).
 
 Esperando o dono:
 - **Kimi K3 obliterado** (via kimi-k3-in-c): precisa de servidor dedicado, cerca de US$ 700/mês + US$ 350 de instalação. Nada contratado.
@@ -259,6 +261,7 @@ Esperando o dono:
 - **IA "monitorar dados públicos"** (`pl_dc482ea46330`, versão no ar `pl_699c0e8194e0`): app voltou sozinho após o reinício (status operacional).
 
 A fazer:
+- **CRÍTICO — persistência do volume `/appdata`:** quando a Flux reagenda o app para outro nó, o volume vem **vazio**. Já apagou (12/12): contas (sobrou só a terminada em 6579), chaves de console (`console_keys.json`, por isso a chave do dono do Polímata caiu — ver 12/12), e `pay_config` (sumiram BTC/Monero da recarga). Paliativos já no lugar: chaves estáticas (hash) em `BAIOS_API_KEYS` em vez de console keys; endereços de pagamento reconfigurados pelo admin. **Falta a solução durável:** armazenamento que sobrevive ao reagendamento (ex.: banco externo/objeto, ou backup+restore do `/appdata` no `start.sh`). Enquanto não houver, qualquer reagendamento volta a zerar contas e faturas. Decisão do dono (custo).
 - **Kaggle:** o admin precisa colar usuário e chave (kaggle.json) em Conexões (admin) na página da IA; só foi testado com simulação.
 - Catálogo: Google Drive e BigQuery ainda não entraram.
 - Item #5: melhorar a IA mantém o mesmo pipeline, com versões dentro (hoje cada iteração aparece na lista).
