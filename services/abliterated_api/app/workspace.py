@@ -25,6 +25,7 @@ from html import unescape
 from pathlib import PurePath
 
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -48,6 +49,7 @@ A partir do pedido do usuário, escreva um prompt de sistema completo, claro e d
 passos de trabalho, formato da resposta e o que fazer quando faltar informação.
 Use {{nome_da_variavel}} nas partes que mudam a cada uso (ex.: {{empresa}}, {{idioma}}).
 Escreva no idioma pedido (padrão: português do Brasil).
+Seja enxuto: no máximo umas 250 palavras, em tópicos curtos quando ajudar.
 Responda SÓ com o texto do prompt, sem título, sem comentários e sem cercas de código."""
 RAG_HINT = ("\nO assistente receberá trechos de documentos do cliente, numerados [1], [2]…: o prompt deve mandar "
             "usar esses trechos como fonte principal, citar o número do trecho e dizer quando a resposta não estiver neles.")
@@ -77,7 +79,8 @@ class GenerateIn(BaseModel):
     collection_ids: list[str] = Field(default_factory=list, max_length=20)
     save: bool = False
     name: str | None = Field(default=None, max_length=120)
-    max_tokens: int = Field(default=900, ge=100, le=4000)
+    max_tokens: int = Field(default=700, ge=100, le=4000)
+    stream: bool = False  # SSE: o texto chega enquanto é escrito (em CPU passa do tempo limite do gateway sem isso)
     key_id: str | None = None  # só no console: a chave que paga
 
 
@@ -420,11 +423,32 @@ def mount(app: FastAPI, ws: Workspace, *, models, run_chat, chat_model, require_
             user = f"Idioma: {body.language}\nO que o assistente deve fazer:\n{body.description}"
         req = chat_model(model=writer, messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
                          max_tokens=body.max_tokens, temperature=0.4)
+        if body.stream:
+            gen = run_chat(key, req, "prompt_gen", stream=True)
+
+            def sse():
+                parts: list[str] = []
+                usage: dict = {}
+                for ch in gen:
+                    usage = ch.get("usage") or usage
+                    d = (ch.get("choices") or [{}])[0].get("delta") or {}
+                    if d.get("content"):
+                        parts.append(d["content"])
+                        yield f"data: {json.dumps({'delta': d['content']}, ensure_ascii=False)}\n\n"
+                try:
+                    out = finish(owner, body, base, writer, "".join(parts), usage)
+                except HTTPException as e:
+                    out = {"error": e.detail}
+                yield f"data: {json.dumps({'done': True, **out}, ensure_ascii=False)}\n\n"
+            return StreamingResponse(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
         data, _ = run_chat(key, req, "prompt_gen")
-        content = _clean_generated(data["choices"][0]["message"].get("content") or "")
+        return finish(owner, body, base, writer, data["choices"][0]["message"].get("content") or "", data["usage"])
+
+    def finish(owner: str, body: GenerateIn, base: dict | None, writer: str, raw: str, usage: dict) -> dict:
+        content = _clean_generated(raw)
         if not content:
             raise HTTPException(502, {"code": "empty_generation", "message": "o modelo não devolveu texto; aumente max_tokens"})
-        out = {"content": content, "model": writer, "usage": data["usage"],
+        out = {"content": content, "model": writer, "usage": usage,
                "variables": sorted(set(re.findall(r"\{\{\s*(\w+)\s*\}\}", content)))}
         if body.save:
             if base:

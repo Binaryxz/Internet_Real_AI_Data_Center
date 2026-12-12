@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import io
 import zipfile
 
@@ -189,3 +190,17 @@ def test_console_prompts_rag_generate_and_playground(c, up):
     assert r.status_code == 200 and r.json()["content"] == "Você é um vendedor."
     hits = c.post("/account/rag/search", headers=CSRF, json={"query": "frete", "collection_ids": [kb]}).json()
     assert "Frete grátis" in hits[0]["text"]
+
+
+def test_generate_prompt_streaming(c, up):
+    _, auth = new_key(c)
+    up.reply = "Você é um tradutor de contratos para {{idioma}}."
+    with c.stream("POST", "/v1/prompts/generate", headers=auth,
+                  json={"description": "tradutor de contratos", "stream": True, "save": True}) as r:
+        assert r.status_code == 200
+        events = [json.loads(line[5:]) for line in r.iter_lines() if line.startswith("data:")]
+    assert "".join(e.get("delta", "") for e in events) == up.reply
+    end = events[-1]
+    assert end["done"] and end["content"] == up.reply and end["variables"] == ["idioma"] and end["prompt"]["id"]
+    assert end["usage"]["cost_usd"] > 0
+    assert up.calls[-1]["body"]["stream"] is True

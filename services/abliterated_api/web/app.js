@@ -788,9 +788,36 @@ async function pageKnowledge() {
     if (desc.value.trim().length < 3) { toast("Descreva o que o assistente deve fazer.", true); return; }
     gnote.textContent = "a outra IA está escrevendo… em CPU leva de 30 s a 2 min";
     try {
-      const d = await get("/account/prompts/generate", { method: "POST", body: {
-        description: desc.value.trim(), key_id: gkey.value, model: gmodel.value || null,
-        prompt_id: improving && editing ? editing.id : null, collection_ids: checkedIn(kbBox) } });
+      const r = await fetch("/account/prompts/generate", { method: "POST", credentials: "same-origin",
+        headers: { "content-type": "application/json", "x-bx-csrf": "1" },
+        body: JSON.stringify({ description: desc.value.trim(), key_id: gkey.value, model: gmodel.value || null, stream: true,
+          prompt_id: improving && editing ? editing.id : null, collection_ids: checkedIn(kbBox) }) });
+      if (!r.ok) { // erro antes de começar: mesmo tratamento do api()
+        const det = (await r.json().catch(() => ({}))).detail;
+        const e = new Error((det && det.code && ERR[det.code]) || (det && det.message) || r.statusText);
+        e.status = r.status; e.code = det && det.code;
+        throw e;
+      }
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "", d = null;
+      content.value = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n\n")) >= 0) {
+          const line = buf.slice(0, i).trim();
+          buf = buf.slice(i + 2);
+          if (!line.startsWith("data:")) continue;
+          const ev = JSON.parse(line.slice(5));
+          if (ev.delta) { content.value += ev.delta; content.scrollTop = content.scrollHeight; }
+          if (ev.done) d = ev;
+        }
+      }
+      if (!d) throw new Error("A geração foi interrompida. Tente de novo.");
+      if (d.error) throw new Error(ERR[d.error.code] || d.error.message || "Falha na geração.");
       content.value = d.content;
       if (!name.value.trim()) name.value = desc.value.trim().slice(0, 60);
       gnote.textContent = `Escrito por ${d.model} · ${usdTiny(d.usage.cost_usd)}${d.variables.length ? ` · variáveis: ${d.variables.join(", ")}` : ""}. Revise e salve.`;
