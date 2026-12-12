@@ -43,6 +43,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 ROOT = Path(__file__).resolve().parent.parent
 MICRO = 1_000_000
+STREAM_WAIT = 5.0  # segundos esperando o modelo começar antes de abrir o stream com keepalive
+KEEPALIVE_EVERY = 10.0
 PASSTHROUGH = ("temperature", "top_p", "stop", "seed", "response_format", "tools", "tool_choice",
                "presence_penalty", "frequency_penalty")
 WORKSPACE_FIELDS = ("prompt_id", "variables", "collection_ids", "rag_top_k")  # prompt salvo e RAG (workspace.py)
@@ -544,16 +546,38 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         if stream:
             payload["stream"] = True
             payload["stream_options"] = {"include_usage": True}
-            try:
-                upstream = client.send(client.build_request("POST", f"{upstream_url}/chat/completions",
-                                                            json=payload, headers=headers), stream=True)
-            except httpx.HTTPError:
-                raise fail(502, "upstream_unreachable") from None
-            if upstream.status_code >= 400:
-                upstream.close()
-                raise fail(502, "upstream_error", upstream_status=upstream.status_code)
+            # O modelo pode estar ocupado (fila em CPU). Espera a resposta começar por alguns segundos; se demorar,
+            # abre o stream já e manda keepalive: o gateway do Flux corta conexão parada por ~100 s (504).
+            box: dict = {}
+
+            def call() -> None:
+                try:
+                    box["r"] = client.send(client.build_request("POST", f"{upstream_url}/chat/completions",
+                                                                json=payload, headers=headers), stream=True)
+                except httpx.HTTPError as e:
+                    box["e"] = e
+            caller = threading.Thread(target=call, daemon=True)
+            caller.start()
+            caller.join(STREAM_WAIT)
+            if not caller.is_alive():
+                if "e" in box:
+                    raise fail(502, "upstream_unreachable")
+                if box["r"].status_code >= 400:
+                    box["r"].close()
+                    raise fail(502, "upstream_error", upstream_status=box["r"].status_code)
 
             def chunks():
+                while caller.is_alive():  # None = keepalive (as rotas viram comentário SSE / ping)
+                    yield None
+                    caller.join(KEEPALIVE_EVERY)
+                if "e" in box or box["r"].status_code >= 400:
+                    code = "upstream_unreachable" if "e" in box else "upstream_error"
+                    if "r" in box:
+                        box["r"].close()
+                    log(502, error=code)
+                    yield {"error": {"code": code, "message": "o servidor de inferência falhou; tente de novo"}}
+                    return
+                upstream = box["r"]
                 parts: list[str] = []
                 usage: dict = {}
                 finish = "stop"
@@ -650,7 +674,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
 
             def sse():
                 for ev in gen:
-                    yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                    yield ": keepalive\n\n" if ev is None else f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
                 yield "data: [DONE]\n\n"
             return StreamingResponse(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
         data, headers = run_chat(key, req, "openai")
@@ -681,6 +705,12 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 yield ev("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}})
                 last: dict = {}
                 for c in gen:
+                    if c is None:
+                        yield ev("ping", {})
+                        continue
+                    if c.get("error"):
+                        yield ev("error", {"error": {"type": "api_error", **c["error"]}})
+                        return
                     last = c
                     d = (c.get("choices") or [{}])[0].get("delta") or {}
                     if d.get("content"):

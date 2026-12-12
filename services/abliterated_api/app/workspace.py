@@ -430,6 +430,12 @@ def mount(app: FastAPI, ws: Workspace, *, models, run_chat, chat_model, require_
                 parts: list[str] = []
                 usage: dict = {}
                 for ch in gen:
+                    if ch is None:
+                        yield ": keepalive\n\n"
+                        continue
+                    if ch.get("error"):
+                        yield f"data: {json.dumps({'done': True, 'error': ch['error']}, ensure_ascii=False)}\n\n"
+                        return
                     usage = ch.get("usage") or usage
                     d = (ch.get("choices") or [{}])[0].get("delta") or {}
                     if d.get("content"):

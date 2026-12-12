@@ -29,6 +29,9 @@ class Upstream:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         self.calls.append({"url": str(request.url), "body": body, "auth": request.headers.get("authorization")})
+        if getattr(self, "delay", 0):
+            import time as _t
+            _t.sleep(self.delay)
         if self.status != 200:
             return httpx.Response(self.status)
         if body.get("stream"):  # SSE no formato OpenAI, com o uso no fim (stream_options.include_usage)
@@ -383,3 +386,29 @@ def test_anthropic_streaming(tmp_path, up):
     assert text == "resposta do modelo"
     md = next(d for d in deltas if d["type"] == "message_delta")
     assert md["usage"]["output_tokens"] == 2000 and md["delta"]["stop_reason"] == "end_turn"
+
+
+def test_streaming_sends_keepalive_while_model_is_busy(tmp_path, up, monkeypatch):
+    """Modelo ocupado: o stream abre na hora e manda keepalive (o gateway corta conexão parada por ~100 s)."""
+    import app.main as M
+    monkeypatch.setattr(M, "STREAM_WAIT", 0.05)
+    monkeypatch.setattr(M, "KEEPALIVE_EVERY", 0.05)
+    c = make(tmp_path, up)
+    _, auth = new_key(c)
+    up.delay = 0.4
+    with c.stream("POST", "/v1/chat/completions", headers=auth, json={
+            "model": "qwen3.8-binary-27b", "stream": True, "messages": [{"role": "user", "content": "oi"}]}) as r:
+        assert r.status_code == 200
+        body = "".join(r.iter_text())
+    assert body.startswith(": keepalive") and "resposta" in body and body.rstrip().endswith("data: [DONE]")
+    with c.stream("POST", "/v1/messages", headers=auth, json={"model": "qwen3.8-binary-27b", "max_tokens": 50,
+            "stream": True, "messages": [{"role": "user", "content": "oi"}]}) as r:
+        body = "".join(r.iter_text())
+    assert "event: ping" in body and "message_stop" in body
+    # falha depois do stream aberto: vira um evento de erro, sem cobrança
+    up.status = 500
+    bal = c.get("/v1/balance", headers=auth).json()["balance_usd"]
+    with c.stream("POST", "/v1/chat/completions", headers=auth, json={
+            "model": "qwen3.8-binary-27b", "stream": True, "messages": [{"role": "user", "content": "oi"}]}) as r:
+        body = "".join(r.iter_text())
+    assert '"upstream_error"' in body and c.get("/v1/balance", headers=auth).json()["balance_usd"] == bal
