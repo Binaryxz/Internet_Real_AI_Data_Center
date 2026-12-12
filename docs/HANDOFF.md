@@ -191,6 +191,7 @@ As outras ficam com o dono ou no volume do servidor.
 | 2026-12-08 | Comparativo da tarefa | página da IA compara a tarefa dela com os modelos de mercado do mesmo domínio (Artificial Analysis) |
 | 2026-12-08 | Catálogo de dados | importar conjuntos do Hugging Face, Kaggle e Google Cloud Storage na criação, na página da IA e pela API (`/os/market/*`, `/os/ai/<id>/datasets/import`); tabela vira conhecimento; origem e licença viajam com o modelo; Abliterated mostra fontes e instruções ao dono e bloqueia publicar na comunidade com dado não comercial |
 | 2026-12-08 | Provas de mercado | a IA faz as mesmas provas públicas usadas para medir outros modelos (MMLU-Pro no recorte da área, GPQA Diamond, Exame da OAB), com as mesmas perguntas e a mesma correção dos modelos de referência do motor; roda sozinha quando uma versão vai ao ar e pelo botão **Refazer e recomparar**; histórico com diferença entre rodadas; aviso no chat do pipeline |
+| 2026-12-12 | API obliterada | streaming (SSE) em `/v1/chat/completions` e `/v1/messages`, com cobrança no fim; `/v1/models` lista só o que responde; motor liga o 35B MoE com menos RAM |
 
 A lista completa está em `git log --reverse --oneline`.
 
@@ -227,7 +228,7 @@ No ar: tudo da seção 7 (deploy `d3a2aed`, conferido por hash em 2026-12-08).
 
 Esperando o dono:
 - **Kimi K3 obliterado** (via kimi-k3-in-c): precisa de servidor dedicado, cerca de US$ 700/mês + US$ 350 de instalação. Nada contratado.
-- **Modelo de 35B** (`qwen3.6-binary-35b-a3b`) provavelmente responde 503 por falta de RAM. Decidir: tirar, trocar ou servidor maior.
+- **Modelo de 35B** (`qwen3.6-binary-35b-a3b`): agora liga com parte dos especialistas na RAM (`min_ram_gb` no `models.json`); conferir velocidade no servidor. Se ficar lento demais, decidir: tirar, trocar ou servidor maior.
 - **Chaves do Stripe** no painel `#/admin/pagamentos`.
 - **IA "monitorar dados públicos"** (`pl_dc482ea46330`, versão no ar `pl_699c0e8194e0`): app voltou sozinho após o reinício (status operacional).
 

@@ -195,3 +195,21 @@ def test_dead_model_process_is_revived(tmp_path):
         assert "religando" in (tmp_path / "models.log").read_text() if (tmp_path / "models.log").exists() else True
     finally:
         m.stop()
+
+
+def test_moe_model_starts_with_less_ram_when_short(tmp_path):
+    m = make(tmp_path, ram=20, ram_gb=20, min_ram_gb=10)
+    m.prepare(m.models[0])
+    try:
+        mod = m.models[0]
+        assert mod.state == "no ar", mod
+        assert mod.ram_used == 16 and "16 GB" in mod.detail  # 20 do contêiner - 4 de margem
+        assert m.used_ram() == 16
+    finally:
+        m.stop()
+
+
+def test_dense_model_still_refused_when_short(tmp_path):
+    m = make(tmp_path, ram=20, ram_gb=20)
+    m.prepare(m.models[0])
+    assert m.models[0].state == "falta RAM"

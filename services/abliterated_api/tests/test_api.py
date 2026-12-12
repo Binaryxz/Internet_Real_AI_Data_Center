@@ -31,6 +31,15 @@ class Upstream:
         self.calls.append({"url": str(request.url), "body": body, "auth": request.headers.get("authorization")})
         if self.status != 200:
             return httpx.Response(self.status)
+        if body.get("stream"):  # SSE no formato OpenAI, com o uso no fim (stream_options.include_usage)
+            words = self.reply.split(" ")
+            evs = [{"choices": [{"index": 0, "delta": {"role": "assistant"}}]}]
+            evs += [{"choices": [{"index": 0, "delta": {"content": w + (" " if i < len(words) - 1 else ""), "reasoning": "x"}}]}
+                    for i, w in enumerate(words)]
+            evs += [{"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+                    {"choices": [], "usage": {"prompt_tokens": 1000, "completion_tokens": 2000, "total_tokens": 3000}}]
+            sse = "".join(f"data: {json.dumps(e)}\n\n" for e in evs) + "data: [DONE]\n\n"
+            return httpx.Response(200, content=sse.encode(), headers={"content-type": "text/event-stream"})
         return httpx.Response(200, json={
             "id": "chatcmpl-1", "object": "chat.completion", "model": body["model"],
             "choices": [{"index": 0, "finish_reason": "stop",
@@ -143,7 +152,6 @@ def test_models_scope_status_and_stream(tmp_path, up):
     assert chat(c, auth, model="qwen3.6-binary-35b-a3b").status_code == 404
     _, auth2 = new_key(c)
     assert chat(c, auth2, model="binary-abliterated-large").status_code == 503
-    assert chat(c, auth2, stream=True).status_code == 400
     img = [{"type": "image_url", "image_url": {"url": "data:x"}}]
     assert chat(c, auth2, content=img).status_code == 400
     assert c.post("/admin/keys", json={"name": "x", "credits_usd": 1, "models": ["nao-existe"]},
@@ -246,9 +254,6 @@ def test_anthropic_messages(tmp_path, up):
     assert b["usage"] == {"input_tokens": 1000, "output_tokens": 2000}
     sent = up.calls[0]["body"]["messages"]
     assert sent[0] == {"role": "system", "content": "seja breve"} and sent[1]["content"] == "oi"
-    assert c.post("/v1/messages", headers={"x-api-key": key}, json={
-        "model": "binary-abliterated", "max_tokens": 1, "stream": True,
-        "messages": [{"role": "user", "content": "oi"}]}).status_code == 400
 
 
 def test_health_and_terms(tmp_path, up):
@@ -325,3 +330,56 @@ def test_forja_models_join_catalog_with_their_system(tmp_path, up, monkeypatch):
     c.post("/v1/chat/completions", headers=auth, json={"model": "ia-cafe", "messages": [
         {"role": "system", "content": "meu"}, {"role": "user", "content": "oi"}]})
     assert [m["content"] for m in up.calls[-1]["body"]["messages"]] == ["meu", "oi"]  # o do cliente vale
+
+
+def sse_events(r):
+    out = []
+    for line in r.text.splitlines():
+        if line.startswith("data: ") and line != "data: [DONE]":
+            out.append(json.loads(line[6:]))
+    return out
+
+
+def test_openai_streaming_charges_at_the_end(tmp_path, up):
+    c = make(tmp_path, up)
+    kid, auth = new_key(c, usd=10)
+    r = chat(c, auth, stream=True)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    assert r.text.rstrip().endswith("data: [DONE]")
+    evs = sse_events(r)
+    text = "".join((e["choices"][0]["delta"].get("content") or "") for e in evs if e.get("choices"))
+    assert text == "resposta do modelo"
+    hidden = sse_events(chat(c, auth, stream=True, include_reasoning=False))
+    assert all("reasoning" not in e["choices"][0]["delta"] for e in hidden if e.get("choices"))
+    assert all(e["model"] == "qwen3.6-binary-35b-a3b" for e in evs)
+    last = evs[-1]
+    assert last["choices"][0]["finish_reason"] == "stop" and last["usage"]["completion_tokens"] == 2000
+    assert up.calls[-1]["body"]["stream"] is True
+    bal = c.get("/v1/balance", headers=auth).json()["balance_usd"]
+    assert bal == pytest.approx(10 - 2 * last["usage"]["cost_usd"]) and bal < 10  # duas chamadas cobradas
+
+
+def test_streaming_still_checks_credits_and_model(tmp_path, up):
+    c = make(tmp_path, up)
+    _, auth = new_key(c, usd=0.000001)
+    assert chat(c, auth, stream=True).status_code == 402
+    _, auth2 = new_key(c)
+    assert chat(c, auth2, model="binary-abliterated-large", stream=True).status_code == 503
+    up.status = 500
+    assert chat(c, auth2, stream=True).status_code == 502
+
+
+def test_anthropic_streaming(tmp_path, up):
+    c = make(tmp_path, up)
+    _, auth = new_key(c)
+    r = c.post("/v1/messages", headers={"x-api-key": auth["authorization"][7:], "anthropic-version": "2023-06-01"},
+               json={"model": "qwen3.6-binary-35b-a3b", "max_tokens": 50, "stream": True,
+                     "messages": [{"role": "user", "content": "oi"}]})
+    assert r.status_code == 200
+    names = [ln[7:] for ln in r.text.splitlines() if ln.startswith("event: ")]
+    assert names[0] == "message_start" and names[-1] == "message_stop" and "content_block_delta" in names
+    deltas = [json.loads(ln[6:]) for ln in r.text.splitlines() if ln.startswith("data: ")]
+    text = "".join(d["delta"]["text"] for d in deltas if d["type"] == "content_block_delta")
+    assert text == "resposta do modelo"
+    md = next(d for d in deltas if d["type"] == "message_delta")
+    assert md["usage"]["output_tokens"] == 2000 and md["delta"]["stop_reason"] == "end_turn"

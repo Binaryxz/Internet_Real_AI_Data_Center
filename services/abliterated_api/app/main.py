@@ -1,7 +1,7 @@
 """Binary AI OS · Abliterated: modelos obliterados (sem recusas) atrás de uma API compatível com OpenAI e Anthropic.
 
 O que tem:
-- `/v1/chat/completions`, `/v1/models` (OpenAI) e `/v1/messages` (Anthropic), sem streaming nesta versão.
+- `/v1/chat/completions`, `/v1/models` (OpenAI) e `/v1/messages` (Anthropic), com e sem streaming (SSE).
 - Chaves `bx_…`: só o sha256 é guardado; a chave aparece uma vez.
 - Créditos pré-pagos em USD (micro-dólares inteiros) e preço por 1M de tokens por modelo.
   A requisição é recusada ANTES da inferência se o pior caso (entrada + max_tokens) passar do saldo.
@@ -35,7 +35,7 @@ from typing import Any, Literal
 import httpx
 import yaml
 from fastapi import Depends, FastAPI, Header, HTTPException
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -399,7 +399,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         return next((h["policy"] for h in hits if h["decision"] == "block"), None)
 
     # ------------------------------------------------------------- núcleo
-    def run_chat(key: dict, req: ChatRequest, api: str) -> tuple[dict, dict]:
+    def run_chat(key: dict, req: ChatRequest, api: str, stream: bool = False):
+        """Valida, cobra e chama o modelo. stream=True devolve um gerador de pedaços (dict no formato OpenAI)."""
         t0 = time.perf_counter()
         hits: list[dict] = []
 
@@ -419,8 +420,6 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             raise fail(404, "model_not_found")
         if m.get("status") != "available":
             raise fail(503, "model_unavailable", message="modelo ainda sem servidor")
-        if req.stream:
-            raise fail(400, "stream_not_supported", message="streaming ainda não está disponível nesta versão")
         rate_limit(key)
         text = "\n".join(message_text(msg.content) for msg in req.messages)
         max_out = req.max_completion_tokens or req.max_tokens or 1024
@@ -445,6 +444,79 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         payload["enable_thinking"] = think
         payload["chat_template_kwargs"] = {**(extras.get("chat_template_kwargs") or {}), "enable_thinking": think}
         headers = {"authorization": f"Bearer {upstream_key}"} if upstream_key else {}
+
+        def settle(pt: int, ct: int, out_text: str) -> tuple[int, str | None]:
+            """Cobra o uso (e a parte do criador) e confere a resposta. Devolve (custo, política que bloqueou)."""
+            nonlocal hits
+            hits += check(out_text, "response", key, req.policy_ids)
+            cost = int(pt * m["price"]["input"] + ct * m["price"]["output"])
+            table, wid = key["wallet"]
+            store.q(f"UPDATE {table} SET credits_micro = credits_micro - ? WHERE id=?", (cost, wid))
+            store.q("INSERT INTO ledger VALUES (?,?,?,?,?)", (time.time(), wid, "usage", -cost, req.model))
+            if m.get("forja") and cost > 0:  # modelo da comunidade: parte da receita vai para o criador
+                owner, _ = community_row(req.model)
+                if owner and owner != key.get("owner") and (share := int(cost * revenue_share())) > 0:
+                    store.q("UPDATE users SET credits_micro = credits_micro + ? WHERE id=?", (share, owner))
+                    store.q("INSERT INTO ledger VALUES (?,?,?,?,?)", (time.time(), owner, "revenue_share", share, req.model))
+            pid = blocked(hits)
+            log(403 if pid else 200, pt, ct, cost, "policy_blocked_response" if pid else "")
+            return cost, pid
+
+        if stream:
+            payload["stream"] = True
+            payload["stream_options"] = {"include_usage": True}
+            try:
+                upstream = client.send(client.build_request("POST", f"{upstream_url}/chat/completions",
+                                                            json=payload, headers=headers), stream=True)
+            except httpx.HTTPError:
+                raise fail(502, "upstream_unreachable") from None
+            if upstream.status_code >= 400:
+                upstream.close()
+                raise fail(502, "upstream_error", upstream_status=upstream.status_code)
+
+            def chunks():
+                parts: list[str] = []
+                usage: dict = {}
+                finish = "stop"
+                cid = f"chatcmpl-{secrets.token_hex(8)}"
+                try:
+                    for line in upstream.iter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if raw == "[DONE]":
+                            break
+                        try:
+                            ev = json.loads(raw)
+                        except ValueError:
+                            continue
+                        usage = ev.get("usage") or usage
+                        for c in ev.get("choices") or []:
+                            d = c.get("delta") or {}
+                            if not req.include_reasoning:
+                                for k in ("reasoning", "reasoning_content", "thinking"):
+                                    d.pop(k, None)
+                            if d.get("content"):
+                                parts.append(d["content"])
+                            finish = c.get("finish_reason") or finish
+                            if d:
+                                yield {"id": cid, "object": "chat.completion.chunk", "created": int(time.time()),
+                                       "model": req.model, "choices": [{"index": 0, "delta": d, "finish_reason": None}]}
+                finally:
+                    upstream.close()
+                text_out = "".join(parts)
+                pt = int(usage.get("prompt_tokens") or est_in)
+                ct = int(usage.get("completion_tokens") or estimate_tokens(text_out))
+                cost, pid = settle(pt, ct, text_out)
+                end = {"id": cid, "object": "chat.completion.chunk", "created": int(time.time()), "model": req.model,
+                       "choices": [{"index": 0, "delta": {}, "finish_reason": "content_filter" if pid else finish}],
+                       "usage": {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct, "cost_usd": cost / MICRO}}
+                if pid:
+                    end["error"] = {"code": "policy_blocked", "policy": pid, "stage": "response"}
+                yield end
+
+            return chunks()
+
         try:
             r = client.post(f"{upstream_url}/chat/completions", json=payload, headers=headers)
         except httpx.HTTPError:
@@ -453,24 +525,13 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             raise fail(502, "upstream_error", upstream_status=r.status_code)
         data = r.json()
         msg = data["choices"][0]["message"]
-        hits += check(message_text(msg.get("content")), "response", key, req.policy_ids)
         usage = data.get("usage") or {}
         pt = int(usage.get("prompt_tokens") or est_in)
         ct = int(usage.get("completion_tokens") or estimate_tokens(message_text(msg.get("content"))))
-        cost = int(pt * m["price"]["input"] + ct * m["price"]["output"])
-        table, wid = key["wallet"]
-        store.q(f"UPDATE {table} SET credits_micro = credits_micro - ? WHERE id=?", (cost, wid))
-        store.q("INSERT INTO ledger VALUES (?,?,?,?,?)", (time.time(), wid, "usage", -cost, req.model))
-        if m.get("forja") and cost > 0:  # modelo da comunidade: parte da receita vai para o criador
-            owner, _ = community_row(req.model)
-            if owner and owner != key.get("owner") and (share := int(cost * revenue_share())) > 0:
-                store.q("UPDATE users SET credits_micro = credits_micro + ? WHERE id=?", (share, owner))
-                store.q("INSERT INTO ledger VALUES (?,?,?,?,?)", (time.time(), owner, "revenue_share", share, req.model))
-        if (pid := blocked(hits)):
-            log(403, pt, ct, cost, "policy_blocked_response")
+        cost, pid = settle(pt, ct, message_text(msg.get("content")))
+        if pid:
             raise HTTPException(403, {"code": "policy_blocked", "policy": pid, "stage": "response",
                                       "charged_usd": cost / MICRO})
-        log(200, pt, ct, cost)
         if not req.include_reasoning:
             for k in ("reasoning", "reasoning_content", "thinking"):
                 msg.pop(k, None)
@@ -497,18 +558,23 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         return {"object": "list", "data": [
             {"id": mid, "object": "model", "owned_by": "community" if m.get("forja") else "binary", "name": m.get("name", mid), "status": m.get("status"),
              "description": m.get("description", ""), "pricing_usd_per_mtok": m["price"]}
-            for mid, m in models.items() if allowed(key, mid)]}
+            for mid, m in models.items() if allowed(key, mid) and m.get("status") == "available"]}  # só o que responde
 
     @app.post("/v1/chat/completions")
     def chat(req: ChatRequest, key: dict = Depends(require_key)):
+        if req.stream:
+            gen = run_chat(key, req, "openai", stream=True)
+
+            def sse():
+                for ev in gen:
+                    yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                yield "data: [DONE]\n\n"
+            return StreamingResponse(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
         data, headers = run_chat(key, req, "openai")
         return JSONResponse(data, headers=headers)
 
     @app.post("/v1/messages")
     def messages(req: AnthropicRequest, key: dict = Depends(require_key)):
-        if req.stream:
-            raise HTTPException(400, {"type": "error", "error": {"type": "invalid_request_error",
-                                                                  "message": "streaming ainda não disponível"}})
         msgs = []
         if req.system:
             msgs.append({"role": "system", "content": message_text(req.system)})
@@ -518,6 +584,31 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         if req.stop_sequences:
             extra["stop"] = req.stop_sequences
         creq = ChatRequest(model=req.model, messages=msgs, max_tokens=req.max_tokens, **extra)
+        if req.stream:
+            gen = run_chat(key, creq, "anthropic", stream=True)
+
+            def sse():
+                def ev(name: str, obj: dict) -> str:
+                    return f"event: {name}\ndata: {json.dumps({'type': name, **obj}, ensure_ascii=False)}\n\n"
+                mid = f"msg_{secrets.token_hex(8)}"
+                yield ev("message_start", {"message": {"id": mid, "type": "message", "role": "assistant", "model": req.model,
+                                                       "content": [], "stop_reason": None, "stop_sequence": None,
+                                                       "usage": {"input_tokens": 0, "output_tokens": 0}}})
+                yield ev("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}})
+                last: dict = {}
+                for c in gen:
+                    last = c
+                    d = (c.get("choices") or [{}])[0].get("delta") or {}
+                    if d.get("content"):
+                        yield ev("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": d["content"]}})
+                yield ev("content_block_stop", {"index": 0})
+                fin = (last.get("choices") or [{}])[0].get("finish_reason")
+                u = last.get("usage") or {}
+                yield ev("message_delta", {"delta": {"stop_reason": "max_tokens" if fin == "length" else "end_turn",
+                                                     "stop_sequence": None},
+                                           "usage": {"input_tokens": u.get("prompt_tokens", 0), "output_tokens": u.get("completion_tokens", 0)}})
+                yield ev("message_stop", {})
+            return StreamingResponse(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
         data, _ = run_chat(key, creq, "anthropic")
         ch = data["choices"][0]
         return {"id": data.get("id") or f"msg_{secrets.token_hex(8)}", "type": "message", "role": "assistant",

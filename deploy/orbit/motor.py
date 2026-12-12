@@ -74,6 +74,8 @@ class Model:
     sha256: str
     size: int
     ram_gb: int
+    min_ram_gb: int | None = None  # MoE: o colibri roda com parte dos especialistas na RAM (o resto vem do disco)
+    ram_used: float | None = None   # RAM com que o processo foi ligado
     local: str | None = None  # IA registrada pela Forja: o arquivo já está no volume
     state: str = "pendente"
     detail: str = ""
@@ -86,7 +88,7 @@ class Model:
 
     def public(self) -> dict:
         return {"id": self.id, "aliases": self.aliases, "state": self.state, "detail": self.detail,
-                "file": self.file, "ram_gb": self.ram_gb, "engine": "colibri"}
+                "file": self.file, "ram_gb": self.ram_gb, "ram_used": self.ram_used, "engine": "colibri"}
 
 
 class Motor:
@@ -100,7 +102,8 @@ class Motor:
         self.prebuilt = prebuilt or HERE / "bin" / "qwen36"
         self.ram_gb = ram_limit_gb() if ram_gb is None else ram_gb
         self.http = http or httpx.Client(timeout=httpx.Timeout(60, read=600), follow_redirects=True)
-        self.models = [Model(**{k: m[k] for k in ("id", "aliases", "repo", "revision", "file", "sha256", "size", "ram_gb")})
+        self.models = [Model(**{k: m[k] for k in ("id", "aliases", "repo", "revision", "file", "sha256", "size", "ram_gb")},
+                             min_ram_gb=m.get("min_ram_gb"))
                        for m in config["models"]]
         self.colibri_dir = data / "colibri"
         self.registry = data / "os" / "forja" / "registry.json"
@@ -275,7 +278,7 @@ class Motor:
 
     # ------------------------------------------------------------------ no ar
     def used_ram(self) -> float:
-        return sum(x.ram_gb for x in self.models if x.state in ("no ar", "ligando"))
+        return sum(x.ram_used or x.ram_gb for x in self.models if x.state in ("no ar", "ligando"))
 
     def serve(self, m: Model, gguf: Path) -> None:
         out = self.colibri_dir / "models" / m.id
@@ -288,15 +291,23 @@ class Motor:
                 return
         with self.lock:
             margin = 4.0  # site, OS e sistema
-            if self.used_ram() + m.ram_gb + margin > self.ram_gb:
-                self.set(m, "falta RAM", f"precisa de {m.ram_gb:g} GB; o contêiner tem {self.ram_gb:.1f} GB "
+            free = self.ram_gb - self.used_ram() - margin
+            ram = float(m.ram_gb)
+            if ram > free and m.min_ram_gb:
+                # MoE com menos especialistas na RAM (mais lento, mas no ar), guardando lugar para as IAs da Forja
+                reserve = sum(x.ram_gb for x in self.models if x.local and x is not m and x.state not in ("no ar", "ligando"))
+                if free - reserve >= m.min_ram_gb:
+                    ram = float(int(free - reserve))
+            if ram > free:
+                self.set(m, "falta RAM", f"precisa de {m.min_ram_gb or m.ram_gb:g} GB; o contêiner tem {self.ram_gb:.1f} GB "
                                          f"e {self.used_ram():g} GB já estão em uso")
                 return
-            self.set(m, "ligando")
+            m.ram_used = ram
+            self.set(m, "ligando", "" if ram >= m.ram_gb else f"com {ram:g} GB de {m.ram_gb:g} (especialistas vêm do disco)")
         m.port = free_port()
         logf = (self.data / f"colibri-{m.id}.log").open("ab")
         m.proc = subprocess.Popen([str(self.coli()), "serve", "--model", str(out), "--host", "127.0.0.1",
-                                   "--port", str(m.port), "--model-id", m.id, "--ram", str(int(m.ram_gb)), "--no-think"],
+                                   "--port", str(m.port), "--model-id", m.id, "--ram", str(int(m.ram_used or m.ram_gb)), "--no-think"],
                                   stdout=logf, stderr=subprocess.STDOUT)
         for _ in range(600):
             if m.proc.poll() is not None:
@@ -304,7 +315,7 @@ class Motor:
                 return
             try:
                 if httpx.get(f"http://127.0.0.1:{m.port}/v1/models", timeout=2).status_code == 200:  # local, nunca pelo cliente do HF
-                    self.set(m, "no ar", f"porta {m.port}")
+                    self.set(m, "no ar", f"porta {m.port}" + (f", {m.ram_used:g} GB de RAM" if m.ram_used and m.ram_used < m.ram_gb else ""))
                     return
             except httpx.HTTPError:
                 pass

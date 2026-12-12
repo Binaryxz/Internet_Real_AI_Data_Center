@@ -39,7 +39,8 @@
       "file": "Huihui-Qwen3.6-35B-A3B-abliterated-ggml-model-Q4_K.gguf",
       "sha256": "63b75afb4b68fc61059c78115b580037074de88146e0762f4a496081e410cf81",
       "size": 21712409824,
-      "ram_gb": 20
+      "ram_gb": 20,
+      "min_ram_gb": 10
     }
   ]
 }
