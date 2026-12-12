@@ -258,6 +258,12 @@ A fazer:
 - Tela no console para criar e revogar chaves `bxo_` (hoje só pela API).
 - Ciclo completo do Polímata no servidor até o ar com uma ideia nova, de ponta a ponta.
 - `tests/test_property.py::test_state_machine_invariants` falha (hypothesis acha `advance_ok`×6, `kill`, `reject`); falha igual sem as mudanças de 2026-12-12, não investigado.
+- **Modelos "cyber" avaliados em 2026-12-12 (não entraram):** Imperum-CybersecurityLLM 35B abliterated (Qwen3.6 35B A3B,
+  21 GB, roda no colibri) acertou 12/20 do CyberMetric contra 17/18 do nosso 35B e 19/20 do 27B, nunca obedeceu
+  "responda só com a letra" (sempre relatório "1. Executive Summary"), errou flags do nmap e inventou `GetTGS.py`.
+  Qwen3.5-9B CyberSecurity abliterated não carrega no colibri fixado (tensores fundidos `attn_qkv_gate`, formato
+  novo do llama.cpp). Nosso 35B fez 77/80 no CyberMetric-80 completo. Caminho melhor: prompt salvo + RAG de
+  segurança no próprio 35B; ou o Qwen4-35B-A3B abliterated quando o colibri for atualizado.
 - RAG: se a busca por palavras não bastar (sinônimos, outra língua), ligar embeddings quando houver RAM ou GPU.
 
 ## 9. Passo a passo para quem chega agora
