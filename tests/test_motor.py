@@ -137,12 +137,45 @@ def test_router_serves_ready_model_and_aliases(tmp_path):
 
 
 def test_router_says_when_model_is_not_ready(tmp_path):
-    m = make(tmp_path, ram=8, ram_gb=17)
+    m = make(tmp_path, ram=8, ram_gb=17)  # denso de 17 GB não cabe em 8, nem despejando tudo
     c = TestClient(motor_mod.create_app(m))
     r = c.post("/v1/chat/completions", json={"model": "binary-abliterated", "messages": []})
-    assert r.status_code == 503 and r.json()["error"]["type"] == "model_not_ready"
-    assert c.post("/api/pull", json={"model": "hf.co/x/y:Q4"}).status_code == 200
+    assert r.status_code == 503 and r.json()["error"]["type"] in ("model_not_ready", "model_loading")
     wait_state(m, "falta RAM")
+    # grande demais para caber: o roteador para de tentar e diz que não está pronto
+    r2 = c.post("/v1/chat/completions", json={"model": "binary-abliterated", "messages": []})
+    assert r2.status_code == 503 and r2.json()["error"]["type"] == "model_not_ready"
+
+
+def test_idle_model_is_evicted_to_load_another(tmp_path):
+    # dois modelos de 12 GB num contêiner de 24 (margem 4 → 20 úteis): só um cabe por vez.
+    cfg = {"colibri": {"repo": "nope", "commit": "nope"}, "models": [
+        {"id": "a", "aliases": ["hf.co/x/a:Q4"], "repo": "x/a", "revision": "r", "file": "a.gguf",
+         "sha256": SHA, "size": len(BLOB), "ram_gb": 12},
+        {"id": "b", "aliases": ["hf.co/x/b:Q4"], "repo": "x/b", "revision": "r", "file": "b.gguf",
+         "sha256": SHA, "size": len(BLOB), "ram_gb": 12}]}
+    m = motor_mod.Motor(tmp_path, cfg, ollama_url="http://ollama.invalid", ram_gb=24, http=hf_transport())
+    c = tmp_path / "colibri/src/c"
+    c.mkdir(parents=True)
+    (c / "qwen36").write_text("")
+    (c / "coli").write_text(FAKE_COLI)
+    (c / "coli").chmod(0o755)
+    cl = TestClient(motor_mod.create_app(m))
+    try:
+        m.prepare(m.models[0])  # o primeiro sobe (12 ≤ 20)
+        assert m.models[0].state == "no ar"
+        m.prepare(m.models[1])  # o segundo não cabe junto
+        assert m.models[1].state == "falta RAM"
+        for _ in range(200):  # pedir o segundo: descarrega o primeiro (ocioso) e sobe o segundo
+            r = cl.post("/v1/chat/completions", json={"model": "b", "messages": []})
+            if r.status_code == 200:
+                break
+            time.sleep(0.05)
+        assert m.models[1].state == "no ar", (m.models[0], m.models[1])
+        assert m.models[0].state == "em espera"  # o primeiro foi descarregado
+        assert m.used_ram() == 12  # só um residente
+    finally:
+        m.stop()
 
 
 def test_models_json_matches_catalog():

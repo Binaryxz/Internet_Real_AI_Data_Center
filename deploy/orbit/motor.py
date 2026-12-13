@@ -96,6 +96,8 @@ class Model:
     path: str | None = None
     port: int | None = None
     proc: subprocess.Popen | None = field(default=None, repr=False)
+    last_used: float = 0.0  # time.monotonic() do último pedido: escolhe quem descarregar (LRU)
+    inflight: int = 0       # pedidos em curso: um modelo ocupado nunca é descarregado
 
     def names(self) -> set[str]:
         return {self.id, *self.aliases}
@@ -123,6 +125,7 @@ class Motor:
         self.registry = data / "os" / "forja" / "registry.json"
         self.lock = threading.Lock()
         self.engine_error: str | None = None
+        self.loading: set[str] = set()  # ids subindo sob demanda agora (evita carregar duas vezes)
 
     # ------------------------------------------------------------------ busca
     def find(self, name: str) -> Model | None:
@@ -330,6 +333,7 @@ class Motor:
                 return
             try:
                 if httpx.get(f"http://127.0.0.1:{m.port}/v1/models", timeout=2).status_code == 200:  # local, nunca pelo cliente do HF
+                    m.last_used = time.monotonic()
                     self.set(m, "no ar", f"porta {m.port}" + (f", {m.ram_used:g} GB de RAM" if m.ram_used and m.ram_used < m.ram_gb else ""))
                     return
             except httpx.HTTPError:
@@ -352,6 +356,69 @@ class Motor:
                 self.set(m, "baixado", self.engine_error or "")
         except Exception as e:  # noqa: BLE001 — um modelo com problema não derruba os outros
             self.set(m, "falhou", f"{type(e).__name__}: {e}")
+
+    # ------------------------------------------------------------------ sob demanda (LRU)
+    def touch(self, m: Model) -> None:
+        m.last_used = time.monotonic()
+
+    def can_load(self, m: Model) -> bool:
+        """O modelo está no disco (ou dá pra baixar) e só não está na RAM: pode subir sob demanda.
+        Em "falta RAM" só vale se, despejando os ociosos, o mínimo dele caberia (senão seria retry infinito)."""
+        if m.state in ("em espera", "baixado", "pendente"):
+            return True
+        if m.state == "falta RAM":
+            return float(m.min_ram_gb or m.ram_gb) <= self.ram_gb - 4.0  # 4 GB de margem (site, OS, sistema)
+        return False
+
+    def _evict(self, victim: Model) -> None:
+        """Descarrega um modelo da RAM (encerra o processo do colibri). Chamado com self.lock."""
+        log(f"{victim.id}: descarregando da RAM para abrir espaço (LRU)")
+        try:
+            if victim.proc and victim.proc.poll() is None:
+                victim.proc.terminate()
+                try:
+                    victim.proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    victim.proc.kill()
+        except Exception:  # noqa: BLE001 — despejo nunca derruba o motor
+            pass
+        victim.proc, victim.port, victim.ram_used = None, None, None
+        victim.state, victim.detail = "em espera", "descarregado para liberar RAM"
+
+    def make_room(self, m: Model) -> None:
+        """Descarrega os modelos ociosos menos usados até caber a RAM mínima de m."""
+        need = float(m.min_ram_gb or m.ram_gb)
+        margin = 4.0  # site, OS e sistema
+        with self.lock:
+            while self.ram_gb - self.used_ram() - margin < need:
+                victims = [x for x in self.models
+                           if x.state == "no ar" and x.proc and x is not m and x.inflight == 0]
+                if not victims:
+                    break
+                self._evict(min(victims, key=lambda x: x.last_used))
+
+    def load_on_demand(self, m: Model) -> None:
+        """Sobe um modelo que está no disco mas fora da RAM, abrindo espaço antes (uma vez por modelo)."""
+        with self.lock:
+            if m.id in self.loading or m.state in ("no ar", "ligando", "importando", "conferindo") or m.state.startswith("baixando"):
+                return
+            self.loading.add(m.id)
+        try:
+            gguf = Path(m.path) if m.path and Path(m.path).exists() else self.fetch(m)
+            if gguf is None:
+                self.set(m, "falhou", "não consegui baixar o arquivo com o sha256 certo")
+                return
+            m.path = str(gguf)
+            if not self.ensure_colibri():
+                self.set(m, "baixado", self.engine_error or "")
+                return
+            self.make_room(m)
+            self.serve(m, gguf)
+        except Exception as e:  # noqa: BLE001 — um modelo com problema não derruba os outros
+            self.set(m, "falhou", f"{type(e).__name__}: {e}")
+        finally:
+            with self.lock:
+                self.loading.discard(m.id)
 
     def wait_ollama(self, seconds: int = 180) -> bool:
         """O Ollama é o baixador preferido (retoma downloads parciais dele); espera ele subir um pouco."""
@@ -443,6 +510,28 @@ def create_app(motor: Motor):
         return StreamingResponse(body_iter(), status_code=r.status_code,
                                  media_type=r.headers.get("content-type", "application/json"))
 
+    async def forward_model(request: Request, url: str, body: bytes, m: Model):
+        """Como forward, mas conta o pedido como em voo em m enquanto a resposta escorre (o modelo não é despejado no meio)."""
+        req = client.build_request(request.method, url, content=body,
+                                   headers={k: v for k, v in request.headers.items() if k.lower() in ("content-type", "accept")})
+        m.inflight += 1
+        try:
+            r = await client.send(req, stream=True)
+        except httpx.HTTPError as e:
+            m.inflight -= 1
+            return JSONResponse({"error": {"message": f"motor indisponível: {type(e).__name__}: {e}"}}, status_code=502)
+
+        async def body_iter():
+            try:
+                async for chunk in r.aiter_raw():
+                    yield chunk
+            finally:
+                await r.aclose()
+                m.inflight -= 1
+
+        return StreamingResponse(body_iter(), status_code=r.status_code,
+                                 media_type=r.headers.get("content-type", "application/json"))
+
     @app.get("/api/version")
     def version():
         return {"version": "binary-motor"}
@@ -502,15 +591,20 @@ def create_app(motor: Motor):
         m = motor.find(str(payload.get("model", "")))
         if m is None:
             return await forward(request, f"{motor.ollama_url}/v1/{path}", body)
+        motor.touch(m)  # LRU: este foi o último modelo pedido
         if motor.dead(m):
             threading.Thread(target=motor.revive, args=(m,), daemon=True).start()
             return JSONResponse({"error": {"message": f"modelo {m.id} caiu e está sendo religado; tente de novo em instantes",
                                            "type": "model_not_ready"}}, status_code=503)
         if m.state != "no ar" or not m.port:
+            if motor.can_load(m):  # no disco, fora da RAM: sobe sob demanda abrindo espaço (descarrega o ocioso)
+                threading.Thread(target=motor.load_on_demand, args=(m,), daemon=True).start()
+                return JSONResponse({"error": {"message": f"modelo {m.id} está subindo sob demanda; tente de novo em instantes",
+                                               "type": "model_loading"}}, status_code=503)
             return JSONResponse({"error": {"message": f"modelo {m.id} ainda não está no ar: {m.state} {m.detail}".strip(),
                                            "type": "model_not_ready"}}, status_code=503)
         payload["model"] = m.id
-        return await forward(request, f"http://127.0.0.1:{m.port}/v1/{path}", json.dumps(payload).encode())
+        return await forward_model(request, f"http://127.0.0.1:{m.port}/v1/{path}", json.dumps(payload).encode(), m)
 
     @app.api_route("/{path:path}", methods=["GET", "POST", "DELETE", "HEAD"])
     async def rest(path: str, request: Request):

@@ -203,6 +203,8 @@ As outras ficam com o dono ou no volume do servidor.
 
 | 2026-12-13 | Modelo de codificação obliterado | adicionado o **Qwen3-Coder-30B-A3B abliterated** (huihui, GGUF do mradermacher, Q4_K_M 18.6 GB, Apache-2.0) como `binary-abliterated-coder` / `qwen3-coder-binary-30b-a3b`. MoE 3B ativos = rápido em CPU e mesma arquitetura (qwen3moe) do 35B-A3B, então carrega no colibri. Cabeado nos 3 lugares: `deploy/orbit/models.json` (colibri, sha256 fixado), `services/abliterated_api/models.yaml` (served + preço provisório 0.30/0.90) e `models/catalog.yaml` (upstream do OS). Escolha ancorada no benchmark SWE-bench de abliterados: os coders "topo" (Kimi K2.7 Code, GLM-5.3-Flash, Qwen3-Coder-Next 80B, 480B) precisam de 290–500 GB (fila `needs_host`) e vários foram marcados "coder fraco"; o 30B-A3B é o melhor que cabe no Flux. **Aguardando o dono:** (1) confirmar espaço no `/appdata` — com o coder o colibri baixa 60.5 GB de modelos no boot; (2) preço final. Commitado no branch de trabalho; **ainda não publicado no `deploy`**. |
 
+| 2026-12-13 | Coder no ar + carregamento sob demanda (LRU) | o coder baixou e conferiu o sha256, mas não subia: **faltava RAM**, não disco — o motor mantinha os 4 modelos residentes e os 3 primeiros já ocupavam 42 dos 46,9 GB. Em vez de pagar mais RAM, o `motor.py` passou a **carregar sob demanda com despejo LRU**: só os modelos mais usados ficam na RAM; ao pedir um que está fora, ele descarrega o ocioso menos usado (sem derrubar quem está respondendo — conta pedidos em voo) e sobe o pedido. Primeira chamada de um modelo frio volta 503 "subindo sob demanda" e entra em segundos no retry. Estados novos: `em espera` (descarregado), e o roteador só insiste se, despejando os ociosos, o modelo caberia. Selo **codificação** na interface (campo `kind`). Preço do coder fixado em 0,30/0,90 pelo dono. |
+
 A lista completa está em `git log --reverse --oneline`.
 
 ### Decisões que não são óbvias
@@ -253,7 +255,7 @@ A lista completa está em `git log --reverse --oneline`.
 
 ## 8. Estado atual e pendências
 
-No ar: tudo da seção 7 (deploy `2e9d315`, publicado em 2026-12-12; o Orbit puxa o branch `deploy` a cada ~5 min e reroda o `start.sh`).
+No ar: tudo da seção 7 (deploy `48615f1`, publicado em 2026-12-13; o Orbit puxa o branch `deploy` a cada ~5 min e reroda o `start.sh`). Inclui o modelo de código (`qwen3-coder-binary-30b-a3b`) e o carregamento sob demanda com despejo LRU no motor.
 
 Esperando o dono:
 - **Kimi K3 obliterado** (via kimi-k3-in-c): precisa de servidor dedicado, cerca de US$ 700/mês + US$ 350 de instalação. Nada contratado.
