@@ -199,7 +199,7 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
     @app.get("/public/models")
     def public_models():
         return [{"id": mid, "name": m.get("name", mid), "aliases": m.get("aliases", []),
-                 "description": m.get("description", ""), "status": m.get("status"),
+                 "description": m.get("description", ""), "status": m.get("status"), "kind": m.get("kind"),
                  "pricing_usd_per_mtok": m["price"]}
                 for mid, m in models.items() if not m.get("forja")]  # comunidade fica em /public/community
 

@@ -663,7 +663,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     def list_models(key: dict = Depends(require_key)):
         sync_forja()
         return {"object": "list", "data": [
-            {"id": mid, "object": "model", "owned_by": "community" if m.get("forja") else "binary", "name": m.get("name", mid), "status": m.get("status"),
+            {"id": mid, "object": "model", "owned_by": "community" if m.get("forja") else "binary", "name": m.get("name", mid), "status": m.get("status"), "kind": m.get("kind"),
              "description": m.get("description", ""), "pricing_usd_per_mtok": m["price"]}
             for mid, m in models.items() if allowed(key, mid) and m.get("status") == "available"]}  # só o que responde
 

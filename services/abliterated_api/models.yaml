@@ -27,8 +27,9 @@ models:
     aliases: [binary-abliterated-coder]
     upstream: qwen3-coder-30b-a3b-abliterated
     served: hf.co/mradermacher/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated-GGUF:Q4_K_M
+    kind: codificação  # selo na interface: este é o modelo de código
     description: MoE 30B com 3B ativos, afinado pra código, sem recusas. Rápido em CPU.
-    price: {input: 0.30, output: 0.90}  # PROVISÓRIO: o operador define antes de abrir ao público
+    price: {input: 0.30, output: 0.90}  # definido pelo dono em 2026-12-13
     status: available
   - id: deepseek-v4-binary-flash
     name: DeepSeek V4 Binary Flash

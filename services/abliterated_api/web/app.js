@@ -371,7 +371,8 @@ function modelList() {
   return h("div", { class: "bx-list" }, S.models.map((m) => h("div", { class: "bx-item" },
     h("div", {}, h("div", { class: "bx-item__title" }, m.name || m.id), h("div", { class: "bx-item__sub" }, `${m.id} · ${m.description}`)),
     h("div", { class: "bx-small bx-muted" }, `entrada ${usd(m.pricing_usd_per_mtok.input)} · saída ${usd(m.pricing_usd_per_mtok.output)}`),
-    h("div", { class: "bx-small bx-muted" }, "por 1M tokens"), statusTag(m.status))));
+    h("div", { class: "bx-small bx-muted" }, "por 1M tokens"),
+    h("div", { class: "bx-hstack" }, m.kind ? tag(m.kind, "deep") : null, statusTag(m.status)))));
 }
 
 function pagePricing() {
@@ -391,7 +392,7 @@ function pagePricing() {
   return h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
     pagehead("Preços", "Pré-pago, por token", "Você coloca saldo na conta e cada pedido desconta o que usou. Antes de chamar o modelo, conferimos se o saldo cobre o pior caso (entrada + max_tokens). Sem mensalidade."),
     h("div", { class: "st-price" }, S.models.map((m) => h("div", { class: "st-card" },
-      h("div", { class: "bx-hstack" }, h("span", { class: "bx-label" }, m.name || m.id), statusTag(m.status)),
+      h("div", { class: "bx-hstack" }, h("span", { class: "bx-label" }, m.name || m.id), m.kind ? tag(m.kind, "deep") : null, statusTag(m.status)),
       h("p", { class: "bx-small bx-muted" }, m.description),
       h("div", {}, h("b", {}, usd(m.pricing_usd_per_mtok.input)), h("span", { class: "bx-small bx-muted" }, " entrada / 1M")),
       h("div", {}, h("b", {}, usd(m.pricing_usd_per_mtok.output)), h("span", { class: "bx-small bx-muted" }, " saída / 1M"))))),
