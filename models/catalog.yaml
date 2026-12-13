@@ -128,6 +128,21 @@ models:
     strengths: [mais baixado entre os obliterados, visão]
     notes: Denso; em CPU é bem mais lento que o 35B-A3B.
 
+  - id: qwen3-coder-30b-a3b-abliterated
+    label: Qwen3 Coder 30B-A3B obliterado
+    vendor: huihui-ai
+    endpoint: ollama
+    model: hf.co/mradermacher/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated-GGUF:Q4_K_M
+    hf_repo: mradermacher/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated-GGUF
+    hf_revision: d7da518983e85529d7e7de7c9ef3901bcf9d8f51
+    base_model: Qwen/Qwen3-Coder-30B-A3B-Instruct
+    params: 30B total / 3B ativos (MoE)
+    weights_gb: 18.6
+    license: apache-2.0
+    abliterated: true
+    strengths: [afinado pra código, rápido em CPU (3B ativos), sem recusas]
+    notes: Coder MoE (mesma arquitetura do 35B-A3B, carrega no colibri). GGUF do mradermacher (o repo do huihui é só safetensors).
+
   - id: deepseek-v4-flash-abliterated
     label: DeepSeek V4 Flash obliterado
     vendor: huihui-ai

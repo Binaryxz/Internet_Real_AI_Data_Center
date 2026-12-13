@@ -22,6 +22,14 @@ models:
     description: Denso 27B, sem recusas. Mais lento em CPU.
     price: {input: 0.40, output: 1.20}
     status: available
+  - id: qwen3-coder-binary-30b-a3b
+    name: Qwen3 Coder Binary 30B A3B
+    aliases: [binary-abliterated-coder]
+    upstream: qwen3-coder-30b-a3b-abliterated
+    served: hf.co/mradermacher/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated-GGUF:Q4_K_M
+    description: MoE 30B com 3B ativos, afinado pra código, sem recusas. Rápido em CPU.
+    price: {input: 0.30, output: 0.90}  # PROVISÓRIO: o operador define antes de abrir ao público
+    status: available
   - id: deepseek-v4-binary-flash
     name: DeepSeek V4 Binary Flash
     aliases: [binary-abliterated-large-flash]

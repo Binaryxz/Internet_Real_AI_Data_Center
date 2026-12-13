@@ -262,7 +262,7 @@ def test_anthropic_messages(tmp_path, up):
 def test_health_and_terms(tmp_path, up):
     c = make(tmp_path, up)
     h = c.get("/health").json()
-    assert h["ok"] and h["models"] == ["qwen3.6-binary-35b-a3b", "qwen3.8-binary-27b"]
+    assert h["ok"] and h["models"] == ["qwen3-coder-binary-30b-a3b", "qwen3.6-binary-35b-a3b", "qwen3.8-binary-27b"]
     assert "menores" in c.get("/legal/terms").text
     assert MICRO == 1_000_000
 

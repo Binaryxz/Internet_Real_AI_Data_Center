@@ -41,6 +41,19 @@
       "size": 21712409824,
       "ram_gb": 20,
       "min_ram_gb": 10
+    },
+    {
+      "id": "binary-abliterated-coder",
+      "aliases": [
+        "hf.co/mradermacher/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated-GGUF:Q4_K_M"
+      ],
+      "repo": "mradermacher/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated-GGUF",
+      "revision": "d7da518983e85529d7e7de7c9ef3901bcf9d8f51",
+      "file": "Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated.Q4_K_M.gguf",
+      "sha256": "78e46edeaa74d5557bcbb8a5da2d134fb448c4a5dcbee5ce12022484bde0705d",
+      "size": 18556689600,
+      "ram_gb": 20,
+      "min_ram_gb": 10
     }
   ]
 }
