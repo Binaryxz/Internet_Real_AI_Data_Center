@@ -34,6 +34,7 @@ const ICONS = {
   database: [["ellipse", { cx: 12, cy: 6, rx: 7, ry: 3 }], "M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6", "M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"],
   sparkle: ["M12 3c.4 4.3 1.7 5.6 6 6-4.3.4-5.6 1.7-6 6-.4-4.3-1.7-5.6-6-6 4.3-.4 5.6-1.7 6-6z"],
   wallet: ["M4 9a2 2 0 0 1 2-2h9", "M4 9v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a2 2 0 0 0-2-2H6a2 2 0 0 1-2-2z", "M17.5 13.5h.01"],
+  link: ["M9.5 14.5l5-5", "M10.5 6.8l1.7-1.7a3.6 3.6 0 0 1 5.1 5.1l-2.1 2.1", "M13.5 17.2l-1.7 1.7a3.6 3.6 0 0 1-5.1-5.1l2.1-2.1"],
   book: ["M5 4h11a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z", "M9 4v12"],
   undo: ["M4 10a7 7 0 1 1-1 4", "M4 5v5h5"],
   dots: [["circle", { cx: 5, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }], ["circle", { cx: 12, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }], ["circle", { cx: 19, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }]],
@@ -259,6 +260,7 @@ const ROUTES = {
   "console/playground": { area: "console", nav: "console/playground", page: pagePlayground },
   "console/prompts": { area: "console", nav: "console/prompts", page: pageKnowledge },
   "console/creditos": { area: "console", nav: "console/creditos", page: pageCredits },
+  "console/mcp": { area: "console", nav: "console/mcp", page: pageMcp },
   admin: { area: "admin", nav: "admin", page: adminHome },
   "admin/contas": { area: "admin", nav: "admin/contas", page: adminAccounts },
   "admin/creditos": { area: "admin", nav: "admin/creditos", page: adminTopups },
@@ -271,7 +273,7 @@ const ROUTES = {
 const NAV = {
   public: [["", "Início"], ["precos", "Modelos e preços"], ["cyber", "Cyber"], ["comunidade", "Comunidade"], ["comparativo", "Comparativo"], ["docs", "Documentação"]],
   console: [["console", "Visão geral"], ["console/chaves", "Chaves"], ["console/uso", "Uso"], ["console/politicas", "Políticas"],
-    ["console/playground", "Playground"], ["console/prompts", "Prompts e RAG"], ["console/ias", "Minhas IAs"], ["console/creditos", "Créditos"], ["docs", "Documentação"]],
+    ["console/playground", "Playground"], ["console/prompts", "Prompts e RAG"], ["console/ias", "Minhas IAs"], ["console/creditos", "Créditos"], ["console/mcp", "Conectar no Claude"], ["docs", "Documentação"]],
   admin: [["admin", "Visão geral"], ["admin/contas", "Contas"], ["admin/pagamentos", "Pagamentos"], ["admin/creditos", "Recargas"], ["admin/chaves", "Chaves diretas"],
     ["admin/politicas", "Políticas globais"], ["admin/modelos", "Modelos"], ["admin/comunidade", "Comunidade"], ["admin/uso", "Uso"]],
 };
@@ -312,7 +314,7 @@ async function render() {
 
 // ---------------------------------------------------------- shell do console
 const AREA_ICON = { console: "grid", "console/chaves": "key", "console/uso": "bars", "console/politicas": "shield",
-  "console/playground": "play", "console/prompts": "database", "console/ias": "sparkle", "console/creditos": "wallet", docs: "book" };
+  "console/playground": "play", "console/prompts": "database", "console/ias": "sparkle", "console/creditos": "wallet", "console/mcp": "link", docs: "book" };
 const TABBAR = [["console", "Início", "grid"], ["console/playground", "Playground", "play"], ["console/uso", "Uso", "bars"], ["console/creditos", "Créditos", "wallet"]];
 const TAB_AREAS = TABBAR.map(([p]) => p);
 const initials = (me) => (me && me.email ? (me.email.replace(/@.*/, "").replace(/[^a-zA-Z]/g, "").slice(0, 2) || "bx") : "bx").toUpperCase();
@@ -1249,6 +1251,42 @@ async function pageCredits() {
       { label: "Quando", get: (r) => when(r.ts) }, { label: "Tipo", get: (r) => (r.kind === "topup" ? "crédito" : "uso") },
       { label: "Referência", get: (r) => r.ref }, { label: "Valor", num: true, get: (r) => usdTiny(r.usd) },
     ], t.ledger, "Sem movimentos.")));
+}
+
+async function pageMcp() {
+  const keys = (await get("/account/keys")).filter((k) => k.active);
+  const remote = `${BASE}/mcp`;
+  const cfg = `{
+  "mcpServers": {
+    "binary-abliterated": {
+      "command": "python3",
+      "args": ["bx_mcp.py"],
+      "env": { "BINARY_API_KEY": "bx_suachave", "BINARY_API_BASE": "${BASE}" }
+    }
+  }
+}`;
+  const copyBtn = (text) => btn("Copiar", async () => { await navigator.clipboard.writeText(text); toast("Copiado."); }, "bx-btn--plain");
+  const tools = [
+    ["conversar", "fala com um modelo obliterado — desconta do saldo, sem logs"],
+    ["listar_modelos", "lista os modelos disponíveis agora e os preços"],
+    ["saldo", "mostra o saldo da conta ligada à chave"],
+  ];
+  return wrap(
+    pagehead("Conector", "Conectar no Claude", "Use os modelos obliterados da Binary dentro do Claude, por MCP: conversar, listar modelos e ver saldo — com a sua chave. Desconta do saldo como a API, sem logs.",
+      [h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/console/chaves" }, "Pegar uma chave")]),
+    keys.length ? null : h("div", { class: "st-banner" }, "Você ainda não tem chave ativa. ", h("a", { class: "bx-link", href: "#/console/chaves" }, "Crie uma")),
+    h("div", { class: "st-split bx-mt-5" },
+      h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Conector remoto (claude.ai)"),
+        h("p", { class: "bx-prose" }, "No Claude, adicione um conector personalizado apontando para o endereço abaixo e use a sua chave bx_ como token (Authorization: Bearer)."),
+        code(remote), h("div", {}, copyBtn(remote)),
+        h("p", { class: "bx-small bx-muted" }, "O Claude fala MCP direto com o nosso servidor; cada ferramenta usa a sua chave e o seu saldo.")),
+      h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Claude Desktop / Claude Code (stdio)"),
+        h("p", { class: "bx-prose" }, "Baixe o conector, salve junto da config e troque bx_suachave pela sua chave. Precisa de Python 3."),
+        h("div", { class: "bx-hstack" }, h("a", { class: "bx-btn bx-btn--sm", href: "/mcp/client.py", download: "bx_mcp.py" }, "Baixar bx_mcp.py")),
+        code(cfg), h("div", {}, copyBtn(cfg)))),
+    h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Ferramentas"),
+      h("div", { class: "bx-stack-v bx-mt-4" }, tools.map(([n, d]) =>
+        h("div", { class: "bx-hstack" }, tag(n, "deep"), h("span", { class: "bx-small bx-muted" }, d))))));
 }
 
 // ================================================================== painel do operador

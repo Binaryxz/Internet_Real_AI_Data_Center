@@ -37,7 +37,7 @@ from typing import Any, Literal
 
 import httpx
 import yaml
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Response
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -740,6 +740,52 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     @app.get("/v1/balance")
     def balance(key: dict = Depends(require_key)):
         return {"key_id": key["id"], "project": key["project"], "balance_usd": key["credits"] / MICRO}
+
+    # ------------------------------------------------------------- MCP (conector do Claude)
+    # Servidor MCP remoto: o cliente aponta um conector do Claude para POST /mcp e usa a
+    # própria chave bx_ como Bearer. Reaproveita run_chat/list_models/balance — mesmo saldo,
+    # mesmas políticas, sem logs. Protocolo em app/mcp_server.py (JSON-RPC, sem SDK).
+    from . import mcp_server
+
+    class _KeyExecutor:
+        def __init__(self, key: dict):
+            self.key = key
+
+        def models(self) -> list[dict]:
+            return list_models(self.key)["data"]
+
+        def balance(self) -> dict:
+            return balance(self.key)
+
+        def chat(self, modelo, mensagem, sistema=None, max_tokens=None, temperatura=None) -> str:
+            msgs = []
+            if sistema:
+                msgs.append({"role": "system", "content": sistema})
+            msgs.append({"role": "user", "content": mensagem})
+            extra = {} if temperatura is None else {"temperature": temperatura}
+            req = ChatRequest(model=modelo, messages=msgs, max_tokens=max_tokens or 1024, **extra)
+            try:
+                data, _ = run_chat(self.key, req, "openai")
+            except HTTPException as e:
+                d = e.detail if isinstance(e.detail, dict) else {"message": str(e.detail)}
+                raise mcp_server.ToolError(d.get("message") or d.get("code") or "falha na chamada") from e
+            return (data["choices"][0]["message"].get("content") or "")
+
+    _MCP_CLIENT = (Path(__file__).resolve().parent.parent / "connector" / "bx_mcp.py")
+
+    @app.get("/mcp/client.py")
+    def mcp_client():
+        # conector stdio para o cliente baixar e apontar no Claude Desktop/Code
+        return PlainTextResponse(_MCP_CLIENT.read_text(encoding="utf-8"), media_type="text/x-python")
+
+    @app.post("/mcp")
+    def mcp_endpoint(body=Body(default=None), key: dict = Depends(require_key)):
+        ex = _KeyExecutor(key)
+        if isinstance(body, list):  # lote JSON-RPC
+            out = [r for r in (mcp_server.handle(m, ex) for m in body) if r is not None]
+            return JSONResponse(out) if out else Response(status_code=202)
+        resp = mcp_server.handle(body, ex)
+        return JSONResponse(resp) if resp is not None else Response(status_code=202)
 
     # ------------------------------------------------------------- admin
     @app.post("/admin/keys", dependencies=[Depends(require_admin)], status_code=201)
