@@ -205,6 +205,8 @@ As outras ficam com o dono ou no volume do servidor.
 
 | 2026-12-13 | Coder no ar + carregamento sob demanda (LRU) | o coder baixou e conferiu o sha256, mas não subia: **faltava RAM**, não disco — o motor mantinha os 4 modelos residentes e os 3 primeiros já ocupavam 42 dos 46,9 GB. Em vez de pagar mais RAM, o `motor.py` passou a **carregar sob demanda com despejo LRU**: só os modelos mais usados ficam na RAM; ao pedir um que está fora, ele descarrega o ocioso menos usado (sem derrubar quem está respondendo — conta pedidos em voo) e sobe o pedido. Primeira chamada de um modelo frio volta 503 "subindo sob demanda" e entra em segundos no retry. Estados novos: `em espera` (descarregado), e o roteador só insiste se, despejando os ociosos, o modelo caberia. Selo **codificação** na interface (campo `kind`). Preço do coder fixado em 0,30/0,90 pelo dono. |
 
+| 2026-12-18 | Redesenho do console (Binary XZ) | análise de um zip enviado pelo dono (mockups "Binary XZ \| AI OS") — 30 PNGs, nada malicioso (sem bytes após o `IEND`, sem assinatura de executável/script/URL embutida) — e, a partir deles, redesenho das telas do **console do cliente** (área `/console/*`): tema escuro verde-esmeralda, **trilho lateral de ícones** no desktop, cabeçalho mono "BINARY XZ / BINARY AI OS" com pílulas Demo/saldo e avatar, **herói por página** (eyebrow + título com ponto + anéis de órbita em SVG), cards arredondados com borda sutil, etiquetas mono; no celular, **barra inferior de 5 abas** + folha **"Todas as áreas"**. Feito só com re-tema por sobrescrita das variáveis de token em `body.bx--console` (os `ds/tokens.css` e `ds/components.css` são espelho do OS e **não** podem mudar — teste `test_web_design_system_matches_os`), mais um `web/console.css` novo e o shell em `web/app.js` (helper `svgel`/`icon`, `heroArt`, `buildConsoleShell`, `drawConsoleNav`; sem HTML cru, CSP). Site público e painel do operador intactos. Eyebrows por página batem com os mockups. 75 testes do Abliterated verdes; conferido com Playwright (desktop, celular e folha). **No branch de trabalho; aguardando o dono para publicar no `deploy`.** |
+
 A lista completa está em `git log --reverse --oneline`.
 
 ### Decisões que não são óbvias
@@ -255,7 +257,7 @@ A lista completa está em `git log --reverse --oneline`.
 
 ## 8. Estado atual e pendências
 
-No ar: tudo da seção 7 (deploy `48615f1`, publicado em 2026-12-13; o Orbit puxa o branch `deploy` a cada ~5 min e reroda o `start.sh`). Inclui o modelo de código (`qwen3-coder-binary-30b-a3b`) e o carregamento sob demanda com despejo LRU no motor.
+No ar: tudo da seção 7 até o motor sob demanda (deploy `62b55f8`, publicado em 2026-12-13; o Orbit puxa o branch `deploy` a cada ~5 min e reroda o `start.sh`). Inclui o modelo de código (`qwen3-coder-binary-30b-a3b`) e o carregamento sob demanda com despejo LRU no motor. **O redesenho do console (18/12) ainda NÃO está no `deploy`:** está no branch de trabalho, esperando o aval do dono para publicar (é mudança visual grande, voltar atrás = reverter o commit).
 
 Esperando o dono:
 - **Kimi K3 obliterado** (via kimi-k3-in-c): precisa de servidor dedicado, cerca de US$ 700/mês + US$ 350 de instalação. Nada contratado.

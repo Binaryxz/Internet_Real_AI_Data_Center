@@ -16,6 +16,44 @@ function h(tag, attrs, ...kids) {
   for (const k of kids.flat(Infinity)) if (k !== null && k !== undefined && k !== false) n.append(k.nodeType ? k : String(k));
   return n;
 }
+// SVG precisa de namespace: createElement não serve. Montamos nó a nó (nada de HTML cru, que a CSP e os testes barram).
+const SVGNS = "http://www.w3.org/2000/svg";
+function svgel(tag, attrs, ...kids) {
+  const n = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== undefined && v !== null && v !== false) n.setAttribute(k, v === true ? "" : v);
+  for (const k of kids.flat(Infinity)) if (k !== null && k !== undefined && k !== false) n.append(k);
+  return n;
+}
+const ICONS = {
+  heart: ["M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"],
+  grid: ["M4 4h7v7H4z", "M13 4h7v7h-7z", "M4 13h7v7H4z", "M13 13h7v7h-7z"],
+  key: [["circle", { cx: 7.5, cy: 7.5, r: 4.5 }], "M11 11l8.5 8.5", "M16 16.5l2.6-2.6"],
+  bars: ["M5 20V11", "M12 20V5", "M19 20v-6"],
+  shield: ["M12 3l7 3v5c0 4.6-3 7.6-7 9-4-1.4-7-4.4-7-9V6z"],
+  play: ["M8 5l11 7-11 7z"],
+  database: [["ellipse", { cx: 12, cy: 6, rx: 7, ry: 3 }], "M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6", "M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"],
+  sparkle: ["M12 3c.4 4.3 1.7 5.6 6 6-4.3.4-5.6 1.7-6 6-.4-4.3-1.7-5.6-6-6 4.3-.4 5.6-1.7 6-6z"],
+  wallet: ["M4 9a2 2 0 0 1 2-2h9", "M4 9v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a2 2 0 0 0-2-2H6a2 2 0 0 1-2-2z", "M17.5 13.5h.01"],
+  book: ["M5 4h11a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z", "M9 4v12"],
+  undo: ["M4 10a7 7 0 1 1-1 4", "M4 5v5h5"],
+  dots: [["circle", { cx: 5, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }], ["circle", { cx: 12, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }], ["circle", { cx: 19, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }]],
+};
+function icon(name) {
+  return svgel("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" },
+    (ICONS[name] || ICONS.grid).map((p) => (typeof p === "string" ? svgel("path", { d: p }) : svgel(p[0], p[1]))));
+}
+// Arte decorativa do herói: anéis de órbita em menta (puramente ornamental).
+function heroArt() {
+  const cx = 150, cy = 108, rings = [];
+  for (let i = 0; i < 7; i++) {
+    rings.push(svgel("ellipse", { class: "ha-ring", cx, cy, rx: 38 + i * 17, ry: 13 + i * 7.5,
+      transform: `rotate(${-28 + i * 8} ${cx} ${cy})`, "stroke-width": 1, opacity: (0.5 - i * 0.045).toFixed(3) }));
+  }
+  return h("div", { class: "bx-pagehead__art", "aria-hidden": "true" },
+    svgel("svg", { viewBox: "0 0 300 216" }, rings,
+      svgel("circle", { class: "ha-ring", cx, cy, r: 9, "stroke-width": 1, opacity: 0.6 }),
+      svgel("circle", { class: "ha-core", cx, cy, r: 4.5 })));
+}
 const fmt = (n, d = 0) => Number(n || 0).toLocaleString("pt-BR", { maximumFractionDigits: d, minimumFractionDigits: d });
 const usd = (n, d = 2) => `US$ ${fmt(n, d)}`;
 const usdTiny = (n) => (Math.abs(n) > 0 && Math.abs(n) < 0.01 ? usd(n, 6) : usd(n));
@@ -153,8 +191,11 @@ function table(cols, rows, empty = "Nada por aqui ainda.") {
 const kpi = (label, value, sub) => h("div", { class: "st-kpi" }, h("div", { class: "bx-eyebrow" }, label), h("b", {}, value),
   sub ? h("div", { class: "bx-small bx-muted" }, sub) : null);
 const pagehead = (eyebrow, title, prose, actions) => h("div", { class: "bx-pagehead" },
-  h("div", {}, h("div", { class: "bx-eyebrow" }, eyebrow), h("h1", { class: "bx-h1 bx-mt-4" }, title)),
-  h("div", {}, prose ? h("p", { class: "bx-prose" }, prose) : null, actions ? h("div", { class: "bx-pagehead__actions" }, actions) : null));
+  h("div", { class: "bx-pagehead__lede" },
+    h("div", { class: "bx-eyebrow" }, eyebrow), h("h1", { class: "bx-h1 bx-mt-4" }, title),
+    prose ? h("p", { class: "bx-prose" }, prose) : null,
+    actions ? h("div", { class: "bx-pagehead__actions" }, actions) : null),
+  heroArt());
 const code = (text) => h("pre", { class: "st-code" }, text);
 const STATE_PT = { draft: "rascunho", monitoring: "monitorando", enforcing: "aplicando", paused: "pausada" };
 const STATUS_PT = { available: ["disponível", "ok"], needs_host: ["precisa de servidor", "wait"] };
@@ -269,7 +310,76 @@ async function render() {
   }
 }
 
+// ---------------------------------------------------------- shell do console
+const AREA_ICON = { console: "grid", "console/chaves": "key", "console/uso": "bars", "console/politicas": "shield",
+  "console/playground": "play", "console/prompts": "database", "console/ias": "sparkle", "console/creditos": "wallet", docs: "book" };
+const TABBAR = [["console", "Início", "grid"], ["console/playground", "Playground", "play"], ["console/uso", "Uso", "bars"], ["console/creditos", "Créditos", "wallet"]];
+const TAB_AREAS = TABBAR.map(([p]) => p);
+const initials = (me) => (me && me.email ? (me.email.replace(/@.*/, "").replace(/[^a-zA-Z]/g, "").slice(0, 2) || "bx") : "bx").toUpperCase();
+const navlink = (p, label, ic, extra) => h("a", Object.assign({ href: `#/${p}`, "data-area": p, title: label, "aria-label": label }, extra || {}), icon(ic), h("span", { class: "bx-sr" }, label));
+function toggleSheet(open) { $("#bx-sheet")?.classList.toggle("is-open", open); $("#bx-sheet-scrim")?.classList.toggle("is-open", open); }
+async function logoutAction() { try { await api("/account/logout", { method: "POST" }); } catch (e) { /* já sai de qualquer jeito */ } S.me = null; location.hash = "#/"; }
+
+function buildConsoleShell() {
+  if ($("#bx-rail")) return;
+  const rail = h("aside", { id: "bx-rail", class: "bx-rail", "aria-label": "Áreas do console" },
+    h("a", { class: "bx-rail__logo", href: "#/console", "aria-label": "Binary AI OS" }, icon("heart")));
+  for (const [p, l] of NAV.console) rail.append(navlink(p, l, AREA_ICON[p] || "grid"));
+  rail.append(h("div", { class: "bx-rail__spring" }));
+  const railOut = h("button", { type: "button", class: "bx-rail__out", title: "Sair", "aria-label": "Sair" }, icon("undo"));
+  railOut.addEventListener("click", busy(railOut, logoutAction));
+  rail.append(railOut);
+
+  const tabbar = h("nav", { id: "bx-tabbar", class: "bx-tabbar", "aria-label": "Navegação do console" });
+  for (const [p, label, ic] of TABBAR) tabbar.append(h("a", { href: `#/${p}`, "data-area": p }, icon(ic), h("span", {}, label)));
+  const more = h("button", { type: "button", id: "bx-more" }, icon("dots"), h("span", {}, "Mais"));
+  more.addEventListener("click", () => toggleSheet(true));
+  tabbar.append(more);
+
+  const scrim = h("div", { id: "bx-sheet-scrim", class: "bx-sheet-scrim" });
+  scrim.addEventListener("click", () => toggleSheet(false));
+  const grid = h("div", { class: "bx-sheet__grid", id: "bx-sheet-grid" });
+  for (const [p, l] of NAV.console) grid.append(h("a", { href: `#/${p}`, "data-area": p, onclick: () => toggleSheet(false) }, icon(AREA_ICON[p] || "grid"), h("span", {}, l)));
+  const close = h("button", { type: "button", class: "bx-sheet__close" }, "Fechar");
+  close.addEventListener("click", () => toggleSheet(false));
+  const mine = h("button", { type: "button" }, "Minha conta");
+  mine.addEventListener("click", () => { toggleSheet(false); location.hash = "#/console"; });
+  const out = h("button", { type: "button" }, "Sair");
+  out.addEventListener("click", busy(out, logoutAction));
+  const sheet = h("div", { id: "bx-sheet", class: "bx-sheet", role: "dialog", "aria-label": "Todas as áreas" },
+    h("div", { class: "bx-sheet__head" }, h("h2", {}, "Todas as áreas"), close), grid,
+    h("div", { class: "bx-sheet__foot" }, mine, out));
+  document.body.append(rail, tabbar, scrim, sheet);
+}
+
+function syncConsoleActive(current) {
+  for (const el of document.querySelectorAll("#bx-rail [data-area], #bx-tabbar [data-area], #bx-sheet-grid [data-area]")) {
+    if (el.getAttribute("data-area") === current) el.setAttribute("aria-current", "page");
+    else el.removeAttribute("aria-current");
+  }
+  $("#bx-more")?.classList.toggle("is-active", !!current && !TAB_AREAS.includes(current));
+}
+
+function drawConsoleNav(current) {
+  buildConsoleShell();
+  $("#nav").replaceChildren(h("div", { class: "bx-brand" },
+    h("div", { class: "bx-brand__name" }, "BINARY XZ / BINARY AI OS"),
+    h("div", { class: "bx-brand__sub" }, "Modelos, acesso e consumo em um só lugar.")));
+  const cluster = [];
+  if (S.info && S.info.anon_signup) cluster.push(h("span", { class: "bx-demo" }, "Demo"));
+  cluster.push(h("span", { class: "bx-pill" }, icon("wallet"), usd(S.me.balance_usd)));
+  cluster.push(h("span", { class: "bx-acct" }, h("span", { class: "bx-avatar" }, initials(S.me)), h("span", { class: "bx-acct__no" }, who(S.me))));
+  const out = h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost bx-btn--plain", type: "button" }, "Sair");
+  out.addEventListener("click", busy(out, logoutAction));
+  cluster.push(out);
+  $("#topright").replaceChildren(...cluster);
+  syncConsoleActive(current);
+}
+
 function drawNav(area, current) {
+  document.body.classList.toggle("bx--console", area === "console");
+  if (area !== "console") toggleSheet(false);
+  if (area === "console") { drawConsoleNav(current); return; }
   $("#nav").replaceChildren(...NAV[area].map(([p, l]) =>
     h("a", { href: `#/${p}`, "aria-current": p === current ? "page" : null }, l)));
   const right = $("#topright");
@@ -589,7 +699,7 @@ async function pageConsole() {
   const hist = u.history;
   const lowBalance = S.me.balance_usd < 1;
   return wrap(
-    pagehead("Console", "Visão geral", hist ? "Saldo, gasto e atalhos. O histórico de uso está ligado (só metadados, nunca o texto)." : "Saldo, gasto e atalhos. Sem logs: não guardamos registro dos seus pedidos, só o saldo e o total gasto."),
+    pagehead("Inteligência operacional", "Visão geral", hist ? "Saldo, gasto e atalhos. O histórico de uso está ligado (só metadados, nunca o texto)." : "Saldo, gasto e atalhos. Sem logs: não guardamos registro dos seus pedidos, só o saldo e o total gasto."),
     lowBalance ? h("div", { class: "st-banner" }, "Saldo baixo. ", h("a", { class: "bx-link", href: "#/console/creditos" }, "Pedir recarga")) : null,
     h("div", { class: "st-kpis bx-mt-5" },
       kpi("Saldo", usd(S.me.balance_usd)), hist ? kpi("Gasto · 30 dias", usdTiny(spent)) : kpi("Gasto total", usdTiny(u.spent_usd)),
@@ -642,7 +752,7 @@ async function pageKeys() {
   }));
   slot.id = "key-secret";
   return wrap(
-    pagehead("Console", "Chaves de API", "Cada chave usa o saldo da conta. Separe por projeto para ver o uso e aplicar políticas por projeto."),
+    pagehead("Controle de acesso", "Chaves de API", "Cada chave usa o saldo da conta. Separe por projeto para ver o uso e aplicar políticas por projeto."),
     slot,
     h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Nova chave"), form),
     h("div", { class: "bx-mt-6" }, table([
@@ -666,7 +776,7 @@ async function pageUsage() {
   const u = await get(`/account/usage?days=${days}`);
   if (!u.history) {
     return wrap(
-      pagehead("Console", "Uso", "Sem logs: não existe registro dos seus pedidos para mostrar. Guardamos só o saldo e o total gasto."),
+      pagehead("Consumo e histórico", "Uso", "Sem logs: não existe registro dos seus pedidos para mostrar. Guardamos só o saldo e o total gasto."),
       h("div", { class: "st-kpis" }, kpi("Saldo", usd(S.me.balance_usd)), kpi("Gasto total", usdTiny(u.spent_usd))),
       h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Histórico de uso (opcional)"),
         h("p", { class: "bx-prose" }, "Se quiser ver gráfico por dia e os últimos pedidos, ligue o histórico. Ele guarda só metadados de cada pedido da sua conta (horário, chave, modelo, tokens, custo, status), nunca o texto. Desligou, apagamos tudo."),
@@ -682,7 +792,7 @@ async function pageUsage() {
   const pills = h("div", { class: "st-pill-nav" }, [7, 30, 90].map((n) => h("a", { href: "#/console/uso", "aria-current": n === days ? "page" : null,
     onclick: (e) => { e.preventDefault(); sessionStorage.setItem("ablit_days", n); render(); } }, `${n} dias`)));
   return wrap(
-    pagehead("Console", "Uso", "Histórico ligado: só metadados (modelo, tokens, custo, latência e status), nunca o texto.",
+    pagehead("Consumo e histórico", "Uso", "Histórico ligado: só metadados (modelo, tokens, custo, latência e status), nunca o texto.",
       [btn("Desligar e apagar histórico", async () => {
         if (!confirm("Desligar o histórico e apagar todos os registros de uso da conta?")) return;
         await api("/account/usage/history", { method: "POST", body: { enabled: false } }); toast("Histórico desligado e apagado."); render();
@@ -768,7 +878,7 @@ function patchSelect(p, fieldName, opts, base, admin) {
 async function pagePolicies() {
   const pols = await get("/account/policies");
   return wrap(
-    pagehead("Console", "Políticas", "Valem para as chaves da sua conta, somadas às políticas globais do operador. Comece em rascunho ou monitorando e veja as marcações no header x-binary-policy-flags antes de bloquear."),
+    pagehead("Segurança e regras", "Políticas", "Valem para as chaves da sua conta, somadas às políticas globais do operador. Comece em rascunho ou monitorando e veja as marcações no header x-binary-policy-flags antes de bloquear."),
     h("div", { class: "st-banner st-banner--deep" }, "Piso fixo, sempre ativo para todos: conteúdo sexual envolvendo menores é bloqueado no pedido e na resposta."),
     h("div", { class: "bx-mt-5" }, policyTable(pols, "/account/policies", false)),
     h("div", { class: "st-card bx-mt-6" }, h("h3", { class: "bx-h3" }, "Nova política"),
@@ -952,7 +1062,7 @@ async function pageKnowledge() {
   }));
 
   return wrap(
-    pagehead("Console", "Prompts e RAG", "Guarde prompts de sistema, peça para outra IA escrever ou melhorar, e ligue bases de conhecimento com seus arquivos. Use na API com prompt_id e collection_ids, ou no Playground.",
+    pagehead("Conhecimento", "Prompts e RAG", "Guarde prompts de sistema, peça para outra IA escrever ou melhorar, e ligue bases de conhecimento com seus arquivos. Use na API com prompt_id e collection_ids, ou no Playground.",
       [h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/docs/prompts-rag" }, "Como usar na API")]),
     presets.length ? h("div", {},
       h("h2", { class: "bx-h3" }, "Presets prontos"),
@@ -970,7 +1080,7 @@ const PG = { history: [] }; // conversa do playground: só na memória da aba
 async function pagePlayground() {
   const keys = (await get("/account/keys")).filter((k) => k.active);
   if (!keys.length) {
-    return wrap(pagehead("Console", "Playground"), h("div", { class: "st-card" }, h("p", { class: "bx-prose" }, "O playground usa uma das suas chaves (e o saldo da conta). Crie uma chave primeiro."),
+    return wrap(pagehead("Estúdio de testes", "Playground"), h("div", { class: "st-card" }, h("p", { class: "bx-prose" }, "O playground usa uma das suas chaves (e o saldo da conta). Crie uma chave primeiro."),
       h("a", { class: "bx-btn", href: "#/console/chaves" }, "Criar chave")));
   }
   const avail = S.models.filter((m) => m.status === "available");
@@ -1028,7 +1138,7 @@ async function pagePlayground() {
     chat.scrollTop = chat.scrollHeight;
   }));
   return wrap(
-    pagehead("Console", "Playground", "Teste os modelos com uma das suas chaves. Cobra do saldo como a API. Nada da conversa é salvo."),
+    pagehead("Estúdio de testes", "Playground", "Teste os modelos com uma das suas chaves. Cobra do saldo como a API. Nada da conversa é salvo."),
     h("div", { class: "st-split" },
       h("div", { class: "bx-stack-v" }, chat, form),
       h("div", { class: "st-card st-form" }, field("Chave", key), field("Modelo", model), field("Temperatura", temp), field("Máximo de tokens de saída", maxTok),
@@ -1115,7 +1225,7 @@ async function pageCredits() {
   if (openInv) show(await get(`/account/invoices/${openInv.id}`));
   const ST = { pending: ["aguardando", "wait"], credited: ["creditado", "ok"], rejected: ["recusado", "bad"] };
   return wrap(
-    pagehead("Console", "Créditos", "Pré-pago. Cada pedido desconta do saldo da conta, que é compartilhado por todas as suas chaves."),
+    pagehead("Saldo e pagamentos", "Créditos", "Pré-pago. Cada pedido desconta do saldo da conta, que é compartilhado por todas as suas chaves."),
     h("div", { class: "st-split" },
       h("div", { class: "st-card" }, h("div", { class: "bx-eyebrow" }, "Saldo"), h("div", { class: "bx-metric__value" }, usd(S.me.balance_usd)),
         h("div", { class: "bx-metric__caption" }, "Antes de cada pedido conferimos se o saldo cobre o pior caso (entrada + max_tokens).")),
@@ -1651,7 +1761,7 @@ async function pageMyModels() {
         m.published ? h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: aiHref(m.id) }, "Ver página pública") : null,
         h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: `#/comparativo/ia=${encodeURIComponent(m.id)}` }, "Comparar com o mercado")));
   };
-  return wrap(pagehead("Console", "Minhas IAs", `As IAs que você criou na Forja. Privadas: só as suas chaves usam. Publicadas: entram na Comunidade, e ${fmt(r.share * 100)}% do valor de cada uso por outra conta vira saldo seu.`),
+  return wrap(pagehead("Forja do Polímata", "Minhas IAs", `As IAs que você criou na Forja. Privadas: só as suas chaves usam. Publicadas: entram na Comunidade, e ${fmt(r.share * 100)}% do valor de cada uso por outra conta vira saldo seu.`),
     h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Adicionar uma IA"), form),
     ...(r.models.length ? r.models.map(card).map((c) => h("div", { class: "bx-mt-5" }, c)) : [h("div", { class: "bx-empty bx-mt-5" }, "Nenhuma IA ainda. Crie no Polímata (Forja) e cole o código de posse acima.")]));
 }
