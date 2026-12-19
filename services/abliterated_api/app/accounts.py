@@ -203,6 +203,50 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
                  "pricing_usd_per_mtok": m["price"]}
                 for mid, m in models.items() if not m.get("forja")]  # comunidade fica em /public/community
 
+    @app.get("/public/transparency")
+    def public_transparency():
+        """Transparência honesta sobre logs e privacidade. Sem promessa de hardware (TEE) que não temos.
+
+        Os fatos verificáveis (sem log por pedido, histórico opt-in, conta sem identificação) saem do
+        código; os links apontam para os arquivos exatos no repositório público. `commit` só aparece se
+        o deploy injetar ABLIT_COMMIT — nunca inventamos um."""
+        repo = env.get("ABLIT_REPO_URL", "https://github.com/Binaryxz/Internet_Real_AI_Data_Center").rstrip("/")
+        commit = env.get("ABLIT_COMMIT") or None
+        tree = f"{repo}/blob/{commit}" if commit else f"{repo}/blob/deploy"
+        return {
+            "no_logs": True,
+            "per_request_logging_default": False,
+            "anon_accounts": anon_signup,
+            "tee": False,
+            "tee_note": ("Não usamos TEE nem atestação de hardware: seria uma promessa que não podemos provar. "
+                         "A garantia aqui é outra — o código é público e auditável, e o que guardamos (abaixo) "
+                         "é mínimo por desenho, não por confiança."),
+            "retained": [
+                "Saldo de cada chave e conta (um número).",
+                "Gasto acumulado por chave e por conta (um número).",
+                "Totais anônimos por dia e por modelo (usage_daily: sem chave, conta, hora ou IP).",
+                "Só se a conta PEDIR: prompts salvos, bases de RAG e histórico por pedido (desligar apaga).",
+                "Recargas e pagamentos (são registros financeiros).",
+            ],
+            "not_retained": [
+                "O conteúdo dos pedidos e das respostas (padrão: nada é guardado).",
+                "IP, hora exata e user-agent por pedido.",
+                "Qualquer ligação entre um pedido e uma pessoa.",
+            ],
+            "operator_can_see": ("A rede (o provedor do nó no Flux) vê a conexão acontecer — isso nenhum servidor "
+                                 "esconde. O conteúdo vai cifrado (HTTPS). Para esconder também a conexão, use VPN ou Tor."),
+            "repo_url": repo,
+            "commit": commit,
+            "source_files": [
+                {"path": "services/abliterated_api/app/main.py", "what": "roteamento, cobrança e a gravação só de totais anônimos (usage_daily)",
+                 "url": f"{tree}/services/abliterated_api/app/main.py"},
+                {"path": "services/abliterated_api/app/accounts.py", "what": "contas (inclusive sem identificação) e o opt-in de histórico que, ao desligar, apaga",
+                 "url": f"{tree}/services/abliterated_api/app/accounts.py"},
+                {"path": "deploy/orbit/start.sh", "what": "subida do servidor e filtragem das linhas de log por pedido do motor",
+                 "url": f"{tree}/deploy/orbit/start.sh"},
+            ],
+        }
+
     # ------------------------------------------------------------- conta
     @app.post("/account/signup", dependencies=[Depends(csrf)], status_code=201)
     def signup(body: SignupIn, response: Response):

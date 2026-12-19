@@ -251,6 +251,7 @@ const ROUTES = {
   "admin/comunidade": { area: "admin", nav: "admin/comunidade", page: adminCommunity },
   docs: { area: "public", nav: "docs", page: pageDocs },
   dados: { area: "public", nav: "", page: pagePrivacy },
+  transparencia: { area: "public", nav: "", page: pageTransparency },
   termos: { area: "public", nav: "", page: pageTerms },
   entrar: { area: "public", nav: "entrar", page: pageLogin },
   "criar-conta": { area: "public", nav: "entrar", page: pageSignup },
@@ -469,7 +470,8 @@ function noLogsSection() {
   const li = (t) => h("li", {}, t);
   return h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
     pagehead("Privacidade", "Sem logs, de verdade", "Modelos obliterados atraem pesquisa sensível: red team, segurança, temas difíceis. Por isso o padrão é não registrar nada que ligue um pedido a você.",
-      [h("a", { class: "bx-btn bx-btn--ghost", href: "#/dados" }, "Detalhes")]),
+      [h("a", { class: "bx-btn bx-btn--ghost", href: "#/dados" }, "Detalhes"),
+        h("a", { class: "bx-btn bx-btn--ghost", href: "#/transparencia" }, "Transparência")]),
     h("div", { class: "st-split" },
       h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Não existe"), h("ul", { class: "bx-prose" }, NOLOG_NEVER.map(li))),
       h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Existe (e só isso)"), h("ul", { class: "bx-prose" }, NOLOG_KEPT.map(li)))),
@@ -608,6 +610,27 @@ function pagePrivacy() {
       h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Não guardamos"), h("p", { class: "bx-prose" },
         "Logs. O texto dos pedidos e das respostas, nem um hash dele. Registro por pedido (horário, IP, chave, modelo, tokens, status). Nada do playground: a conversa vive só na aba do navegador. Chaves de API ficam só como SHA-256."))),
     h("p", { class: "bx-small bx-muted bx-mt-6" }, "Os logs de acesso do servidor web são desligados e as linhas por pedido dos motores dos modelos são filtradas antes de chegar ao disco. O banco apaga zerando o que foi apagado. Os pesos rodam em servidores da Binary; o texto não é enviado a terceiros. O provedor de rede vê que houve uma conexão, como em qualquer site.")));
+}
+
+async function pageTransparency() {
+  const t = await get("/public/transparency");
+  const li = (x) => h("li", {}, x);
+  const srcLink = (f) => h("li", {}, h("a", { class: "bx-link", href: f.url, target: "_blank", rel: "noopener" }, f.path), " — ", f.what);
+  return h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
+    pagehead("Transparência", "Sem logs, e sem promessa que não dá para provar",
+      "Modelos obliterados atraem pesquisa sensível. A garantia aqui não é um selo: é o código público e o mínimo que guardamos por desenho.",
+      [h("a", { class: "bx-btn bx-btn--ghost", href: t.repo_url, target: "_blank", rel: "noopener" }, "Ver o código")]),
+    h("div", { class: "st-card" }, h("div", { class: "bx-hstack" }, h("h3", { class: "bx-h3" }, "Sobre TEE"), tag("sem atestação de hardware", "wait")),
+      h("p", { class: "bx-prose" }, t.tee_note)),
+    h("div", { class: "st-split bx-mt-5" },
+      h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Não guardamos"), h("ul", { class: "bx-prose" }, t.not_retained.map(li))),
+      h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Guardamos (e só isso)"), h("ul", { class: "bx-prose" }, t.retained.map(li)))),
+    h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "O que a rede ainda vê"),
+      h("p", { class: "bx-prose" }, t.operator_can_see)),
+    h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Confira você mesmo"),
+      h("p", { class: "bx-prose" }, "O repositório é público. O caminho sem-logs está nestes arquivos:"),
+      h("ul", { class: "bx-prose" }, t.source_files.map(srcLink)),
+      t.commit ? h("p", { class: "bx-small bx-muted" }, "Versão no ar: ", code(t.commit)) : null)));
 }
 
 async function pageTerms() {

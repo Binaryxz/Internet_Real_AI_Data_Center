@@ -180,6 +180,24 @@ def test_playground_runs_with_own_key_only(c, up):
     assert c.post("/account/playground", json=body, headers=CSRF).status_code == 404
 
 
+def test_public_transparency_is_honest(c, monkeypatch):
+    t = c.get("/public/transparency").json()
+    assert t["no_logs"] is True and t["per_request_logging_default"] is False
+    assert t["tee"] is False and "TEE" in t["tee_note"]  # nunca prometer hardware que não temos
+    assert t["retained"] and t["not_retained"]
+    assert t["repo_url"].startswith("https://") and t["commit"] is None  # sem ABLIT_COMMIT → não inventa
+    assert all(f["url"].startswith(t["repo_url"]) for f in t["source_files"])
+
+
+def test_public_transparency_commit_from_env(tmp_path, up, monkeypatch):
+    monkeypatch.setenv("ABLIT_COMMIT", "abc1234")
+    monkeypatch.setenv("ABLIT_REPO_URL", "https://example.com/repo")
+    c = make(tmp_path, up)
+    t = c.get("/public/transparency").json()
+    assert t["commit"] == "abc1234" and t["repo_url"] == "https://example.com/repo"
+    assert t["source_files"][0]["url"] == "https://example.com/repo/blob/abc1234/services/abliterated_api/app/main.py"
+
+
 def test_account_agente_streams_with_own_key_only(c, up):
     import json as _json
     signup(c)

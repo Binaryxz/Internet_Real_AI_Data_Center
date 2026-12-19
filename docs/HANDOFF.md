@@ -213,6 +213,8 @@ As outras ficam com o dono ou no volume do servidor.
 
 | 2026-12-19 | Agente contínuo no Polímata também | o mesmo agente, agora no OS (pedido do dono: "incluir no Polímata também"). Núcleo em `binary_ai_os/agent.py` (`run_agent` adaptado ao protocolo Brain: `complete(system, prompt, max_tokens) -> (texto, tokens)`, realimenta o transcrito no prompt). Rota `POST /os/agente` (papel operador, SSE com `asyncio.to_thread` por passo) usando o **cérebro próprio do OS** (`factory.brain`); sem cérebro configurado → evento de erro, não quebra. UI em `binary_ai_os/ui/agent.js` (`VIEWS.agent`, rota `#/agente`, aba "Agente" no topo) com objetivo, máximo de passos/tokens e log de passos. 8 testes em `tests/test_os_agent.py` (núcleo + rota: conclui, roda até o limite, exige operador, sem cérebro vira erro). **No branch de trabalho; aguardando o dono pra publicar.** |
 
+| 2026-12-19 | Transparência honesta (a versão do "TEE") | o dono pediu "um TEE provando que não guardamos logs". Não forjamos selo de hardware que não temos: a garantia é o código público + o mínimo guardado por desenho. Endpoint `GET /public/transparency` (em `accounts.py`) devolve fatos verificáveis (sem log por pedido, histórico opt-in, conta sem identificação), o aviso explícito "sem TEE/atestação de hardware", o que a rede ainda vê (a conexão; conteúdo é HTTPS; sugere VPN/Tor) e links para os arquivos exatos no repo público (`ABLIT_REPO_URL`, e `ABLIT_COMMIT` quando o deploy injeta — nunca inventado). Página pública **Transparência** (`#/transparencia`), botão na seção "Sem logs" da home e link no rodapé. 2 testes novos em `tests/test_accounts.py`. **No branch de trabalho; aguardando o dono pra publicar.** |
+
 A lista completa está em `git log --reverse --oneline`.
 
 ### Decisões que não são óbvias
@@ -265,7 +267,7 @@ A lista completa está em `git log --reverse --oneline`.
 
 No ar: tudo da seção 7 até o motor sob demanda (deploy `62b55f8`, publicado em 2026-12-13; o Orbit puxa o branch `deploy` a cada ~5 min e reroda o `start.sh`). Inclui o modelo de código (`qwen3-coder-binary-30b-a3b`) e o carregamento sob demanda com despejo LRU no motor.
 
-**Diferenciais de 18–19/12 ainda NÃO estão no `deploy`** (todos no branch de trabalho, esperando um único aval do dono pra publicar o conjunto): (1) redesenho do console Binary XZ; (2) conector MCP (falar com a API pelo Claude); (3) agente contínuo no Abliterated (`/v1/agente` + console) e **também no Polímata** (`/os/agente` + aba Agente). O dono pediu "entrega tudo" dentro do Abliterated, então vão juntos; é mudança grande e visual, voltar atrás = reverter os commits.
+**Diferenciais de 18–19/12 ainda NÃO estão no `deploy`** (todos no branch de trabalho, esperando um único aval do dono pra publicar o conjunto): (1) redesenho do console Binary XZ; (2) conector MCP (falar com a API pelo Claude); (3) agente contínuo no Abliterated (`/v1/agente` + console) e **também no Polímata** (`/os/agente` + aba Agente); (4) página de transparência honesta (`#/transparencia`). O dono pediu "entrega tudo" dentro do Abliterated, então vão juntos; é mudança grande e visual, voltar atrás = reverter os commits.
 
 Esperando o dono:
 - **Kimi K3 obliterado** (via kimi-k3-in-c): precisa de servidor dedicado, cerca de US$ 700/mês + US$ 350 de instalação. Nada contratado.
@@ -280,8 +282,7 @@ A fazer:
 - Catálogo: Google Drive e BigQuery ainda não entraram.
 - Item #5: melhorar a IA mantém o mesmo pipeline, com versões dentro (hoje cada iteração aparece na lista).
 - Item #6: ferramenta da IA do tipo servidor MCP.
-- **Diferenciais pedidos pelo dono ("bater o abliteration.ai", tudo no Abliterated).** Já feito: conector MCP (falar com a API pelo Claude); agente contínuo no Abliterated **e** no Polímata. A fazer, em ordem:
-  - **Transparência / "sem logs de verdade"** — a versão honesta do "TEE" que o dono pediu. **NÃO** forjar selo de TEE/atestação de hardware (não temos). Página de transparência: build reproduzível, deploy assinado, link pro código auditável do caminho sem-logs. TEE real = hardware dedicado = decisão de custo do dono.
+- **Diferenciais pedidos pelo dono ("bater o abliteration.ai", tudo no Abliterated).** Já feito: conector MCP (falar com a API pelo Claude); agente contínuo no Abliterated **e** no Polímata; página de transparência honesta (sem-logs + "sobre TEE"). A fazer, em ordem:
   - **Hospedar o modelo do cliente na jurisdição escolhida** + recomendar jurisdições com mais privacidade; cotar instância paga no Run-on-Flux com **margem de 50%** e fluxo "pedir instância". Provisionar de verdade (gastar/alugar) = decisão do dono — só montar a cotação e o pedido.
   - **White-label (item #5 do dono):** apresentar os modelos como se fossem nossos — já é assim nos nomes "Binary"; estender a instâncias dedicadas do cliente.
   - **Carteira cripto por agente (receber):** endereço de recebimento que o agente pode exibir, se o cliente quiser. Gasto automático por agente = decisão do dono, não implementar sem aval.
