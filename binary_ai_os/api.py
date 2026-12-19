@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -131,6 +131,12 @@ class ForjaIn(BaseModel):
 class FluxModelsIn(BaseModel):
     models: list[str]
     cpu: float = 8.0
+
+
+class AgentIn(BaseModel):
+    objetivo: str = Field(min_length=1, max_length=8000)
+    max_passos: int = Field(default=6, ge=1, le=20)
+    max_tokens: int = Field(default=1024, ge=1, le=8192)
 
 
 def create_app(settings: Settings | None = None, forja: ForjaClient | None = None,
@@ -542,6 +548,39 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
 
     ai_routes.mount(app, hub, operator=operator, viewer=viewer, get_pipeline=get_pipeline, audit=store.audit,
                     datasets=datasets, channels=channels, admin=admin, market=market, bench=bench)
+
+    @app.post("/os/agente")
+    async def agente(body: AgentIn, p: Principal = Depends(operator)):
+        """Agente contínuo: trabalha sozinho, passo a passo, com o cérebro do OS, até concluir.
+
+        Streaming SSE: um evento por passo {passo,texto,tokens,concluido,ultimo}, depois
+        {fim,tokens_total} ou {erro}, e por fim [DONE]. O mesmo núcleo (agent.run_agent) que o
+        agente do Abliterated; aqui o modelo é o cérebro próprio do OS (factory.brain).
+        """
+        from . import agent as agent_mod
+        store.audit(p.name, "agente_run", "/os/agente", {"max_passos": body.max_passos})
+
+        async def gen():
+            if factory.brain is None:
+                yield f"data: {json.dumps({'erro': 'nenhum modelo próprio configurado'}, ensure_ascii=False)}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+            it = agent_mod.run_agent(factory.brain.complete, body.objetivo, body.max_passos, body.max_tokens)
+            total = 0
+            try:
+                while True:
+                    ev = await asyncio.to_thread(next, it, None)
+                    if ev is None:
+                        break
+                    total += ev.get("tokens") or 0
+                    yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                yield f"data: {json.dumps({'fim': True, 'tokens_total': total}, ensure_ascii=False)}\n\n"
+            except Exception as e:  # noqa: BLE001
+                yield f"data: {json.dumps({'erro': f'{type(e).__name__}: {str(e)[:200]}'}, ensure_ascii=False)}\n\n"
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(gen(), media_type="text/event-stream",
+                                 headers={"cache-control": "no-store", "x-accel-buffering": "no"})
 
     @app.post("/os/pipelines/{pid}/messages", status_code=202)
     async def message(pid: str, body: MessageIn, p: Principal = Depends(operator)):
