@@ -26,6 +26,7 @@ import hashlib
 import hmac
 import json
 import os
+import queue
 import re
 import secrets
 import sqlite3
@@ -108,6 +109,15 @@ class AnthropicRequest(BaseModel):
     stream: bool = False
     temperature: float | None = None
     stop_sequences: list[str] | None = None
+
+
+class AgentRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    objetivo: str = Field(min_length=1, max_length=8000)
+    model: str | None = None
+    max_passos: int = Field(default=6, ge=1, le=20)
+    max_tokens: int | None = Field(default=None, ge=1, le=131_072)
+    key_id: str | None = None  # só no console: a chave que paga o agente
 
 
 class NewKey(BaseModel):
@@ -741,6 +751,64 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     def balance(key: dict = Depends(require_key)):
         return {"key_id": key["id"], "project": key["project"], "balance_usd": key["credits"] / MICRO}
 
+    # ------------------------------------------------------------- agente contínuo
+    # Roda um modelo em laço até concluir a tarefa. Cada passo é um pedido normal (cobra do
+    # saldo, passa pelas políticas, sem logs). SSE com keepalive: cada passo roda numa thread
+    # e o gerador manda comentário a cada KEEPALIVE_EVERY s (o gateway do Flux corta parada ~100 s).
+    def _agent_model(key: dict, pedido: str | None) -> str | None:
+        if pedido:
+            return pedido
+        return next((mid for mid, m in models.items() if m.get("status") == "available" and allowed(key, mid)), None)
+
+    def _agente_response(key: dict, req: AgentRequest):
+        from . import agent as agent_mod
+        modelo = _agent_model(key, req.model)
+
+        def chat_step(msgs: list[dict]):
+            creq = ChatRequest(model=modelo, messages=msgs, max_tokens=req.max_tokens or 1024)
+            data, _ = run_chat(key, creq, "openai")
+            return (data["choices"][0]["message"].get("content") or "", (data.get("usage") or {}).get("cost_usd", 0.0))
+
+        q: queue.Queue = queue.Queue()
+
+        def worker():
+            total = 0.0
+            try:
+                if modelo is None:
+                    q.put(("ev", {"erro": {"code": "model_unavailable", "message": "Nenhum modelo disponível para esta chave."}}))
+                else:
+                    for ev in agent_mod.run_agent(chat_step, req.objetivo, req.max_passos):
+                        total += ev.get("custo_usd") or 0.0
+                        q.put(("ev", ev))
+                    q.put(("ev", {"fim": True, "custo_total_usd": round(total, 6)}))
+            except HTTPException as e:
+                d = e.detail if isinstance(e.detail, dict) else {"message": str(e.detail)}
+                q.put(("ev", {"erro": d}))
+            except Exception as e:  # noqa: BLE001
+                q.put(("ev", {"erro": {"message": str(e)}}))
+            finally:
+                q.put(("end", None))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        def sse():
+            while True:
+                try:
+                    kind, payload = q.get(timeout=KEEPALIVE_EVERY)
+                except queue.Empty:
+                    yield ": keepalive\n\n"
+                    continue
+                if kind == "end":
+                    yield "data: [DONE]\n\n"
+                    break
+                yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
+
+    @app.post("/v1/agente")
+    def agente(req: AgentRequest, key: dict = Depends(require_key)):
+        return _agente_response(key, req)
+
     # ------------------------------------------------------------- MCP (conector do Claude)
     # Servidor MCP remoto: o cliente aponta um conector do Claude para POST /mcp e usa a
     # própria chave bx_ como Bearer. Reaproveita run_chat/list_models/balance — mesmo saldo,
@@ -945,6 +1013,17 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                    chat_model=ChatRequest, env=env, data_dir=data_dir)
     from . import workspace
     acc = app.state.account_deps
+
+    @app.post("/account/agente", dependencies=[Depends(acc["csrf"])])
+    def account_agente(req: AgentRequest, user: dict = Depends(acc["current_user"])):
+        if not req.key_id:
+            raise HTTPException(422, {"code": "key_required", "message": "escolha a chave que paga o agente"})
+        acc["own_key"](user, req.key_id)
+        key = load_key("k.id=?", req.key_id)
+        if key is None:
+            raise HTTPException(403, {"code": "key_inactive"})
+        return _agente_response(key, req)
+
     workspace.mount(app, ws, models=models, run_chat=run_chat, chat_model=ChatRequest, require_key=require_key,
                     owner_of=owner_of, load_key=load_key, current_user=acc["current_user"], csrf=acc["csrf"],
                     own_key=acc["own_key"], env=env)

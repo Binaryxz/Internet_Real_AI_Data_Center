@@ -180,6 +180,24 @@ def test_playground_runs_with_own_key_only(c, up):
     assert c.post("/account/playground", json=body, headers=CSRF).status_code == 404
 
 
+def test_account_agente_streams_with_own_key_only(c, up):
+    import json as _json
+    signup(c)
+    k = make_key(c)
+    body = {"objetivo": "faça o trabalho", "key_id": k["id"], "model": "qwen3.6-binary-35b-a3b", "max_passos": 2}
+    r = c.post("/account/agente", json=body, headers=CSRF)
+    assert r.status_code == 200, r.text
+    evs = [_json.loads(d) for line in r.text.splitlines()
+           if (d := line.strip()[5:].strip()) and line.strip().startswith("data:") and d != "[DONE]"]
+    steps = [e for e in evs if "passo" in e]
+    assert [s["passo"] for s in steps] == [1, 2]  # upstream nunca marca concluído → vai até o limite
+    assert any(e.get("fim") for e in evs)
+    assert c.post("/account/agente", json={"objetivo": "x"}, headers=CSRF).status_code == 422  # sem chave que paga
+    c.post("/account/logout", headers=CSRF)
+    signup(c, "c@exemplo.com")
+    assert c.post("/account/agente", json=body, headers=CSRF).status_code == 404  # chave de outra conta
+
+
 def test_topup_request_and_admin_decision(c):
     uid = signup(c)
     tid = c.post("/account/topups", json={"usd": 25}, headers=CSRF).json()["id"]

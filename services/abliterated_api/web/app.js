@@ -37,6 +37,7 @@ const ICONS = {
   link: ["M9.5 14.5l5-5", "M10.5 6.8l1.7-1.7a3.6 3.6 0 0 1 5.1 5.1l-2.1 2.1", "M13.5 17.2l-1.7 1.7a3.6 3.6 0 0 1-5.1-5.1l2.1-2.1"],
   book: ["M5 4h11a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z", "M9 4v12"],
   undo: ["M4 10a7 7 0 1 1-1 4", "M4 5v5h5"],
+  bolt: ["M13 2L4.5 13.5H11l-1 8.5L19.5 10H13z"],
   dots: [["circle", { cx: 5, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }], ["circle", { cx: 12, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }], ["circle", { cx: 19, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }]],
 };
 function icon(name) {
@@ -261,6 +262,7 @@ const ROUTES = {
   "console/prompts": { area: "console", nav: "console/prompts", page: pageKnowledge },
   "console/creditos": { area: "console", nav: "console/creditos", page: pageCredits },
   "console/mcp": { area: "console", nav: "console/mcp", page: pageMcp },
+  "console/agente": { area: "console", nav: "console/agente", page: pageAgent },
   admin: { area: "admin", nav: "admin", page: adminHome },
   "admin/contas": { area: "admin", nav: "admin/contas", page: adminAccounts },
   "admin/creditos": { area: "admin", nav: "admin/creditos", page: adminTopups },
@@ -273,7 +275,7 @@ const ROUTES = {
 const NAV = {
   public: [["", "Início"], ["precos", "Modelos e preços"], ["cyber", "Cyber"], ["comunidade", "Comunidade"], ["comparativo", "Comparativo"], ["docs", "Documentação"]],
   console: [["console", "Visão geral"], ["console/chaves", "Chaves"], ["console/uso", "Uso"], ["console/politicas", "Políticas"],
-    ["console/playground", "Playground"], ["console/prompts", "Prompts e RAG"], ["console/ias", "Minhas IAs"], ["console/creditos", "Créditos"], ["console/mcp", "Conectar no Claude"], ["docs", "Documentação"]],
+    ["console/playground", "Playground"], ["console/agente", "Agente contínuo"], ["console/prompts", "Prompts e RAG"], ["console/ias", "Minhas IAs"], ["console/creditos", "Créditos"], ["console/mcp", "Conectar no Claude"], ["docs", "Documentação"]],
   admin: [["admin", "Visão geral"], ["admin/contas", "Contas"], ["admin/pagamentos", "Pagamentos"], ["admin/creditos", "Recargas"], ["admin/chaves", "Chaves diretas"],
     ["admin/politicas", "Políticas globais"], ["admin/modelos", "Modelos"], ["admin/comunidade", "Comunidade"], ["admin/uso", "Uso"]],
 };
@@ -314,7 +316,7 @@ async function render() {
 
 // ---------------------------------------------------------- shell do console
 const AREA_ICON = { console: "grid", "console/chaves": "key", "console/uso": "bars", "console/politicas": "shield",
-  "console/playground": "play", "console/prompts": "database", "console/ias": "sparkle", "console/creditos": "wallet", "console/mcp": "link", docs: "book" };
+  "console/playground": "play", "console/agente": "bolt", "console/prompts": "database", "console/ias": "sparkle", "console/creditos": "wallet", "console/mcp": "link", docs: "book" };
 const TABBAR = [["console", "Início", "grid"], ["console/playground", "Playground", "play"], ["console/uso", "Uso", "bars"], ["console/creditos", "Créditos", "wallet"]];
 const TAB_AREAS = TABBAR.map(([p]) => p);
 const initials = (me) => (me && me.email ? (me.email.replace(/@.*/, "").replace(/[^a-zA-Z]/g, "").slice(0, 2) || "bx") : "bx").toUpperCase();
@@ -1287,6 +1289,82 @@ async function pageMcp() {
     h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Ferramentas"),
       h("div", { class: "bx-stack-v bx-mt-4" }, tools.map(([n, d]) =>
         h("div", { class: "bx-hstack" }, tag(n, "deep"), h("span", { class: "bx-small bx-muted" }, d))))));
+}
+
+async function pageAgent() {
+  const keys = (await get("/account/keys")).filter((k) => k.active);
+  if (!keys.length) {
+    return wrap(pagehead("Trabalho autônomo", "Agente contínuo",
+      "O agente trabalha sozinho, passo a passo, até concluir a tarefa — usando uma das suas chaves e o saldo da conta. Crie uma chave primeiro."),
+      h("div", { class: "st-card" }, h("a", { class: "bx-btn", href: "#/console/chaves" }, "Criar chave")));
+  }
+  const avail = S.models.filter((m) => m.status === "available");
+  const key = select(keys.map((k) => [k.id, `${k.name} · ${k.project}`]));
+  const model = select([["", "Automático"], ...avail.map((m) => [m.id, m.id])]);
+  const steps = input({ type: "number", min: 1, max: 20, value: 6 });
+  const maxTok = input({ type: "number", min: 1, max: 8192, value: 1024 });
+  const objetivo = h("textarea", { class: "bx-textarea", id: `f${++uid}`, rows: 5,
+    placeholder: "Descreva a tarefa. Ex.: pesquise o tema, organize em tópicos e escreva um resumo final." });
+  const log = h("div", { class: "st-chat bx-stack-v", "aria-live": "polite" });
+  const meta = h("div", { class: "bx-small bx-muted" });
+  const emptyNote = () => h("div", { class: "st-msg st-msg--note" }, "Os passos do agente aparecem aqui conforme ele trabalha. Nada é salvo no servidor.");
+  log.append(emptyNote());
+  const stepCard = (ev) => h("div", { class: "st-card bx-stack-v" },
+    h("div", { class: "bx-hstack" }, tag(`Passo ${ev.passo}`, ev.concluido ? "ok" : "deep"),
+      ev.custo_usd ? h("span", { class: "bx-small bx-muted" }, usdTiny(ev.custo_usd)) : null,
+      ev.concluido ? h("span", { class: "bx-small" }, "concluído") : null),
+    h("div", { class: "st-msg st-msg--assistant" }, ev.texto || ""));
+  const run = h("button", { class: "bx-btn", type: "submit" }, "Rodar agente");
+  const form = h("form", { class: "st-form" }, field("Objetivo", objetivo), h("div", { class: "bx-hstack" }, run, meta));
+  form.addEventListener("submit", busy(run, async () => {
+    const obj = objetivo.value.trim();
+    if (!obj) { toast("Descreva a tarefa.", true); return; }
+    log.replaceChildren();
+    meta.textContent = "o agente está trabalhando… cada passo pode levar de alguns segundos a minutos";
+    const r = await fetch("/account/agente", { method: "POST", credentials: "same-origin",
+      headers: { "content-type": "application/json", "x-bx-csrf": "1" },
+      body: JSON.stringify({ objetivo: obj, key_id: key.value, model: model.value || null,
+        max_passos: +steps.value, max_tokens: +maxTok.value }) });
+    if (!r.ok) {
+      const det = (await r.json().catch(() => ({}))).detail;
+      const e = new Error((det && det.code && ERR[det.code]) || (det && det.message) || r.statusText);
+      e.status = r.status; e.code = det && det.code; throw e;
+    }
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "", passos = 0, concluido = false, fim = null, erro = false;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 2);
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (payload === "[DONE]") continue;
+        const ev = JSON.parse(payload);
+        if (ev.erro) { erro = true; log.append(h("div", { class: "st-msg st-msg--note" }, ERR[ev.erro.code] || ev.erro.message || "Falha no agente.")); continue; }
+        if (ev.fim) { fim = ev; continue; }
+        if (ev.passo) { passos = ev.passo; concluido = !!ev.concluido; log.append(stepCard(ev)); log.scrollTop = log.scrollHeight; }
+      }
+    }
+    if (!log.children.length) log.append(emptyNote());
+    meta.textContent = erro ? "" : fim
+      ? `${passos} passo(s) · ${usdTiny(fim.custo_total_usd)} · ${concluido ? "tarefa concluída" : "parou no limite de passos"}`
+      : "O agente foi interrompido antes de terminar.";
+    S.me = null; loadMe().then(() => drawNav("console", "console/agente"));
+  }));
+  return wrap(
+    pagehead("Trabalho autônomo", "Agente contínuo",
+      "Dê um objetivo e o agente trabalha sozinho, passo a passo, lendo o que já fez, até concluir — ou até o limite de passos. Usa uma das suas chaves e o saldo da conta.",
+      [h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/console/mcp" }, "Usar pelo Claude")]),
+    h("div", { class: "st-split" },
+      h("div", { class: "bx-stack-v" }, log, form),
+      h("div", { class: "st-card st-form" }, field("Chave", key), field("Modelo", model),
+        field("Máximo de passos", steps), field("Máximo de tokens por passo", maxTok),
+        h("p", { class: "bx-small bx-muted" }, "Cada passo é uma chamada ao modelo e desconta do saldo, como a API. O agente para sozinho ao concluir ou ao atingir o limite."))));
 }
 
 // ================================================================== painel do operador

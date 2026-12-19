@@ -209,6 +209,8 @@ As outras ficam com o dono ou no volume do servidor.
 
 | 2026-12-18 | Conector MCP (falar com a API pelo Claude) | servidor **MCP** pra usar os modelos obliterados dentro do Claude. Núcleo em `app/mcp_server.py` (JSON-RPC 2.0 puro, sem SDK — o pacote `mcp` muda de API entre versões), ferramentas `conversar`, `listar_modelos`, `saldo`. Dois transportes, uma fonte da verdade: **remoto** `POST /mcp` (conector do claude.ai; auth = chave `bx_` como Bearer; reaproveita `run_chat`/`list_models`/`balance` — mesmo saldo, mesmas políticas, sem logs) e **stdio** `connector/bx_mcp.py` (Claude Desktop/Code), um proxy fino que repassa pro `/mcp` (servido em `GET /mcp/client.py`). Página **Console → Conectar no Claude** (`#/console/mcp`) com o endereço remoto, o download do conector e a config pronta. 89 testes do Abliterated verdes (13 novos em `tests/test_mcp_connector.py`). **No branch de trabalho; aguardando o dono pra publicar.** |
 
+| 2026-12-19 | Agente contínuo | agente que trabalha sozinho, passo a passo, lendo o que já fez, até concluir a tarefa (marca `CONCLUÍDO:`) ou atingir o limite de passos. Núcleo em `app/agent.py` (`run_agent` — gerador que realimenta o transcrito e para no marcador de conclusão). Dois caminhos, uma lógica (`_agente_response` em `main.py`): **API** `POST /v1/agente` (chave `bx_`) e **console** `POST /account/agente` (sessão + `key_id`, como o Playground). Streaming SSE com keepalive (worker em thread + fila, pro limite de ~100 s do gateway do Flux), eventos `{passo,texto,custo_usd,concluido,ultimo}`, `{fim,custo_total_usd}`, `{erro}`, `[DONE]`; cobra do saldo por passo, como a API. Página **Console → Agente contínuo** (`#/console/agente`, ícone raio) com objetivo, chave, modelo, máximo de passos/tokens e o log de passos ao vivo. 97 testes do Abliterated verdes (7 em `tests/test_agent.py` + 1 em `tests/test_accounts.py`). **No branch de trabalho; aguardando o dono pra publicar.** Falta: expor o agente também no Polímata (pedido do dono). |
+
 A lista completa está em `git log --reverse --oneline`.
 
 ### Decisões que não são óbvias
@@ -259,7 +261,9 @@ A lista completa está em `git log --reverse --oneline`.
 
 ## 8. Estado atual e pendências
 
-No ar: tudo da seção 7 até o motor sob demanda (deploy `62b55f8`, publicado em 2026-12-13; o Orbit puxa o branch `deploy` a cada ~5 min e reroda o `start.sh`). Inclui o modelo de código (`qwen3-coder-binary-30b-a3b`) e o carregamento sob demanda com despejo LRU no motor. **O redesenho do console (18/12) ainda NÃO está no `deploy`:** está no branch de trabalho, esperando o aval do dono para publicar (é mudança visual grande, voltar atrás = reverter o commit).
+No ar: tudo da seção 7 até o motor sob demanda (deploy `62b55f8`, publicado em 2026-12-13; o Orbit puxa o branch `deploy` a cada ~5 min e reroda o `start.sh`). Inclui o modelo de código (`qwen3-coder-binary-30b-a3b`) e o carregamento sob demanda com despejo LRU no motor.
+
+**Diferenciais de 18–19/12 ainda NÃO estão no `deploy`** (todos no branch de trabalho, esperando um único aval do dono pra publicar o conjunto): (1) redesenho do console Binary XZ; (2) conector MCP (falar com a API pelo Claude); (3) agente contínuo (`/v1/agente` + console + Polímata, este último a fazer). O dono pediu "entrega tudo" dentro do Abliterated, então vão juntos; é mudança grande e visual, voltar atrás = reverter os commits.
 
 Esperando o dono:
 - **Kimi K3 obliterado** (via kimi-k3-in-c): precisa de servidor dedicado, cerca de US$ 700/mês + US$ 350 de instalação. Nada contratado.
@@ -274,6 +278,13 @@ A fazer:
 - Catálogo: Google Drive e BigQuery ainda não entraram.
 - Item #5: melhorar a IA mantém o mesmo pipeline, com versões dentro (hoje cada iteração aparece na lista).
 - Item #6: ferramenta da IA do tipo servidor MCP.
+- **Diferenciais pedidos pelo dono ("bater o abliteration.ai", tudo no Abliterated).** Já feito: conector MCP (falar com a API pelo Claude), agente contínuo. A fazer, em ordem:
+  - **Agente contínuo no Polímata também** (pedido explícito): expor a capacidade do `app/agent.py` no `binary_ai_os` (hoje o Polímata tem o próprio ciclo de construção; o pedido é um agente de tarefa genérico que roda até concluir).
+  - **Transparência / "sem logs de verdade"** — a versão honesta do "TEE" que o dono pediu. **NÃO** forjar selo de TEE/atestação de hardware (não temos). Página de transparência: build reproduzível, deploy assinado, link pro código auditável do caminho sem-logs. TEE real = hardware dedicado = decisão de custo do dono.
+  - **Hospedar o modelo do cliente na jurisdição escolhida** + recomendar jurisdições com mais privacidade; cotar instância paga no Run-on-Flux com **margem de 50%** e fluxo "pedir instância". Provisionar de verdade (gastar/alugar) = decisão do dono — só montar a cotação e o pedido.
+  - **White-label (item #5 do dono):** apresentar os modelos como se fossem nossos — já é assim nos nomes "Binary"; estender a instâncias dedicadas do cliente.
+  - **Carteira cripto por agente (receber):** endereço de recebimento que o agente pode exibir, se o cliente quiser. Gasto automático por agente = decisão do dono, não implementar sem aval.
+  - **Tools/MCP estilo "connectors do Claude":** não dá pra importar o catálogo de conectores do Claude; construir o nosso. (Já existe registro MCP por agente — ADR 0007.)
 - Item #7: servidor MCP de hardware (Raspberry Pi por GPIO, Arduino por serial).
 - Provas de mercado: conferir a primeira rodada real no servidor (tempo por pergunta no motor de CPU) e, se quiser GPQA, conectar o token do Hugging Face.
 - `tests/test_motor.py::test_dead_model_process_is_revived` falhou uma vez na suíte completa e passou sozinho (instável).
