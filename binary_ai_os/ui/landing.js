@@ -37,7 +37,7 @@ function landing() {
   const hero = section("bx-deep bx-section lp-hero",
     h("div", { class: "lp-hero__grid" },
       h("div", {},
-        h("span", { class: "bx-badge" }, "BINARY AI OS"),
+        h("span", { class: "bx-badge" }, "BINARY XZ · POLYMATH"),
         h("h1", { class: "bx-display bx-mt-5" }, "A IA que cria IAs."),
         h("p", { class: "bx-prose bx-mt-5 lp-lead" },
           "O sistema operacional de IA da Binary Tech Operations. Você descreve a IA que precisa e o Polímata, com um time de IA, cria, prova e publica uma IA 100% proprietária: pesos, dados e infraestrutura da Binary, sem depender de API de terceiros. Nada vai ao ar sem sua aprovação."),
@@ -67,7 +67,7 @@ function landing() {
 
   const gifs = section("bx-sage bx-section",
     h("span", { class: "bx-eyebrow" }, "Veja funcionando"),
-    h("h2", { class: "bx-h1 bx-mt-4" }, "Telas reais do Binary AI OS."),
+    h("h2", { class: "bx-h1 bx-mt-4" }, "Telas reais do Polímata."),
     h("div", { class: "lp-gifs bx-mt-6" },
       ...LANDING_GIFS.map(([f, t, d]) => h("figure", { class: "lp-gif" },
         h("img", { src: `/ui/media/${f}`, alt: t, loading: "lazy" }),

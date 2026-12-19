@@ -91,6 +91,7 @@ function toggleSheet(open) {
   s.setAttribute("aria-hidden", on ? "false" : "true");
 }
 function setStatus(on) {
+  document.body.dataset.auth = on ? "in" : "out";
   const dot = $("#conn"); if (dot) dot.className = "bx-dot" + (on ? " bx-dot--on" : "");
   const role = ROLE_PT[S.meRole] || (on ? "Conectado" : "Desconectado");
   const lbl = $("#pm-status-label"); if (lbl) lbl.textContent = role;
@@ -142,6 +143,7 @@ function buildShell() {
   document.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); toggleSheet(); }
   });
+  if (!document.body.dataset.auth) document.body.dataset.auth = "out";
 }
 
 // ------------------------------------------------------------------ estado / api

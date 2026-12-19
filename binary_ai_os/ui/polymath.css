@@ -37,6 +37,7 @@ body.bx {
   background: var(--bx-sage-100);
   font-weight: 400;
   padding-left: var(--pmx-rail, 80px);
+  overflow-x: clip;   /* a gaveta "Criar IA" fica fora da borda direita quando fechada: sem rolagem lateral */
 }
 body.bx { --pmx-rail: 80px; }
 
@@ -170,9 +171,12 @@ body.bx .bx-wrap { max-width: 1200px; padding: 0 32px; }
 @media (max-width: 880px) {
   body.bx { padding-left: 0; padding-bottom: 72px; }
   .pmx-rail { display: none; }
-  .pmx-head { padding: 0 16px; height: 62px; gap: 10px; }
-  .pmx-brand { font-size: 11px; letter-spacing: .1em; }
+  .pmx-head { padding: 0 14px; height: 62px; gap: 8px; }
+  .pmx-brand { font-size: 11px; letter-spacing: .08em; }
   .pmx-search span, .pmx-avatar__name { display: none; }
+  /* em 390px a pílula de status e o avatar não cabem: no celular o header é só marca + chave */
+  .pmx-avatar, .pmx-pill { display: none; }
+  body.bx #apikey, body.bx[data-auth="out"] #apikey { min-width: 0; width: 148px; }
   body.bx .bx-wrap { padding: 0 16px; }
   .pmx-stats { grid-template-columns: 1fr 1fr; }
   .pmx-cards2 { grid-template-columns: 1fr; }
@@ -194,5 +198,32 @@ body.bx .bx-wrap { max-width: 1200px; padding: 0 32px; }
 .pmx-sheet__item { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 8px;
   border: 1px solid var(--bx-line); border-radius: 14px; color: var(--bx-ink); font-size: 12px; cursor: pointer; background: transparent; }
 .pmx-sheet__item svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; color: var(--bx-mint); }
+
+/* ---------- visitante (deslogado): header enxuto ---------- */
+/* sem chave, "Buscar áreas" e "Criar IA" não levam a lugar nenhum: só a entrada de chave importa */
+body.bx[data-auth="out"] .pmx-search,
+body.bx[data-auth="out"] #open-idea { display: none; }
+body.bx[data-auth="out"] #apikey { min-width: 190px; }
+
+/* ---------- landing (deslogado): prints do console emoldurados ---------- */
+/* os GIFs são gravações do console (conteúdo claro); sem moldura viram blocos brancos no
+   fundo escuro. Aqui ganham uma "janela" esmeralda escura, lendo como screenshot de propósito. */
+body.bx .lp-hero { align-items: start; }
+body.bx .lp-shot { background: #02291e; border: 1px solid var(--bx-line); border-radius: 18px;
+  padding: 10px; box-shadow: 0 26px 64px rgba(0, 0, 0, .5); }
+body.bx .lp-gif { background: #02291e; border: 1px solid var(--bx-line); border-radius: 18px;
+  padding: 10px 10px 2px; box-shadow: 0 18px 46px rgba(0, 0, 0, .4); }
+body.bx .lp-shot img, body.bx .lp-gif img { border: 1px solid rgba(120, 246, 207, .16);
+  border-radius: 11px; box-shadow: 0 10px 28px rgba(0, 0, 0, .4); background: #fff; }
+body.bx .lp-gif figcaption { margin-top: 0; padding: 10px 6px 12px; }
+
+/* números e tiles da landing herdam o tema escuro (os fundos sage/cream viram transparentes) */
+body.bx .lp-numbers .bx-numbers__n { color: var(--bx-mint); }
+body.bx .bx-tile { border: 1px solid var(--bx-line); border-radius: 16px; background: var(--bx-sage-50); }
+body.bx .lp-tile--plain { background: transparent; border: 0; }
+
+@media (max-width: 880px) {
+  body.bx .lp-shot, body.bx .lp-gif { padding: 7px; border-radius: 14px; }
+}
 
 @media (prefers-reduced-motion: reduce) { .pmx-ico, .pmx-search, .pmx-icobtn { transition: none; } }
