@@ -40,6 +40,7 @@ const ICONS = {
   bolt: ["M13 2L4.5 13.5H11l-1 8.5L19.5 10H13z"],
   globe: [["circle", { cx: 12, cy: 12, r: 9 }], "M3 12h18", "M12 3c2.5 2.5 3.8 5.7 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.7-3.8-9s1.3-6.5 3.8-9z"],
   coin: [["circle", { cx: 12, cy: 12, r: 9 }], "M9.5 9.5a2.5 2.5 0 0 1 2.5-1.5c1.4 0 2.5.9 2.5 2s-1 1.8-2.5 2-2.5 1-2.5 2 1.1 2 2.5 2a2.5 2.5 0 0 0 2.5-1.5", "M12 6.5v11"],
+  plug: ["M9 8V3", "M15 8V3", "M7 8h10v3a5 5 0 0 1-10 0z", "M12 16v5"],
   dots: [["circle", { cx: 5, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }], ["circle", { cx: 12, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }], ["circle", { cx: 19, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }]],
 };
 function icon(name) {
@@ -270,6 +271,7 @@ const ROUTES = {
   "console/creditos": { area: "console", nav: "console/creditos", page: pageCredits },
   "console/mcp": { area: "console", nav: "console/mcp", page: pageMcp },
   "console/agente": { area: "console", nav: "console/agente", page: pageAgent },
+  "console/conectores": { area: "console", nav: "console/conectores", page: pageConnectors },
   admin: { area: "admin", nav: "admin", page: adminHome },
   "admin/contas": { area: "admin", nav: "admin/contas", page: adminAccounts },
   "admin/creditos": { area: "admin", nav: "admin/creditos", page: adminTopups },
@@ -282,7 +284,7 @@ const ROUTES = {
 const NAV = {
   public: [["", "Início"], ["precos", "Modelos e preços"], ["cyber", "Cyber"], ["hospedagem", "Hospedagem"], ["comunidade", "Comunidade"], ["comparativo", "Comparativo"], ["docs", "Documentação"]],
   console: [["console", "Visão geral"], ["console/chaves", "Chaves"], ["console/uso", "Uso"], ["console/politicas", "Políticas"],
-    ["console/playground", "Playground"], ["console/agente", "Agente contínuo"], ["console/prompts", "Prompts e RAG"], ["console/ias", "Minhas IAs"], ["console/hospedagem", "Hospedagem"], ["console/carteira", "Carteira"], ["console/creditos", "Créditos"], ["console/mcp", "Conectar no Claude"], ["docs", "Documentação"]],
+    ["console/playground", "Playground"], ["console/agente", "Agente contínuo"], ["console/conectores", "Conectores"], ["console/prompts", "Prompts e RAG"], ["console/ias", "Minhas IAs"], ["console/hospedagem", "Hospedagem"], ["console/carteira", "Carteira"], ["console/creditos", "Créditos"], ["console/mcp", "Conectar no Claude"], ["docs", "Documentação"]],
   admin: [["admin", "Visão geral"], ["admin/contas", "Contas"], ["admin/pagamentos", "Pagamentos"], ["admin/creditos", "Recargas"], ["admin/chaves", "Chaves diretas"],
     ["admin/politicas", "Políticas globais"], ["admin/modelos", "Modelos"], ["admin/hospedagem", "Hospedagem"], ["admin/comunidade", "Comunidade"], ["admin/uso", "Uso"]],
 };
@@ -323,7 +325,7 @@ async function render() {
 
 // ---------------------------------------------------------- shell do console
 const AREA_ICON = { console: "grid", "console/chaves": "key", "console/uso": "bars", "console/politicas": "shield",
-  "console/playground": "play", "console/agente": "bolt", "console/prompts": "database", "console/ias": "sparkle", "console/hospedagem": "globe", "console/carteira": "coin", "console/creditos": "wallet", "console/mcp": "link", docs: "book" };
+  "console/playground": "play", "console/agente": "bolt", "console/conectores": "plug", "console/prompts": "database", "console/ias": "sparkle", "console/hospedagem": "globe", "console/carteira": "coin", "console/creditos": "wallet", "console/mcp": "link", docs: "book" };
 const TABBAR = [["console", "Início", "grid"], ["console/playground", "Playground", "play"], ["console/uso", "Uso", "bars"], ["console/creditos", "Créditos", "wallet"]];
 const TAB_AREAS = TABBAR.map(([p]) => p);
 const initials = (me) => (me && me.email ? (me.email.replace(/@.*/, "").replace(/[^a-zA-Z]/g, "").slice(0, 2) || "bx") : "bx").toUpperCase();
@@ -735,6 +737,50 @@ async function pageWallet() {
   return wrap(
     pagehead("Carteira", "Endereços de recebimento",
       "Guarde os seus endereços cripto de recebimento — por exemplo, para o seu agente mostrar onde receber. Só recebimento: a Binary não custodia nem movimenta fundos; o endereço é seu."),
+    h("div", { class: "st-split" }, h("div", { class: "st-card st-form" }, form), listBox),
+    h("p", { class: "bx-small bx-muted bx-mt-4" }, meta.note));
+}
+
+async function pageConnectors() {
+  const [meta, conns] = await Promise.all([get("/public/connectors"), get("/account/connectors")]);
+  const name = input({ placeholder: "Nome. Ex.: Meu servidor de ferramentas", maxlength: 80 });
+  const url = input({ placeholder: "https://servidor-mcp.exemplo.com/mcp", maxlength: 400 });
+  const token = input({ placeholder: "Token (opcional)", maxlength: 4000, autocomplete: "off" });
+  const go = h("button", { class: "bx-btn", type: "submit" }, "Conectar");
+  const listBox = h("div", { class: "bx-stack-v" });
+  const toolTag = (t) => h("span", { class: "bx-tag", title: t.description || "" }, t.name);
+  const card = (co) => {
+    const box = h("div", { class: "st-card bx-stack-v" });
+    const redraw = async () => drawList(await get("/account/connectors"));
+    box.append(
+      h("div", { class: "bx-hstack" }, tag(co.name, co.enabled ? "ok" : "deep"),
+        co.has_token ? h("span", { class: "bx-small bx-muted" }, "com token") : null,
+        h("span", { class: "bx-small bx-muted" }, `${co.tool_count} ferramenta(s)`)),
+      h("div", { class: "st-secret" }, co.url),
+      co.tools.length ? h("div", { class: "bx-hstack bx-wrap" }, co.tools.map(toolTag)) : h("p", { class: "bx-small bx-muted" }, "Sem ferramentas listadas — tente atualizar."),
+      h("div", { class: "bx-hstack" },
+        btn("Atualizar ferramentas", async () => { await api(`/account/connectors/${co.id}/refresh`, { method: "POST" }); toast("Ferramentas atualizadas."); redraw(); }, "bx-btn--sm bx-btn--plain"),
+        btn(co.enabled ? "Desligar" : "Ligar", async () => { await api(`/account/connectors/${co.id}/enabled`, { method: "POST", body: { enabled: !co.enabled } }); redraw(); }, "bx-btn--sm bx-btn--ghost"),
+        btn("Remover", async () => { await api(`/account/connectors/${co.id}`, { method: "DELETE" }); toast("Removido."); redraw(); }, "bx-btn--sm bx-btn--danger")));
+    return box;
+  };
+  const drawList = (rows) => listBox.replaceChildren(rows.length
+    ? h("div", { class: "bx-stack-v" }, rows.map(card))
+    : h("p", { class: "bx-small bx-muted" }, "Nenhum conector ainda. Ligue um servidor MCP acima."));
+  drawList(conns);
+  const form = h("form", { class: "st-form" }, field("Nome", name), field("URL do servidor MCP", url), field("Token", token), h("div", {}, go));
+  form.addEventListener("submit", busy(go, async () => {
+    if (!name.value.trim() || !url.value.trim()) { toast("Dê um nome e a URL do servidor MCP.", true); return; }
+    const { data } = await api("/account/connectors", { method: "POST",
+      body: { name: name.value.trim(), url: url.value.trim(), token: token.value.trim() || null, slug: "remote" } });
+    name.value = ""; url.value = ""; token.value = "";
+    toast(`Conectado: ${data.tools.length} ferramenta(s).`);
+    drawList(await get("/account/connectors"));
+  }));
+  return wrap(
+    pagehead("Ferramentas", "Conectores",
+      "Ligue qualquer servidor MCP (o mesmo padrão aberto dos conectores do Claude) e o seu agente contínuo passa a enxergar e usar as ferramentas dele. Nada da conversa é salvo; o token fica guardado e nunca é devolvido.",
+      [h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/console/agente" }, "Ir para o agente")]),
     h("div", { class: "st-split" }, h("div", { class: "st-card st-form" }, form), listBox),
     h("p", { class: "bx-small bx-muted bx-mt-4" }, meta.note));
 }
@@ -1441,8 +1487,12 @@ async function pageAgent() {
   const stepCard = (ev) => h("div", { class: "st-card bx-stack-v" },
     h("div", { class: "bx-hstack" }, tag(`Passo ${ev.passo}`, ev.concluido ? "ok" : "deep"),
       ev.custo_usd ? h("span", { class: "bx-small bx-muted" }, usdTiny(ev.custo_usd)) : null,
+      ev.chamada ? h("span", { class: "bx-small bx-muted" }, `chamou ${ev.chamada.ferramenta}`) : null,
       ev.concluido ? h("span", { class: "bx-small" }, "concluído") : null),
     h("div", { class: "st-msg st-msg--assistant" }, ev.texto || ""));
+  const toolCard = (ev) => h("div", { class: "st-card bx-stack-v" },
+    h("div", { class: "bx-hstack" }, tag("Ferramenta", "wait"), h("span", { class: "bx-small" }, ev.ferramenta)),
+    h("div", { class: "st-msg st-msg--note" }, ev.resultado || ""));
   const run = h("button", { class: "bx-btn", type: "submit" }, "Rodar agente");
   const form = h("form", { class: "st-form" }, field("Objetivo", objetivo), h("div", { class: "bx-hstack" }, run, meta));
   form.addEventListener("submit", busy(run, async () => {
@@ -1476,6 +1526,7 @@ async function pageAgent() {
         const ev = JSON.parse(payload);
         if (ev.erro) { erro = true; log.append(h("div", { class: "st-msg st-msg--note" }, ERR[ev.erro.code] || ev.erro.message || "Falha no agente.")); continue; }
         if (ev.fim) { fim = ev; continue; }
+        if (ev.ferramenta) { log.append(toolCard(ev)); log.scrollTop = log.scrollHeight; continue; }
         if (ev.passo) { passos = ev.passo; concluido = !!ev.concluido; log.append(stepCard(ev)); log.scrollTop = log.scrollHeight; }
       }
     }
@@ -1493,7 +1544,8 @@ async function pageAgent() {
       h("div", { class: "bx-stack-v" }, log, form),
       h("div", { class: "st-card st-form" }, field("Chave", key), field("Modelo", model),
         field("Máximo de passos", steps), field("Máximo de tokens por passo", maxTok),
-        h("p", { class: "bx-small bx-muted" }, "Cada passo é uma chamada ao modelo e desconta do saldo, como a API. O agente para sozinho ao concluir ou ao atingir o limite."))));
+        h("p", { class: "bx-small bx-muted" }, "Cada passo é uma chamada ao modelo e desconta do saldo, como a API. O agente para sozinho ao concluir ou ao atingir o limite."),
+        h("p", { class: "bx-small bx-muted" }, "O agente usa as ferramentas dos seus ", h("a", { class: "bx-link", href: "#/console/conectores" }, "conectores"), " ligados."))));
 }
 
 // ================================================================== painel do operador

@@ -118,6 +118,7 @@ class AgentRequest(BaseModel):
     max_passos: int = Field(default=6, ge=1, le=20)
     max_tokens: int | None = Field(default=None, ge=1, le=131_072)
     key_id: str | None = None  # só no console: a chave que paga o agente
+    usar_conectores: bool = True  # o agente usa as ferramentas dos conectores ligados da conta
 
 
 class NewKey(BaseModel):
@@ -762,7 +763,15 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
 
     def _agente_response(key: dict, req: AgentRequest):
         from . import agent as agent_mod
+        from . import connectors as conn_mod
         modelo = _agent_model(key, req.model)
+
+        tools, call_tool = ([], None)
+        if req.usar_conectores and key.get("owner"):
+            try:
+                tools, call_tool = conn_mod.account_toolset(store, key["owner"])
+            except Exception:  # noqa: BLE001 — conector quebrado não pode derrubar o agente
+                tools, call_tool = ([], None)
 
         def chat_step(msgs: list[dict]):
             creq = ChatRequest(model=modelo, messages=msgs, max_tokens=req.max_tokens or 1024)
@@ -777,7 +786,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 if modelo is None:
                     q.put(("ev", {"erro": {"code": "model_unavailable", "message": "Nenhum modelo disponível para esta chave."}}))
                 else:
-                    for ev in agent_mod.run_agent(chat_step, req.objetivo, req.max_passos):
+                    for ev in agent_mod.run_agent(chat_step, req.objetivo, req.max_passos,
+                                                  tools=tools or None, call_tool=call_tool):
                         total += ev.get("custo_usd") or 0.0
                         q.put(("ev", ev))
                     q.put(("ev", {"fim": True, "custo_total_usd": round(total, 6)}))
@@ -1034,6 +1044,9 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     hosting.mount(app, store=store, require_admin=require_admin, current_user=acc["current_user"], csrf=acc["csrf"])
     from . import wallets
     wallets.mount(app, store=store, current_user=acc["current_user"], csrf=acc["csrf"])
+    from . import connectors
+    connectors.mount(app, store=store, current_user=acc["current_user"], csrf=acc["csrf"],
+                     allow_local=env.get("ABLIT_CONNECTORS_ALLOW_LOCAL") == "1")
     purge_logs()
     return app
 
