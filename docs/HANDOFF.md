@@ -217,6 +217,8 @@ As outras ficam com o dono ou no volume do servidor.
 
 | 2026-12-19 | Hospedagem na jurisdição escolhida (cotação 50%, sem provisionar) | o dono pediu hospedar o modelo do cliente na jurisdição à escolha, recomendar jurisdições privadas, cotar instância no Run-on-Flux com **margem de 50%** e white-label. Módulo `app/hosting.py`: jurisdições com nota honesta (fatos citáveis tipo 14 Eyes, com aviso de "não é aconselhamento jurídico" e de que o Flux é descentralizado — país do nó não é garantido), planos de CPU e cotação pela **mesma fórmula pública do Flux** do OS (replicada pra não acoplar) × 1,5. `GET /public/hosting` (jurisdições+planos+cotação), `POST/GET /account/hosting/requests` (pedido do cliente, sessão), `GET /admin/hosting/requests` + `/decide` (operador). **Não provisiona e não gasta nada**: o pedido fica `pending` até o operador agir — subir instância e gastar é decisão do dono. Telas: pública `#/hospedagem`, console `#/console/hospedagem` (pedir + acompanhar) e operador `#/admin/hospedagem`. 3 testes novos em `tests/test_accounts.py`. Suíte 102 verde. **No branch de trabalho; aguardando o dono pra publicar.** |
 
+| 2026-12-19 | Carteira cripto por agente (só receber) | o dono pediu "carteiras cripto para os agentes, se ele quiser adicionar". Módulo `app/wallets.py`: endereços **só de recebimento** que a conta cadastra e o agente pode exibir, com validação de formato por moeda (BTC bech32/legacy, Monero, Ethereum/ERC-20). `GET /public/wallet-coins`, `GET/POST /account/wallets`, `DELETE /account/wallets/{id}` (sessão + CSRF). **Sem custódia e sem gasto**: a plataforma nunca guarda chave privada nem move fundo — gasto automático por agente continua decisão do dono. Endereço público não é segredo (vai pro banco em claro, não é hash). Tela **Console → Carteira** (`#/console/carteira`, ícone moeda). 2 testes novos em `tests/test_accounts.py`. Suíte 104 verde. **No branch de trabalho; aguardando o dono pra publicar.** |
+
 A lista completa está em `git log --reverse --oneline`.
 
 ### Decisões que não são óbvias
@@ -269,7 +271,7 @@ A lista completa está em `git log --reverse --oneline`.
 
 No ar: tudo da seção 7 até o motor sob demanda (deploy `62b55f8`, publicado em 2026-12-13; o Orbit puxa o branch `deploy` a cada ~5 min e reroda o `start.sh`). Inclui o modelo de código (`qwen3-coder-binary-30b-a3b`) e o carregamento sob demanda com despejo LRU no motor.
 
-**Diferenciais de 18–19/12 ainda NÃO estão no `deploy`** (todos no branch de trabalho, esperando um único aval do dono pra publicar o conjunto): (1) redesenho do console Binary XZ; (2) conector MCP (falar com a API pelo Claude); (3) agente contínuo no Abliterated (`/v1/agente` + console) e **também no Polímata** (`/os/agente` + aba Agente); (4) página de transparência honesta (`#/transparencia`); (5) hospedagem na jurisdição escolhida (`#/hospedagem`, cotação 50%, pedir instância). O dono pediu "entrega tudo" dentro do Abliterated, então vão juntos; é mudança grande e visual, voltar atrás = reverter os commits.
+**Diferenciais de 18–19/12 ainda NÃO estão no `deploy`** (todos no branch de trabalho, esperando um único aval do dono pra publicar o conjunto): (1) redesenho do console Binary XZ; (2) conector MCP (falar com a API pelo Claude); (3) agente contínuo no Abliterated (`/v1/agente` + console) e **também no Polímata** (`/os/agente` + aba Agente); (4) página de transparência honesta (`#/transparencia`); (5) hospedagem na jurisdição escolhida (`#/hospedagem`, cotação 50%, pedir instância); (6) carteira cripto por agente, só receber (`#/console/carteira`). O dono pediu "entrega tudo" dentro do Abliterated, então vão juntos; é mudança grande e visual, voltar atrás = reverter os commits.
 
 Esperando o dono:
 - **Kimi K3 obliterado** (via kimi-k3-in-c): precisa de servidor dedicado, cerca de US$ 700/mês + US$ 350 de instalação. Nada contratado.
@@ -284,10 +286,9 @@ A fazer:
 - Catálogo: Google Drive e BigQuery ainda não entraram.
 - Item #5: melhorar a IA mantém o mesmo pipeline, com versões dentro (hoje cada iteração aparece na lista).
 - Item #6: ferramenta da IA do tipo servidor MCP.
-- **Diferenciais pedidos pelo dono ("bater o abliteration.ai", tudo no Abliterated).** Já feito: conector MCP (falar com a API pelo Claude); agente contínuo no Abliterated **e** no Polímata; página de transparência honesta (sem-logs + "sobre TEE"); hospedagem na jurisdição escolhida com cotação de 50% de margem e fluxo "pedir instância". A fazer, em ordem:
-  - **White-label (item #5 do dono):** apresentar os modelos como se fossem nossos — já é assim nos nomes "Binary"; estender a instâncias dedicadas do cliente.
-  - **Carteira cripto por agente (receber):** endereço de recebimento que o agente pode exibir, se o cliente quiser. Gasto automático por agente = decisão do dono, não implementar sem aval.
-  - **Tools/MCP estilo "connectors do Claude":** não dá pra importar o catálogo de conectores do Claude; construir o nosso. (Já existe registro MCP por agente — ADR 0007.)
+- **Diferenciais pedidos pelo dono ("bater o abliteration.ai", tudo no Abliterated).** Já feito: conector MCP (falar com a API pelo Claude); agente contínuo no Abliterated **e** no Polímata; página de transparência honesta (sem-logs + "sobre TEE"); hospedagem na jurisdição escolhida com cotação de 50% de margem e fluxo "pedir instância"; carteira cripto por agente (só receber, sem custódia nem gasto). A fazer, em ordem:
+  - **White-label (item #5 do dono):** apresentar os modelos como se fossem nossos — já é assim nos nomes "Binary" e a página de hospedagem diz "a marca é a sua"; falta só estender a instâncias dedicadas do cliente quando houver provisionamento. Praticamente coberto.
+  - **Tools/MCP estilo "connectors do Claude":** não dá pra importar o catálogo de conectores do Claude; construir o nosso. (Já existe registro MCP por agente — ADR 0007.) Escopo ambíguo — confirmar com o dono antes de construir sistema especulativo.
 - Item #7: servidor MCP de hardware (Raspberry Pi por GPIO, Arduino por serial).
 - Provas de mercado: conferir a primeira rodada real no servidor (tempo por pergunta no motor de CPU) e, se quiser GPQA, conectar o token do Hugging Face.
 - `tests/test_motor.py::test_dead_model_process_is_revived` falhou uma vez na suíte completa e passou sozinho (instável).

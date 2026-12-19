@@ -1032,6 +1032,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                   csrf=acc["csrf"])
     from . import hosting
     hosting.mount(app, store=store, require_admin=require_admin, current_user=acc["current_user"], csrf=acc["csrf"])
+    from . import wallets
+    wallets.mount(app, store=store, current_user=acc["current_user"], csrf=acc["csrf"])
     purge_logs()
     return app
 

@@ -39,6 +39,7 @@ const ICONS = {
   undo: ["M4 10a7 7 0 1 1-1 4", "M4 5v5h5"],
   bolt: ["M13 2L4.5 13.5H11l-1 8.5L19.5 10H13z"],
   globe: [["circle", { cx: 12, cy: 12, r: 9 }], "M3 12h18", "M12 3c2.5 2.5 3.8 5.7 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.7-3.8-9s1.3-6.5 3.8-9z"],
+  coin: [["circle", { cx: 12, cy: 12, r: 9 }], "M9.5 9.5a2.5 2.5 0 0 1 2.5-1.5c1.4 0 2.5.9 2.5 2s-1 1.8-2.5 2-2.5 1-2.5 2 1.1 2 2.5 2a2.5 2.5 0 0 0 2.5-1.5", "M12 6.5v11"],
   dots: [["circle", { cx: 5, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }], ["circle", { cx: 12, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }], ["circle", { cx: 19, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }]],
 };
 function icon(name) {
@@ -247,6 +248,7 @@ const ROUTES = {
   cyber: { area: "public", nav: "cyber", page: pageCyber },
   hospedagem: { area: "public", nav: "hospedagem", page: pageHosting },
   "console/hospedagem": { area: "console", nav: "console/hospedagem", page: pageHostingConsole },
+  "console/carteira": { area: "console", nav: "console/carteira", page: pageWallet },
   "admin/hospedagem": { area: "admin", nav: "admin/hospedagem", page: adminHosting },
   comparativo: { area: "public", nav: "comparativo", page: pageCompare },
   comunidade: { area: "public", nav: "comunidade", page: pageCommunity },
@@ -280,7 +282,7 @@ const ROUTES = {
 const NAV = {
   public: [["", "Início"], ["precos", "Modelos e preços"], ["cyber", "Cyber"], ["hospedagem", "Hospedagem"], ["comunidade", "Comunidade"], ["comparativo", "Comparativo"], ["docs", "Documentação"]],
   console: [["console", "Visão geral"], ["console/chaves", "Chaves"], ["console/uso", "Uso"], ["console/politicas", "Políticas"],
-    ["console/playground", "Playground"], ["console/agente", "Agente contínuo"], ["console/prompts", "Prompts e RAG"], ["console/ias", "Minhas IAs"], ["console/hospedagem", "Hospedagem"], ["console/creditos", "Créditos"], ["console/mcp", "Conectar no Claude"], ["docs", "Documentação"]],
+    ["console/playground", "Playground"], ["console/agente", "Agente contínuo"], ["console/prompts", "Prompts e RAG"], ["console/ias", "Minhas IAs"], ["console/hospedagem", "Hospedagem"], ["console/carteira", "Carteira"], ["console/creditos", "Créditos"], ["console/mcp", "Conectar no Claude"], ["docs", "Documentação"]],
   admin: [["admin", "Visão geral"], ["admin/contas", "Contas"], ["admin/pagamentos", "Pagamentos"], ["admin/creditos", "Recargas"], ["admin/chaves", "Chaves diretas"],
     ["admin/politicas", "Políticas globais"], ["admin/modelos", "Modelos"], ["admin/hospedagem", "Hospedagem"], ["admin/comunidade", "Comunidade"], ["admin/uso", "Uso"]],
 };
@@ -321,7 +323,7 @@ async function render() {
 
 // ---------------------------------------------------------- shell do console
 const AREA_ICON = { console: "grid", "console/chaves": "key", "console/uso": "bars", "console/politicas": "shield",
-  "console/playground": "play", "console/agente": "bolt", "console/prompts": "database", "console/ias": "sparkle", "console/hospedagem": "globe", "console/creditos": "wallet", "console/mcp": "link", docs: "book" };
+  "console/playground": "play", "console/agente": "bolt", "console/prompts": "database", "console/ias": "sparkle", "console/hospedagem": "globe", "console/carteira": "coin", "console/creditos": "wallet", "console/mcp": "link", docs: "book" };
 const TABBAR = [["console", "Início", "grid"], ["console/playground", "Playground", "play"], ["console/uso", "Uso", "bars"], ["console/creditos", "Créditos", "wallet"]];
 const TAB_AREAS = TABBAR.map(([p]) => p);
 const initials = (me) => (me && me.email ? (me.email.replace(/@.*/, "").replace(/[^a-zA-Z]/g, "").slice(0, 2) || "bx") : "bx").toUpperCase();
@@ -704,6 +706,37 @@ async function pageHostingConsole() {
     h("div", { class: "st-split" }, h("div", { class: "st-card st-form" }, form), planBox),
     h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Seus pedidos"), listBox),
     h("p", { class: "bx-small bx-muted bx-mt-4" }, `${d.geo_note} ${d.disclaimer}`));
+}
+
+async function pageWallet() {
+  const [meta, wallets] = await Promise.all([get("/public/wallet-coins"), get("/account/wallets")]);
+  const coin = select(meta.coins.map((c) => [c.code, c.name]));
+  const addr = input({ placeholder: "Endereço de recebimento", maxlength: 120 });
+  const label = input({ placeholder: "Rótulo (opcional). Ex.: carteira do agente", maxlength: 80 });
+  const go = h("button", { class: "bx-btn", type: "submit" }, "Adicionar");
+  const listBox = h("div", { class: "bx-stack-v" });
+  const copy = (v) => btn("Copiar", async () => { await navigator.clipboard.writeText(v); toast("Copiado."); }, "bx-btn--plain bx-btn--sm");
+  const drawList = (rows) => listBox.replaceChildren(rows.length
+    ? h("div", { class: "bx-stack-v" }, rows.map((w) => h("div", { class: "st-card bx-stack-v" },
+        h("div", { class: "bx-hstack" }, tag(w.coin, "deep"), w.label ? h("span", { class: "bx-small" }, w.label) : null),
+        h("div", { class: "st-secret" }, w.address),
+        h("div", { class: "bx-hstack" }, copy(w.address),
+          btn("Remover", async () => { await api(`/account/wallets/${w.id}`, { method: "DELETE" }); toast("Removido."); drawList(await get("/account/wallets")); }, "bx-btn--sm bx-btn--danger")))))
+    : h("p", { class: "bx-small bx-muted" }, "Nenhum endereço ainda."));
+  drawList(wallets);
+  const form = h("form", { class: "st-form" }, field("Moeda", coin), field("Endereço", addr), field("Rótulo", label), h("div", {}, go));
+  form.addEventListener("submit", busy(go, async () => {
+    if (!addr.value.trim()) { toast("Cole o endereço de recebimento.", true); return; }
+    await api("/account/wallets", { method: "POST", body: { coin: coin.value, address: addr.value.trim(), label: label.value.trim() || null } });
+    addr.value = ""; label.value = "";
+    toast("Endereço adicionado.");
+    drawList(await get("/account/wallets"));
+  }));
+  return wrap(
+    pagehead("Carteira", "Endereços de recebimento",
+      "Guarde os seus endereços cripto de recebimento — por exemplo, para o seu agente mostrar onde receber. Só recebimento: a Binary não custodia nem movimenta fundos; o endereço é seu."),
+    h("div", { class: "st-split" }, h("div", { class: "st-card st-form" }, form), listBox),
+    h("p", { class: "bx-small bx-muted bx-mt-4" }, meta.note));
 }
 
 async function pageTerms() {

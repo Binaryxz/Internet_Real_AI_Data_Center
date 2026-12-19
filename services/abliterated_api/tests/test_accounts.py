@@ -180,6 +180,30 @@ def test_playground_runs_with_own_key_only(c, up):
     assert c.post("/account/playground", json=body, headers=CSRF).status_code == 404
 
 
+def test_wallet_receive_addresses(c):
+    assert {x["code"] for x in c.get("/public/wallet-coins").json()["coins"]} == {"BTC", "XMR", "ETH"}
+    signup(c)
+    eth = "0x" + "a" * 40
+    r = c.post("/account/wallets", json={"coin": "ETH", "address": eth, "label": "carteira do agente"}, headers=CSRF)
+    assert r.status_code == 201, r.text
+    wid = r.json()["id"]
+    mine = c.get("/account/wallets").json()
+    assert len(mine) == 1 and mine[0]["address"] == eth and mine[0]["coin_name"] == "Ethereum"
+    # formatos inválidos
+    assert c.post("/account/wallets", json={"coin": "ETH", "address": "0x123"}, headers=CSRF).status_code == 422
+    assert c.post("/account/wallets", json={"coin": "DOGE", "address": eth}, headers=CSRF).status_code == 422
+    # BTC e XMR válidos
+    assert c.post("/account/wallets", json={"coin": "BTC", "address": "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"}, headers=CSRF).status_code == 201
+    assert c.post("/account/wallets", json={"coin": "XMR", "address": "4" + "A" * 94}, headers=CSRF).status_code == 201
+    # remover
+    assert c.request("DELETE", f"/account/wallets/{wid}", headers=CSRF).json()["deleted"] is True
+    assert all(w["id"] != wid for w in c.get("/account/wallets").json())
+
+
+def test_wallet_requires_session(c):
+    assert c.post("/account/wallets", json={"coin": "ETH", "address": "0x" + "a" * 40}, headers=CSRF).status_code == 401
+
+
 def test_public_hosting_quote_has_margin(c):
     t = c.get("/public/hosting").json()
     assert t["margin_pct"] == 50 and t["jurisdictions"] and t["plans"]
