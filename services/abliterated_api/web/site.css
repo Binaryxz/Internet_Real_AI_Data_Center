@@ -50,8 +50,10 @@
 .st-features p { font-size: 13px; line-height: 1.55; margin: 0; color: var(--bx-on-deep-soft); }
 .bx-prose--wide { max-width: 760px; }
 .bx-prose h3 { color: var(--bx-ink); margin: var(--bx-s5) 0 var(--bx-s2); }
+.st-grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--bx-s5); align-items: start; }
 @media (max-width: 900px) {
   .st-split, .st-side, .st-features { grid-template-columns: 1fr; }
+  .st-grid3 { grid-template-columns: 1fr; }
   .st-kpis { grid-template-columns: 1fr 1fr; }
   .st-side nav { position: static; flex-direction: row; flex-wrap: wrap; }
   .st-foot { padding: 20px var(--bx-s5); }

@@ -1030,6 +1030,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     from . import presets
     presets.mount(app, ws, require_key=require_key, owner_of=owner_of, current_user=acc["current_user"],
                   csrf=acc["csrf"])
+    from . import hosting
+    hosting.mount(app, store=store, require_admin=require_admin, current_user=acc["current_user"], csrf=acc["csrf"])
     purge_logs()
     return app
 

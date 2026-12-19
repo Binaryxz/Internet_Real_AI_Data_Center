@@ -215,6 +215,8 @@ As outras ficam com o dono ou no volume do servidor.
 
 | 2026-12-19 | Transparência honesta (a versão do "TEE") | o dono pediu "um TEE provando que não guardamos logs". Não forjamos selo de hardware que não temos: a garantia é o código público + o mínimo guardado por desenho. Endpoint `GET /public/transparency` (em `accounts.py`) devolve fatos verificáveis (sem log por pedido, histórico opt-in, conta sem identificação), o aviso explícito "sem TEE/atestação de hardware", o que a rede ainda vê (a conexão; conteúdo é HTTPS; sugere VPN/Tor) e links para os arquivos exatos no repo público (`ABLIT_REPO_URL`, e `ABLIT_COMMIT` quando o deploy injeta — nunca inventado). Página pública **Transparência** (`#/transparencia`), botão na seção "Sem logs" da home e link no rodapé. 2 testes novos em `tests/test_accounts.py`. **No branch de trabalho; aguardando o dono pra publicar.** |
 
+| 2026-12-19 | Hospedagem na jurisdição escolhida (cotação 50%, sem provisionar) | o dono pediu hospedar o modelo do cliente na jurisdição à escolha, recomendar jurisdições privadas, cotar instância no Run-on-Flux com **margem de 50%** e white-label. Módulo `app/hosting.py`: jurisdições com nota honesta (fatos citáveis tipo 14 Eyes, com aviso de "não é aconselhamento jurídico" e de que o Flux é descentralizado — país do nó não é garantido), planos de CPU e cotação pela **mesma fórmula pública do Flux** do OS (replicada pra não acoplar) × 1,5. `GET /public/hosting` (jurisdições+planos+cotação), `POST/GET /account/hosting/requests` (pedido do cliente, sessão), `GET /admin/hosting/requests` + `/decide` (operador). **Não provisiona e não gasta nada**: o pedido fica `pending` até o operador agir — subir instância e gastar é decisão do dono. Telas: pública `#/hospedagem`, console `#/console/hospedagem` (pedir + acompanhar) e operador `#/admin/hospedagem`. 3 testes novos em `tests/test_accounts.py`. Suíte 102 verde. **No branch de trabalho; aguardando o dono pra publicar.** |
+
 A lista completa está em `git log --reverse --oneline`.
 
 ### Decisões que não são óbvias
@@ -267,7 +269,7 @@ A lista completa está em `git log --reverse --oneline`.
 
 No ar: tudo da seção 7 até o motor sob demanda (deploy `62b55f8`, publicado em 2026-12-13; o Orbit puxa o branch `deploy` a cada ~5 min e reroda o `start.sh`). Inclui o modelo de código (`qwen3-coder-binary-30b-a3b`) e o carregamento sob demanda com despejo LRU no motor.
 
-**Diferenciais de 18–19/12 ainda NÃO estão no `deploy`** (todos no branch de trabalho, esperando um único aval do dono pra publicar o conjunto): (1) redesenho do console Binary XZ; (2) conector MCP (falar com a API pelo Claude); (3) agente contínuo no Abliterated (`/v1/agente` + console) e **também no Polímata** (`/os/agente` + aba Agente); (4) página de transparência honesta (`#/transparencia`). O dono pediu "entrega tudo" dentro do Abliterated, então vão juntos; é mudança grande e visual, voltar atrás = reverter os commits.
+**Diferenciais de 18–19/12 ainda NÃO estão no `deploy`** (todos no branch de trabalho, esperando um único aval do dono pra publicar o conjunto): (1) redesenho do console Binary XZ; (2) conector MCP (falar com a API pelo Claude); (3) agente contínuo no Abliterated (`/v1/agente` + console) e **também no Polímata** (`/os/agente` + aba Agente); (4) página de transparência honesta (`#/transparencia`); (5) hospedagem na jurisdição escolhida (`#/hospedagem`, cotação 50%, pedir instância). O dono pediu "entrega tudo" dentro do Abliterated, então vão juntos; é mudança grande e visual, voltar atrás = reverter os commits.
 
 Esperando o dono:
 - **Kimi K3 obliterado** (via kimi-k3-in-c): precisa de servidor dedicado, cerca de US$ 700/mês + US$ 350 de instalação. Nada contratado.
@@ -282,8 +284,7 @@ A fazer:
 - Catálogo: Google Drive e BigQuery ainda não entraram.
 - Item #5: melhorar a IA mantém o mesmo pipeline, com versões dentro (hoje cada iteração aparece na lista).
 - Item #6: ferramenta da IA do tipo servidor MCP.
-- **Diferenciais pedidos pelo dono ("bater o abliteration.ai", tudo no Abliterated).** Já feito: conector MCP (falar com a API pelo Claude); agente contínuo no Abliterated **e** no Polímata; página de transparência honesta (sem-logs + "sobre TEE"). A fazer, em ordem:
-  - **Hospedar o modelo do cliente na jurisdição escolhida** + recomendar jurisdições com mais privacidade; cotar instância paga no Run-on-Flux com **margem de 50%** e fluxo "pedir instância". Provisionar de verdade (gastar/alugar) = decisão do dono — só montar a cotação e o pedido.
+- **Diferenciais pedidos pelo dono ("bater o abliteration.ai", tudo no Abliterated).** Já feito: conector MCP (falar com a API pelo Claude); agente contínuo no Abliterated **e** no Polímata; página de transparência honesta (sem-logs + "sobre TEE"); hospedagem na jurisdição escolhida com cotação de 50% de margem e fluxo "pedir instância". A fazer, em ordem:
   - **White-label (item #5 do dono):** apresentar os modelos como se fossem nossos — já é assim nos nomes "Binary"; estender a instâncias dedicadas do cliente.
   - **Carteira cripto por agente (receber):** endereço de recebimento que o agente pode exibir, se o cliente quiser. Gasto automático por agente = decisão do dono, não implementar sem aval.
   - **Tools/MCP estilo "connectors do Claude":** não dá pra importar o catálogo de conectores do Claude; construir o nosso. (Já existe registro MCP por agente — ADR 0007.)

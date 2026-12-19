@@ -38,6 +38,7 @@ const ICONS = {
   book: ["M5 4h11a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z", "M9 4v12"],
   undo: ["M4 10a7 7 0 1 1-1 4", "M4 5v5h5"],
   bolt: ["M13 2L4.5 13.5H11l-1 8.5L19.5 10H13z"],
+  globe: [["circle", { cx: 12, cy: 12, r: 9 }], "M3 12h18", "M12 3c2.5 2.5 3.8 5.7 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.7-3.8-9s1.3-6.5 3.8-9z"],
   dots: [["circle", { cx: 5, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }], ["circle", { cx: 12, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }], ["circle", { cx: 19, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }]],
 };
 function icon(name) {
@@ -244,6 +245,9 @@ const ROUTES = {
   "": { area: "public", nav: "", page: pageHome },
   precos: { area: "public", nav: "precos", page: pagePricing },
   cyber: { area: "public", nav: "cyber", page: pageCyber },
+  hospedagem: { area: "public", nav: "hospedagem", page: pageHosting },
+  "console/hospedagem": { area: "console", nav: "console/hospedagem", page: pageHostingConsole },
+  "admin/hospedagem": { area: "admin", nav: "admin/hospedagem", page: adminHosting },
   comparativo: { area: "public", nav: "comparativo", page: pageCompare },
   comunidade: { area: "public", nav: "comunidade", page: pageCommunity },
   "comunidade/ia": { area: "public", nav: "comunidade", page: pageCommunityModel },
@@ -274,11 +278,11 @@ const ROUTES = {
   "admin/uso": { area: "admin", nav: "admin/uso", page: adminUsage },
 };
 const NAV = {
-  public: [["", "Início"], ["precos", "Modelos e preços"], ["cyber", "Cyber"], ["comunidade", "Comunidade"], ["comparativo", "Comparativo"], ["docs", "Documentação"]],
+  public: [["", "Início"], ["precos", "Modelos e preços"], ["cyber", "Cyber"], ["hospedagem", "Hospedagem"], ["comunidade", "Comunidade"], ["comparativo", "Comparativo"], ["docs", "Documentação"]],
   console: [["console", "Visão geral"], ["console/chaves", "Chaves"], ["console/uso", "Uso"], ["console/politicas", "Políticas"],
-    ["console/playground", "Playground"], ["console/agente", "Agente contínuo"], ["console/prompts", "Prompts e RAG"], ["console/ias", "Minhas IAs"], ["console/creditos", "Créditos"], ["console/mcp", "Conectar no Claude"], ["docs", "Documentação"]],
+    ["console/playground", "Playground"], ["console/agente", "Agente contínuo"], ["console/prompts", "Prompts e RAG"], ["console/ias", "Minhas IAs"], ["console/hospedagem", "Hospedagem"], ["console/creditos", "Créditos"], ["console/mcp", "Conectar no Claude"], ["docs", "Documentação"]],
   admin: [["admin", "Visão geral"], ["admin/contas", "Contas"], ["admin/pagamentos", "Pagamentos"], ["admin/creditos", "Recargas"], ["admin/chaves", "Chaves diretas"],
-    ["admin/politicas", "Políticas globais"], ["admin/modelos", "Modelos"], ["admin/comunidade", "Comunidade"], ["admin/uso", "Uso"]],
+    ["admin/politicas", "Políticas globais"], ["admin/modelos", "Modelos"], ["admin/hospedagem", "Hospedagem"], ["admin/comunidade", "Comunidade"], ["admin/uso", "Uso"]],
 };
 
 function parseHash() {
@@ -317,7 +321,7 @@ async function render() {
 
 // ---------------------------------------------------------- shell do console
 const AREA_ICON = { console: "grid", "console/chaves": "key", "console/uso": "bars", "console/politicas": "shield",
-  "console/playground": "play", "console/agente": "bolt", "console/prompts": "database", "console/ias": "sparkle", "console/creditos": "wallet", "console/mcp": "link", docs: "book" };
+  "console/playground": "play", "console/agente": "bolt", "console/prompts": "database", "console/ias": "sparkle", "console/hospedagem": "globe", "console/creditos": "wallet", "console/mcp": "link", docs: "book" };
 const TABBAR = [["console", "Início", "grid"], ["console/playground", "Playground", "play"], ["console/uso", "Uso", "bars"], ["console/creditos", "Créditos", "wallet"]];
 const TAB_AREAS = TABBAR.map(([p]) => p);
 const initials = (me) => (me && me.email ? (me.email.replace(/@.*/, "").replace(/[^a-zA-Z]/g, "").slice(0, 2) || "bx") : "bx").toUpperCase();
@@ -631,6 +635,75 @@ async function pageTransparency() {
       h("p", { class: "bx-prose" }, "O repositório é público. O caminho sem-logs está nestes arquivos:"),
       h("ul", { class: "bx-prose" }, t.source_files.map(srcLink)),
       t.commit ? h("p", { class: "bx-small bx-muted" }, "Versão no ar: ", code(t.commit)) : null)));
+}
+
+const HOST_ST = { pending: ["aguardando o operador", "wait"], provisioning: ["subindo a instância", "wait"],
+  live: ["no ar", "ok"], declined: ["recusado", "bad"] };
+const gbRam = (mb) => `${Math.round(mb / 1024)} GB`;
+
+function hostingPlanCard(p) {
+  const q = p.quote;
+  return h("div", { class: "st-card bx-stack-v" },
+    h("div", { class: "bx-hstack" }, h("h3", { class: "bx-h3" }, p.name), tag(p.id, "deep")),
+    h("div", { class: "st-account" }, `${usd(q.total_usd_month)}/mês`),
+    h("p", { class: "bx-small bx-muted" }, `Base Flux ${usd(q.base_usd_month)} + margem ${q.margin_pct}% (${usd(q.margin_usd_month)})`),
+    h("p", { class: "bx-prose" }, p.note),
+    h("div", { class: "bx-small bx-muted" }, `${p.cpu} vCPU · ${gbRam(p.ram_mb)} RAM · ${p.hdd_gb} GB SSD`));
+}
+
+async function pageHosting() {
+  const d = await get("/public/hosting");
+  const jcard = (j) => h("div", { class: "st-card" },
+    h("div", { class: "bx-hstack" }, h("h3", { class: "bx-h3" }, j.name), j.recommended ? tag("mais privada", "ok") : null),
+    h("p", { class: "bx-prose" }, j.note));
+  return wrap(
+    pagehead("Hospedagem", "O seu modelo, na jurisdição que você escolher",
+      "Suba um modelo obliterado numa instância dedicada no Run-on-Flux, na região que fizer sentido pra você. Preço mensal estimado, já com a nossa margem. A instância é sua e a marca é a sua (white-label).",
+      [S.me ? h("a", { class: "bx-btn", href: "#/console/hospedagem" }, "Pedir instância")
+        : h("a", { class: "bx-btn", href: "#/criar-conta" }, "Criar conta para pedir")]),
+    h("h3", { class: "bx-h3 bx-mt-6" }, "Jurisdições"),
+    h("div", { class: "st-grid3 bx-mt-4" }, d.jurisdictions.map(jcard)),
+    h("p", { class: "bx-small bx-muted bx-mt-4" }, d.geo_note),
+    h("h3", { class: "bx-h3 bx-mt-6" }, "Planos"),
+    h("div", { class: "st-split bx-mt-4" }, d.plans.map(hostingPlanCard)),
+    h("p", { class: "bx-small bx-muted bx-mt-5" }, `${d.disclaimer} ${d.gpu_note}`));
+}
+
+async function pageHostingConsole() {
+  const [d, mine] = await Promise.all([get("/public/hosting"), get("/account/hosting/requests")]);
+  const jur = select(d.jurisdictions.map((j) => [j.code, `${j.name}${j.recommended ? " · mais privada" : ""}`]));
+  const plan = select(d.plans.map((p) => [p.id, `${p.name} — ${usd(p.quote.total_usd_month)}/mês`]));
+  const model = input({ placeholder: "Nome do seu modelo (opcional)", maxlength: 120 });
+  const notes = h("textarea", { class: "bx-textarea", id: `f${++uid}`, rows: 3, placeholder: "Detalhes: tamanho do modelo, de onde vêm os pesos, requisitos (opcional)" });
+  const planBox = h("div", { class: "st-card bx-stack-v" });
+  const drawPlan = () => planBox.replaceChildren(hostingPlanCard(d.plans.find((p) => p.id === plan.value) || d.plans[0]));
+  drawPlan();
+  plan.addEventListener("change", drawPlan);
+  const go = h("button", { class: "bx-btn", type: "submit" }, "Pedir instância");
+  const jName = (code) => (d.jurisdictions.find((j) => j.code === code) || {}).name || code;
+  const listBox = h("div", { class: "bx-stack-v" });
+  const drawList = (rows) => listBox.replaceChildren(table([
+    { label: "Jurisdição", get: (r) => jName(r.jurisdiction) },
+    { label: "Plano", get: (r) => r.plan_id },
+    { label: "Estimativa", num: true, get: (r) => usd(r.quote_usd) },
+    { label: "Estado", get: (r) => tag(...(HOST_ST[r.status] || [r.status])) },
+  ], rows, "Nenhum pedido ainda."));
+  drawList(mine);
+  const form = h("form", { class: "st-form" }, field("Jurisdição", jur), field("Plano", plan),
+    field("Nome do modelo", model), field("Observações", notes), h("div", {}, go));
+  form.addEventListener("submit", busy(go, async () => {
+    await api("/account/hosting/requests", { method: "POST",
+      body: { jurisdiction: jur.value, plan_id: plan.value, model_name: model.value.trim() || null, notes: notes.value.trim() || null } });
+    toast("Pedido registrado. O operador vai cotar e subir a instância; nada é cobrado automaticamente.");
+    model.value = ""; notes.value = "";
+    drawList(await get("/account/hosting/requests"));
+  }));
+  return wrap(
+    pagehead("Hospedagem", "Pedir instância dedicada",
+      "Escolha a jurisdição e o plano. O pedido vai pro operador: ele cota, sobe a instância no Run-on-Flux e te avisa. Nada é cobrado automaticamente."),
+    h("div", { class: "st-split" }, h("div", { class: "st-card st-form" }, form), planBox),
+    h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Seus pedidos"), listBox),
+    h("p", { class: "bx-small bx-muted bx-mt-4" }, `${d.geo_note} ${d.disclaimer}`));
 }
 
 async function pageTerms() {
@@ -1495,6 +1568,28 @@ async function adminTopups() {
   const pills = h("div", { class: "st-pill-nav" }, [["pending", "Pendentes"], ["credited", "Creditadas"], ["rejected", "Recusadas"], ["all", "Todas"]].map(([v, l]) =>
     h("a", { href: "#/admin/creditos", "aria-current": v === status ? "page" : null, onclick: (e) => { e.preventDefault(); sessionStorage.setItem("ablit_topst", v); render(); } }, l)));
   return awrap("Recargas", "Pedidos manuais (quando nenhuma forma de pagamento está ligada): o cliente pede, você confirma o pagamento por fora e credita aqui. Tudo entra no extrato.", pills, topupTable(rows));
+}
+
+async function adminHosting() {
+  const rows = await A("/admin/hosting/requests");
+  const setStatus = async (id, status) => { await A(`/admin/hosting/requests/${id}/decide`, { method: "POST", body: { status } }); toast("Atualizado."); render(); };
+  const acts = (r) => h("div", { class: "bx-hstack" },
+    r.status !== "provisioning" && r.status !== "live" ? btn("Subindo", () => setStatus(r.id, "provisioning"), "bx-btn--sm") : null,
+    r.status !== "live" ? btn("No ar", () => setStatus(r.id, "live"), "bx-btn--sm") : null,
+    r.status !== "declined" ? btn("Recusar", () => setStatus(r.id, "declined"), "bx-btn--sm bx-btn--danger") : null);
+  const tbl = table([
+    { label: "Conta", get: (r) => h("div", { class: "bx-hash" }, r.user_id) },
+    { label: "Jurisdição", get: (r) => r.jurisdiction },
+    { label: "Plano", get: (r) => r.plan_id },
+    { label: "Modelo", get: (r) => r.model_name || "—" },
+    { label: "Estimativa", num: true, get: (r) => usd(r.quote_usd) },
+    { label: "Estado", get: (r) => tag(...(HOST_ST[r.status] || [r.status])) },
+    { label: "", get: acts },
+  ], rows, "Nenhum pedido de hospedagem.");
+  return awrap("Hospedagem", "Pedidos de instância dedicada do modelo do cliente. Você cota e sobe a instância no Run-on-Flux (margem de 50% já na estimativa) e marca o estado aqui. Provisionar e gastar é decisão sua: nada sobe sozinho.",
+    rows.some((r) => r.notes) ? h("div", { class: "st-card bx-mt-4" }, h("h3", { class: "bx-h3" }, "Observações dos clientes"),
+      rows.filter((r) => r.notes).map((r) => h("p", { class: "bx-small" }, h("span", { class: "bx-hash" }, r.id), ` · ${r.notes}`))) : null,
+    tbl);
 }
 
 async function adminPayments() {

@@ -180,6 +180,38 @@ def test_playground_runs_with_own_key_only(c, up):
     assert c.post("/account/playground", json=body, headers=CSRF).status_code == 404
 
 
+def test_public_hosting_quote_has_margin(c):
+    t = c.get("/public/hosting").json()
+    assert t["margin_pct"] == 50 and t["jurisdictions"] and t["plans"]
+    assert any(j["recommended"] for j in t["jurisdictions"])  # recomenda jurisdições mais privadas
+    q = t["plans"][0]["quote"]
+    assert q["margin_pct"] == 50
+    assert q["total_usd_month"] == round(q["base_usd_month"] * 1.5, 2)  # 50% sobre o custo do Flux
+    assert q["margin_usd_month"] == round(q["total_usd_month"] - q["base_usd_month"], 2)
+
+
+def test_hosting_request_flow(c):
+    signup(c)
+    plan = c.get("/public/hosting").json()["plans"][0]["id"]
+    r = c.post("/account/hosting/requests", json={"jurisdiction": "IS", "plan_id": plan, "model_name": "Meu LLM"}, headers=CSRF)
+    assert r.status_code == 201 and r.json()["status"] == "pending"
+    rid = r.json()["id"]
+    mine = c.get("/account/hosting/requests").json()
+    assert len(mine) == 1 and mine[0]["id"] == rid and mine[0]["jurisdiction"] == "IS"
+    # jurisdição/plano inválidos
+    assert c.post("/account/hosting/requests", json={"jurisdiction": "ZZ", "plan_id": plan}, headers=CSRF).status_code == 422
+    assert c.post("/account/hosting/requests", json={"jurisdiction": "IS", "plan_id": "nao-existe"}, headers=CSRF).status_code == 422
+    # operador vê e decide (nada é provisionado automaticamente)
+    adm = c.get("/admin/hosting/requests", headers=A).json()
+    assert any(x["id"] == rid for x in adm)
+    assert c.post(f"/admin/hosting/requests/{rid}/decide", json={"status": "provisioning"}, headers=A).json()["status"] == "provisioning"
+    assert c.get("/account/hosting/requests").json()[0]["status"] == "provisioning"
+
+
+def test_hosting_request_requires_session(c):
+    assert c.post("/account/hosting/requests", json={"jurisdiction": "IS", "plan_id": "cpu-compacto"}, headers=CSRF).status_code == 401
+
+
 def test_public_transparency_is_honest(c, monkeypatch):
     t = c.get("/public/transparency").json()
     assert t["no_logs"] is True and t["per_request_logging_default"] is False
