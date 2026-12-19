@@ -2,55 +2,32 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Binary AI OS — Console</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Binary XZ · Polymath</title>
   <link rel="stylesheet" href="/ui/ds/tokens.css">
   <link rel="stylesheet" href="/ui/ds/components.css">
   <link rel="stylesheet" href="/ui/polimata.css">
   <link rel="stylesheet" href="/ui/landing.css">
+  <link rel="stylesheet" href="/ui/polymath.css">
 </head>
 <body class="bx">
 
-<header class="bx-topbar">
-  <div class="bx-wrap bx-topbar__bar">
-    <a class="bx-logo" href="#/"><b>AI</b> <span>OS</span><small>Binary Tech Operations</small></a>
-    <nav class="bx-nav" id="nav" aria-label="Áreas">
-      <a href="#/">Visão geral</a>
-      <a href="#/polimata">Polímata</a>
-      <a href="#/agente">Agente</a>
-      <a href="#/pipelines">Pipelines</a>
-      <a href="#/aprovacoes">Aprovações <span class="bx-count" id="nav-approvals" hidden></span></a>
-      <a href="#/time">Time</a>
-      <a href="#/apps">Apps</a>
-      <a href="#/modelos">Modelos</a>
-      <a href="#/motor">Motor</a>
-      <a href="#/auditoria">Auditoria</a>
-      <a href="/abliterated">Abliterated</a>
-    </nav>
-    <div class="bx-topbar__right">
-      <form id="keyform" class="bx-hstack" autocomplete="off">
-        <span class="bx-dot" id="conn" title="desconectado"></span>
-        <label class="bx-sr" for="apikey">Chave de API</label>
-        <input id="apikey" class="bx-input bx-input--pill" type="password" placeholder="chave de API">
-      </form>
-      <button class="bx-btn bx-btn--sm" id="open-idea" type="button">Criar IA</button>
-    </div>
-  </div>
-</header>
+<aside class="pmx-rail" id="rail" aria-label="Áreas"></aside>
+
+<header class="pmx-head" id="head"></header>
 
 <main id="view" tabindex="-1"></main>
 
-<div class="bx-strip"><div class="bx-wrap" id="strip">Conecte com sua chave de API para operar.</div></div>
-<footer class="bx-deep"><div class="bx-wrap bx-hstack bx-small" style="justify-content:space-between;padding:20px 48px">
-  <span class="bx-muted">Binary Tech Operations</span><a class="bx-muted" href="/abliterated">Abliterated</a><span class="bx-muted">Binary AI OS</span>
-</div></footer>
+<nav class="pmx-mobile" id="mobile" aria-label="Navegação"></nav>
+
+<div class="pmx-sheet" id="sheet" aria-hidden="true"></div>
 
 <div class="bx-scrim" id="scrim"></div>
 <aside class="bx-drawer" id="drawer" aria-label="Nova ideia" aria-hidden="true">
   <button class="bx-drawer__close" id="close-idea" type="button" aria-label="Fechar">×</button>
   <span class="bx-badge">MULTIMODAL</span>
   <h2 class="bx-h1">Qual IA sua equipe<br>quer criar?</h2>
-  <p class="bx-prose">Descreva em texto ou anexe áudio, imagem ou vídeo. O Polimata escreve a spec, escolhe o app de referência e os papéis montam, provam e publicam, parando para sua aprovação antes de ir ao ar.</p>
+  <p class="bx-prose">Descreva em texto ou anexe áudio, imagem ou vídeo. O Polímata escreve a spec, escolhe o app de referência e os papéis montam, provam e publicam, parando para sua aprovação antes de ir ao ar.</p>
   <form id="ideaform" class="bx-stack-v bx-deep" style="background:transparent">
     <div class="bx-field"><label for="idea-text">Ideia</label>
       <textarea id="idea-text" class="bx-textarea" placeholder="Ex.: perguntas em linguagem natural sobre as vendas do mês"></textarea></div>
@@ -61,6 +38,7 @@
 </aside>
 
 <div class="bx-toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/ui/lucide.js"></script>
 <script src="/ui/landing.js"></script>
 <script src="/ui/app.js"></script>
 <script src="/ui/polimata.js"></script>

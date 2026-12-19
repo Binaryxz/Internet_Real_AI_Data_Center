@@ -361,6 +361,8 @@ class Orchestrator:
             pending = [a for a in pending if a.id == approval_id]
         if not pending:
             raise TransitionError(["nenhuma aprovação pendente correspondente"])
+        if self.get(pid).terminal:
+            raise TransitionError([f"pipeline já em {self.get(pid).stage.value}: decisão ignorada"])
         a = pending[0]
         if a.requested_by == actor:
             raise TransitionError(["quem pede não pode aprovar o próprio pedido"])

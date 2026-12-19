@@ -60,6 +60,90 @@ function icon(name) {
   return s;
 }
 
+// ------------------------------------------------------------------ ícones Lucide (lucide.js) + shell
+function lu(name) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("aria-hidden", "true");
+  s.innerHTML = (window.LU && LU[name]) || (window.LU && LU.boxes) || ""; // dicionário estático, sem dados externos
+  return s;
+}
+// [hash, nome da view, ícone Lucide, rótulo]
+const NAV = [
+  ["#/", "overview", "layout-dashboard", "Visão geral"],
+  ["#/polimata", "polimata", "sparkles", "Polímata"],
+  ["#/agente", "agent", "bot", "Agente"],
+  ["#/pipelines", "pipelines", "workflow", "Pipelines"],
+  ["#/aprovacoes", "approvals", "shield-check", "Aprovações"],
+  ["#/time", "team", "users", "Time"],
+  ["#/apps", "apps", "blocks", "Apps"],
+  ["#/modelos", "models", "cpu", "Modelos"],
+  ["#/motor", "engine", "layers", "Motor"],
+  ["#/auditoria", "audit", "file-text", "Auditoria"],
+];
+const MOBILE = NAV.slice(0, 4);
+const ROLE_PT = { operator: "Operador", admin: "Admin", viewer: "Leitura" };
+
+function toggleSheet(open) {
+  const s = $("#sheet");
+  const on = typeof open === "boolean" ? open : !s.classList.contains("pmx-sheet--open");
+  s.classList.toggle("pmx-sheet--open", on);
+  s.setAttribute("aria-hidden", on ? "false" : "true");
+}
+function setStatus(on) {
+  const dot = $("#conn"); if (dot) dot.className = "bx-dot" + (on ? " bx-dot--on" : "");
+  const role = ROLE_PT[S.meRole] || (on ? "Conectado" : "Desconectado");
+  const lbl = $("#pm-status-label"); if (lbl) lbl.textContent = role;
+  const an = $("#pm-avatar-name"); if (an) an.textContent = on ? role : "Convidado";
+  const ab = $("#pm-avatar-badge"); if (ab) ab.textContent = on ? (role.slice(0, 2).toUpperCase()) : "··";
+}
+function buildShell() {
+  const rail = $("#rail");
+  rail.append(h("img", { class: "pmx-rail__heart", src: "/ui/media/polymath/heart.png", alt: "Binary XZ",
+    title: "Binary XZ · Polymath", role: "button", tabindex: "0", onclick: () => (location.hash = "#/") }));
+  for (const [hash, name, ic, label] of NAV) {
+    const b = h("button", { class: "pmx-ico", type: "button", "data-hash": hash, "data-label": label,
+      "aria-label": label, onclick: () => (location.hash = hash) }, lu(ic));
+    if (name === "approvals") b.append(h("span", { class: "pmx-ico__count", id: "rail-aprov", hidden: true }));
+    rail.append(b);
+  }
+  rail.append(h("div", { class: "pmx-rail__grow" }),
+    h("a", { class: "pmx-ico", "data-label": "Abliterated", href: "/abliterated", "aria-label": "Abliterated" }, lu("globe")));
+
+  const head = $("#head");
+  const key = h("input", { id: "apikey", class: "bx-input bx-input--pill", type: "password",
+    placeholder: "chave de operador", autocomplete: "off" });
+  head.append(
+    h("span", { class: "pmx-brand" }, h("b", {}, "BINARY XZ"), " / POLYMATH"),
+    h("div", { class: "pmx-head__grow" }),
+    h("button", { class: "pmx-search", type: "button", "aria-label": "Buscar áreas", onclick: () => toggleSheet() },
+      lu("search"), h("span", {}, "Buscar áreas"), h("kbd", {}, "⌘K")),
+    h("form", { id: "keyform", class: "bx-hstack", autocomplete: "off", style: "gap:8px" }, key),
+    h("span", { class: "pmx-pill", id: "pm-status" }, h("span", { class: "bx-dot", id: "conn" }),
+      h("b", { id: "pm-status-label" }, "Desconectado")),
+    h("button", { id: "open-idea", class: "bx-btn bx-btn--sm", type: "button" }, "Criar IA"),
+    h("span", { class: "pmx-avatar" }, h("span", { class: "pmx-avatar__badge", id: "pm-avatar-badge" }, "··"),
+      h("span", { class: "pmx-avatar__name", id: "pm-avatar-name" }, "Convidado")));
+
+  const mob = $("#mobile");
+  for (const [hash, name, ic, label] of MOBILE) {
+    mob.append(h("button", { class: "pmx-mtab", type: "button", "data-hash": hash,
+      onclick: () => (location.hash = hash) }, lu(ic), h("span", {}, label)));
+  }
+  mob.append(h("button", { class: "pmx-mtab", type: "button", "aria-label": "Mais áreas",
+    onclick: () => toggleSheet() }, lu("menu"), h("span", {}, "Mais")));
+
+  const grid = h("div", { class: "pmx-sheet__grid" },
+    NAV.map(([hash, , ic, label]) => h("button", { class: "pmx-sheet__item", type: "button",
+      onclick: () => { location.hash = hash; toggleSheet(false); } }, lu(ic), h("span", {}, label))));
+  grid.append(h("a", { class: "pmx-sheet__item", href: "/abliterated" }, lu("globe"), h("span", {}, "Abliterated")));
+  $("#sheet").append(h("div", { class: "pmx-sheet__panel" }, h("div", { class: "bx-eyebrow" }, "Todas as áreas"), grid));
+  $("#sheet").addEventListener("click", (e) => { if (e.target === $("#sheet")) toggleSheet(false); });
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); toggleSheet(); }
+  });
+}
+
 // ------------------------------------------------------------------ estado / api
 let KEY = sessionStorage.getItem("baios_key") || "";
 const S = { meRole: null, pipelines: [], approvals: [], roles: [], blueprints: [], factory: null, engine: null,
@@ -98,14 +182,9 @@ async function load() {
     api("/os/factory"), api("/os/engine"), api("/os/deployments"), api("/os/mcp"),
   ]);
   Object.assign(S, { pipelines: pls, approvals: aps, roles, blueprints: bps, factory: fac, engine: eng, deployments: deps, mcp });
-  const n = $("#nav-approvals");
-  n.hidden = !aps.length;
-  n.textContent = aps.length;
-  $("#conn").className = "bx-dot bx-dot--on";
-  $("#conn").title = "conectado";
-  $("#strip").textContent = eng.connected
-    ? "Motor (Forja) conectado."
-    : `Motor (Forja) não conectado: treino em modo stub, nada é simulado. Sandbox ${fac.network_isolation ? "sem rede" : "SEM ISOLAMENTO"} · cérebro dos agentes: ${fac.brain || "não configurado (passos determinísticos)"}.`;
+  setStatus(true);
+  const c = $("#rail-aprov");
+  if (c) { c.hidden = !aps.length; c.textContent = aps.length; }
   return true;
 }
 
@@ -213,35 +292,69 @@ function stateCard(p, inDetail) {
 // ------------------------------------------------------------------ views
 const VIEWS = {};
 
+function pmxStat(ic, label, val, bad) {
+  return h("div", { class: "pmx-stat" }, h("div", { class: "pmx-stat__ico" }, lu(ic)),
+    h("div", { class: "pmx-stat__label" }, label),
+    h("div", { class: `pmx-stat__value${bad ? " pmx-stat__value--bad" : ""}` }, String(val)));
+}
+function pmxStack(i, on) {
+  return h("div", { class: `bx-stack bx-stack--${i}${on ? " bx-stack--active" : " bx-stack--idle"}` },
+    h("div", { class: "bx-plate bx-plate--1" }), h("div", { class: "bx-plate bx-plate--2" }),
+    h("div", { class: "bx-plate bx-plate--3" }), h("div", { class: "bx-plate bx-plate--base" }));
+}
+function sessRow(p) {
+  const bad = TERMINAL.includes(p.stage);
+  const go = () => (location.hash = `#/pipelines/${p.id}`);
+  return h("div", { class: "pmx-sess", tabindex: "0", style: "cursor:pointer", onclick: go, onkeydown: (e) => e.key === "Enter" && go() },
+    h("span", { class: "pmx-sess__ico" }, lu(bad ? "circle-alert" : ["LIVE", "MONITOR"].includes(p.stage) ? "rocket" : "workflow")),
+    h("div", { class: "pmx-sess__main" }, h("div", { class: "pmx-sess__title" }, p.title || p.id),
+      h("div", { class: "pmx-sess__sub" }, `${STAGE_PT[p.stage] || p.stage} · ${p.blueprint || "sem app base"}`)),
+    stateTag(p));
+}
 VIEWS.overview = () => {
   const active = S.pipelines.filter((p) => !TERMINAL.includes(p.stage));
   const live = S.pipelines.filter((p) => ["LIVE", "MONITOR"].includes(p.stage));
+  const running = active.filter((p) => S.factory.running.includes(p.id));
   const counts = STEPS.map((s) => active.filter((p) => stepOf(p.stage) === s.n).length);
   const max = Math.max(1, ...counts);
-  const focus = S.pipelines.find((p) => S.factory.running.includes(p.id))
-    || S.pipelines.find((p) => p.stage === "APPROVAL") || active[0] || S.pipelines[0];
-  return [
-    section("bx-sage bx-section--tight",
-      pagehead("Um time de IA.\nUm só sistema.", "Visão de operação: o que está em montagem, o que espera sua decisão e o que está no ar.",
-        [h("button", { class: "bx-btn", type: "button", onclick: () => (location.hash = "#/polimata") }, "Criar IA")]),
-      h("div", { class: "bx-panel" },
-        h("div", { class: "bx-panel__main" },
-          h("div", { class: "bx-label" }, "Pipelines por etapa"),
-          h("div", { class: "bx-small bx-muted" }, "Em andamento. Mesma régua para todas as etapas."),
-          STEPS.map((s, i) => bar(`${String(s.n).padStart(2, "0")} ${s.label}`, counts[i], max, null, { soft: i % 2 === 1, right: `${counts[i]}` }))),
-        h("div", { class: "bx-panel__aside" },
-          h("div", { class: "bx-small bx-muted" }, "Aplicações no ar"),
-          h("div", { class: "bx-metric__value" }, String(live.length)),
-          h("div", { class: "bx-metric__caption" }, `${S.pipelines.length} pipelines no total · ${S.approvals.length} aprovações pendentes`),
-          h("div", { class: "bx-grow" }),
-          h("a", { class: "bx-btn", href: "#/aprovacoes" }, "Ver aprovações")))),
-    section("bx-cream bx-section--tight",
-      focus ? stateCard(focus) : h("div", { class: "bx-card-deep" }, h("div", {}, h("h3", { class: "bx-h3" }, "Nenhum pipeline ainda"), stepper(null)),
-        h("div", { class: "bx-card-deep__side" }, h("div", {}, "Peça ao Polímata a primeira IA."), h("div", {}, h("button", { class: "bx-btn", type: "button", onclick: () => (location.hash = "#/polimata") }, "Criar IA")))),
-      h("div", { class: "bx-eyebrow bx-mt-7" }, "Atividade recente"),
-      h("div", { class: "bx-list bx-mt-4" }, S.pipelines.slice(0, 6).map(pipelineItem),
-        S.pipelines.length ? null : h("div", { class: "bx-empty" }, "Sem atividade."))),
-  ];
+  const eng = S.engine || {};
+  const stageCard = h("div", { class: "pmx-card" },
+    h("div", { class: "pmx-card__head" }, h("h3", {}, "Pipelines por etapa"),
+      h("a", { class: "bx-link bx-small", href: "#/pipelines" }, "Ver todos")),
+    STEPS.map((s, i) => h("div", { class: "pmx-stage" },
+      h("span", { class: "pmx-stage__n" }, String(s.n).padStart(2, "0")),
+      h("div", {}, h("div", { class: "bx-small", style: "margin-bottom:7px" }, s.label),
+        h("div", { class: "pmx-stage__bar" }, h("div", { class: "pmx-stage__fill", style: `width:${Math.round(counts[i] / max * 100)}%` }))),
+      h("span", { class: "pmx-stage__val" }, String(counts[i])))));
+  const motorCard = h("div", { class: "pmx-card" },
+    h("div", { class: "pmx-card__head" }, h("h3", {}, "Motor da Forja"),
+      h("a", { class: "bx-link bx-small", href: "#/motor" }, "Explorar")),
+    h("div", { class: "pmx-motor" },
+      pmxStack(1, eng.connected || running.length), pmxStack(2, eng.connected), pmxStack(3, eng.connected && live.length),
+      h("div", { class: "pmx-motor__cap pmx-motor__cap--1" }, "Dados e treino"),
+      h("div", { class: "pmx-motor__cap pmx-motor__cap--2" }, "Provas e segurança"),
+      h("div", { class: "pmx-motor__cap pmx-motor__cap--3" }, "Teste e produção")),
+    h("div", { class: "bx-hstack", style: "justify-content:space-between;margin-top:8px" },
+      h("span", { class: "bx-small bx-muted" }, "Decisões que exigem revisão"),
+      h("span", { class: "bx-tag bx-tag--deep" }, `${S.approvals.length} pendentes`)),
+    h("a", { class: "bx-btn bx-btn--ghost bx-btn--sm bx-mt-4", href: "#/aprovacoes" }, "Ver aprovações"));
+  return h("div", { class: "bx-wrap", style: "padding-top:22px;padding-bottom:40px" },
+    h("div", { class: "pmx-hero" },
+      h("div", {}, h("div", { class: "bx-eyebrow" }, "Inteligência operacional"),
+        h("h1", {}, "Um time de IA. Um só sistema", h("span", { class: "dot" }, ".")),
+        h("p", {}, "Crie uma IA, acompanhe as etapas e revise o que pode ir ao ar.")),
+      h("button", { class: "bx-btn bx-btn--sm", type: "button", onclick: () => (location.hash = "#/polimata") }, "Criar IA")),
+    h("div", { class: "pmx-stats" },
+      pmxStat("workflow", "Pipelines", S.pipelines.length),
+      pmxStat("activity", "Em andamento", active.length),
+      pmxStat("shield-check", "Aprovações pendentes", S.approvals.length, S.approvals.length > 0),
+      pmxStat("rocket", "Apps no ar", live.length)),
+    h("div", { class: "pmx-cards2 bx-mt-5" }, stageCard, motorCard),
+    h("div", { class: "pmx-card bx-mt-5" },
+      h("div", { class: "pmx-card__head" }, h("h3", {}, "Sessões recentes"),
+        h("a", { class: "bx-link bx-small", href: "#/pipelines" }, "Ver todas")),
+      S.pipelines.length ? S.pipelines.slice(0, 6).map(sessRow)
+        : h("div", { class: "bx-empty" }, "Nenhuma sessão ainda. Clique em Criar IA para começar.")));
 };
 
 VIEWS.pipelines = () => {
@@ -536,7 +649,10 @@ async function render() {
   const view = $("#view");
   const hash = location.hash || "#/";
   const [re, name, navHref] = ROUTES.find(([r]) => r.test(hash)) || ROUTES[0];
-  document.querySelectorAll("#nav a").forEach((a) => { if (a.getAttribute("href") !== navHref) a.removeAttribute("aria-current"); else a.setAttribute("aria-current", "page"); });
+  document.querySelectorAll(".pmx-ico[data-hash], .pmx-mtab[data-hash]").forEach((el) => {
+    if (el.getAttribute("data-hash") === navHref) el.setAttribute("aria-current", "page");
+    else el.removeAttribute("aria-current");
+  });
   if (!KEY || !S.factory) {
     view.replaceChildren(...landing());
     return;
@@ -555,7 +671,7 @@ async function refresh() {
   try {
     if (await load()) await render();
   } catch (e) {
-    $("#conn").className = "bx-dot";
+    setStatus(false);
     toast(e.status === 401 ? "Chave de API inválida." : `Erro: ${e.message}`, true);
     S.factory = null;
     render();
@@ -578,6 +694,9 @@ function poll() {
   clearInterval(pollTimer);
   pollTimer = setInterval(() => { if (KEY && S.factory && S.factory.running.length) refresh(); }, 2500);
 }
+
+// ------------------------------------------------------------------ monta o shell (trilho, header, nav inferior)
+buildShell();
 
 // ------------------------------------------------------------------ nova ideia
 function openIdea() {

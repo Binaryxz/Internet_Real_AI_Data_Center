@@ -208,7 +208,7 @@ def test_websocket_stream(client, app):
 
 def test_ui_served(client):
     r = client.get("/")
-    assert r.status_code == 200 and "Binary Tech Operations" in r.text
+    assert r.status_code == 200 and "Binary XZ · Polymath" in r.text
     assert client.get("/ui/app.js").status_code == 200
 
 
