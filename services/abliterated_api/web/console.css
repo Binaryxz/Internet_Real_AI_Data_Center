@@ -61,6 +61,10 @@ body.bx--console .bx-topbar__bar { height: 76px; gap: var(--bx-s5); border-botto
 body.bx--console #nav { flex: 1; overflow: visible; display: block; }
 .bx-brand__name { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; letter-spacing: .22em; color: var(--bx-ink); white-space: nowrap; }
 .bx-brand__sub { font-size: 12px; color: var(--bx-ink-soft); margin-top: 4px; }
+/* logo da empresa (coração + AI OS by Tech Operations), fundo transparente p/ tema escuro */
+.bx-logo__img { height: 40px; width: auto; display: block; }
+.bx-brand { display: inline-flex; align-items: center; }
+.bx-brand__img { height: 46px; width: auto; display: block; }
 body.bx--console .bx-topbar__right { gap: var(--bx-s3); }
 
 .bx-demo { display: inline-flex; align-items: center; gap: 7px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; letter-spacing: .12em; color: var(--bx-mint-text); border: 1px solid var(--bx-line); border-radius: 999px; padding: 6px 12px; white-space: nowrap; }
@@ -146,6 +150,8 @@ body.bx--console .st-chart i { background: var(--bx-mint); border-radius: 3px 3p
   body.bx--console .bx-topbar__bar { height: 62px; }
   .bx-brand__name { font-size: 12px; letter-spacing: .14em; }
   .bx-brand__sub { display: none; }
+  .bx-brand__img { height: 34px; }
+  .bx-logo__img { height: 32px; }
   body.bx--console .bx-acct__no { display: none; }
   body.bx--console .bx-pill { display: none; }
   body.bx--console #view { padding-bottom: 76px; }

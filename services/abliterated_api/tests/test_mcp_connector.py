@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 
 import httpx
@@ -132,11 +133,21 @@ def test_mcp_listar_modelos_lists_real_catalog(client):
     assert MODEL in r.json()["result"]["content"][0]["text"]
 
 
+def _sse_json(text):
+    """Pega a última linha data: de uma resposta SSE e decodifica o JSON-RPC."""
+    for line in text.splitlines():
+        if line.startswith("data:"):
+            return json.loads(line[5:].strip())
+    raise AssertionError(f"sem evento data: em {text!r}")
+
+
 def test_mcp_conversar_charges_and_returns_text(client):
     auth = _key(client, usd=10)
+    # conversar chama o modelo: responde em SSE (keepalive) para o gateway não cortar (~100s)
     r = client.post("/mcp", headers=auth, json={"jsonrpc": "2.0", "id": 4, "method": "tools/call",
                     "params": {"name": "conversar", "arguments": {"modelo": MODEL, "mensagem": "olá"}}})
-    assert r.json()["result"]["content"][0]["text"] == "resposta do modelo"
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    assert _sse_json(r.text)["result"]["content"][0]["text"] == "resposta do modelo"
     # descontou do saldo (100*0,30 + 200*0,90 = 210 micro-USD = 0,00021)
     assert client.get("/v1/balance", headers=auth).json()["balance_usd"] == pytest.approx(10 - 0.00021)
 

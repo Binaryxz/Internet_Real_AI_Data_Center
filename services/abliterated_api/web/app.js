@@ -375,11 +375,9 @@ function syncConsoleActive(current) {
 
 function drawConsoleNav(current) {
   buildConsoleShell();
-  $("#nav").replaceChildren(h("div", { class: "bx-brand" },
-    h("div", { class: "bx-brand__name" }, "BINARY XZ / BINARY AI OS"),
-    h("div", { class: "bx-brand__sub" }, "Modelos, acesso e consumo em um só lugar.")));
+  $("#nav").replaceChildren(h("a", { class: "bx-brand", href: "#/console", "aria-label": "Binary AI OS · Abliterated" },
+    h("img", { class: "bx-brand__img", src: "/static/media/logo.webp", alt: "Binary AI OS · Abliterated" })));
   const cluster = [];
-  if (S.info && S.info.anon_signup) cluster.push(h("span", { class: "bx-demo" }, "Demo"));
   cluster.push(h("span", { class: "bx-pill" }, icon("wallet"), usd(S.me.balance_usd)));
   cluster.push(h("span", { class: "bx-acct" }, h("span", { class: "bx-avatar" }, initials(S.me)), h("span", { class: "bx-acct__no" }, who(S.me))));
   const out = h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost bx-btn--plain", type: "button" }, "Sair");
@@ -1448,13 +1446,23 @@ async function pageMcp() {
     ["listar_modelos", "lista os modelos disponíveis agora e os preços"],
     ["saldo", "mostra o saldo da conta ligada à chave"],
   ];
+  // o Claude pede uma chave de API no conector: gera aqui mesmo (aparece uma única vez)
+  const keySlot = h("div", { id: "mcp-key-secret" });
+  const genKey = h("button", { class: "bx-btn bx-btn--sm", type: "button" },
+    keys.length ? "Gerar outra chave para o Claude" : "Gerar chave para o Claude");
+  genKey.addEventListener("click", busy(genKey, async () => {
+    const r = await get("/account/keys", { method: "POST", body: { name: "Claude (MCP)", project: "mcp", rpm: 60, models: null } });
+    keySlot.replaceChildren(secretCard("Sua chave para o Claude", r.key));
+    toast("Chave criada. Copie agora: ela aparece uma única vez.");
+  }));
   return wrap(
     pagehead("Conector", "Conectar no Claude", "Use os modelos obliterados da Binary dentro do Claude, por MCP: conversar, listar modelos e ver saldo — com a sua chave. Desconta do saldo como a API, sem logs.",
-      [h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/console/chaves" }, "Pegar uma chave")]),
-    keys.length ? null : h("div", { class: "st-banner" }, "Você ainda não tem chave ativa. ", h("a", { class: "bx-link", href: "#/console/chaves" }, "Crie uma")),
+      [h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/console/chaves" }, "Minhas chaves")]),
+    keySlot,
     h("div", { class: "st-split bx-mt-5" },
       h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Conector remoto (claude.ai)"),
-        h("p", { class: "bx-prose" }, "No Claude, adicione um conector personalizado apontando para o endereço abaixo e use a sua chave bx_ como token (Authorization: Bearer)."),
+        h("p", { class: "bx-prose" }, "No Claude, adicione um conector personalizado apontando para o endereço abaixo e use a sua chave bx_ como token (Authorization: Bearer). Não tem chave? Gere uma aqui:"),
+        h("div", {}, genKey),
         code(remote), h("div", {}, copyBtn(remote)),
         h("p", { class: "bx-small bx-muted" }, "O Claude fala MCP direto com o nosso servidor; cada ferramenta usa a sua chave e o seu saldo.")),
       h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Claude Desktop / Claude Code (stdio)"),

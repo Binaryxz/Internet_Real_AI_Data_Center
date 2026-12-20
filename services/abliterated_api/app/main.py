@@ -859,11 +859,45 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     @app.post("/mcp")
     def mcp_endpoint(body=Body(default=None), key: dict = Depends(require_key)):
         ex = _KeyExecutor(key)
-        if isinstance(body, list):  # lote JSON-RPC
-            out = [r for r in (mcp_server.handle(m, ex) for m in body) if r is not None]
-            return JSONResponse(out) if out else Response(status_code=202)
-        resp = mcp_server.handle(body, ex)
-        return JSONResponse(resp) if resp is not None else Response(status_code=202)
+        msgs = body if isinstance(body, list) else [body]
+        # tools/call pode chamar o modelo (frio/geração longa) e passar dos ~100 s em que o
+        # gateway do Flux corta conexão parada → Bad Gateway. Nesse caso respondemos em SSE
+        # (text/event-stream, aceito pelo transporte Streamable HTTP do conector do Claude) com
+        # keepalive: a resposta JSON-RPC vai como um evento quando fica pronta. Métodos rápidos
+        # (initialize, tools/list, ping) continuam JSON direto.
+        slow = any(isinstance(m, dict) and m.get("method") == "tools/call"
+                   and (m.get("params") or {}).get("name") == "conversar" for m in msgs)
+        if not slow:
+            if isinstance(body, list):  # lote JSON-RPC
+                out = [r for r in (mcp_server.handle(m, ex) for m in body) if r is not None]
+                return JSONResponse(out) if out else Response(status_code=202)
+            resp = mcp_server.handle(body, ex)
+            return JSONResponse(resp) if resp is not None else Response(status_code=202)
+
+        q: queue.Queue = queue.Queue()
+
+        def worker():
+            try:
+                out = [r for r in (mcp_server.handle(m, ex) for m in msgs) if r is not None]
+                payload = out if isinstance(body, list) else (out[0] if out else None)
+            except Exception as e:  # noqa: BLE001  (vira erro JSON-RPC, nunca 500→502)
+                payload = mcp_server._err(None, -32603, str(e))
+            q.put(payload)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        def sse():
+            while True:
+                try:
+                    payload = q.get(timeout=KEEPALIVE_EVERY)
+                except queue.Empty:
+                    yield ": keepalive\n\n"
+                    continue
+                if payload is not None:
+                    yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                break
+
+        return StreamingResponse(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
 
     # ------------------------------------------------------------- admin
     @app.post("/admin/keys", dependencies=[Depends(require_admin)], status_code=201)

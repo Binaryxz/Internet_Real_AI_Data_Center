@@ -747,11 +747,20 @@ $("#keyform").addEventListener("submit", async (e) => {
   KEY = $("#apikey").value.trim();
   sessionStorage.setItem("baios_key", KEY);
   await whoami();
+  if (wantsLogin()) location.hash = "#/";  // saiu da rota de escape
   await refresh();
   connectStream();
 });
 $("#apikey").addEventListener("change", () => $("#keyform").requestSubmit());
 window.addEventListener("hashchange", () => { S.openArtifact = {}; render(); window.scrollTo(0, 0); });
+
+// Quem chega sem chave (não é operador/cliente ainda) vai para o site do produto.
+// Operador com a sessão limpa entra pela rota de escape #/entrar (mostra o campo de chave).
+const SITE_AI = "https://binaryxz.com/ai-os";
+function wantsLogin() {
+  const h = (location.hash || "").replace(/^#\/?/, "");
+  return h === "entrar" || h === "login" || h === "console";
+}
 
 (async () => {
   if (KEY) {
@@ -759,6 +768,11 @@ window.addEventListener("hashchange", () => { S.openArtifact = {}; render(); win
     if (!S.meRole) toast("Sua chave de API não é mais válida. Confira a chave no topo.", true);
     await refresh();
     connectStream();
-  } else render();
+  } else if (wantsLogin()) {
+    render();  // operador entrando com a chave
+  } else {
+    location.replace(SITE_AI);  // sem IA: manda para o site
+    return;
+  }
   poll();
 })();
