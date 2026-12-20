@@ -70,24 +70,25 @@ Fontes suportadas hoje (`GET /os/market/sources` mostra o que está conectado):
   (baixa um `kaggle.json` com `username` e `key`). Conecte:
   ```bash
   curl -s -X PUT https://binaryplat.app.runonflux.io/os/market/connections/kaggle \
-    -H "x-api-key: bxadm_SUA_CHAVE_ADMIN" -H 'content-type: application/json' \
+    -H "x-api-key: bxos_SUA_CHAVE_ADMIN" -H 'content-type: application/json' \
     -d '{"config":{"username":"SEU_USUARIO","key":"SUA_KAGGLE_KEY"}}'
   ```
 - **Hugging Face** — token que começa com `hf_` (huggingface.co → Settings → Access Tokens):
   ```bash
   curl -s -X PUT https://binaryplat.app.runonflux.io/os/market/connections/huggingface \
-    -H "x-api-key: bxadm_SUA_CHAVE_ADMIN" -H 'content-type: application/json' \
+    -H "x-api-key: bxos_SUA_CHAVE_ADMIN" -H 'content-type: application/json' \
     -d '{"config":{"token":"hf_xxx"}}'
   ```
 - **Google Cloud Storage** — JSON da **conta de serviço** (`type: service_account`, com
   `private_key`). O token OAuth é sempre trocado em `oauth2.googleapis.com`:
   ```bash
   curl -s -X PUT https://binaryplat.app.runonflux.io/os/market/connections/gcs \
-    -H "x-api-key: bxadm_SUA_CHAVE_ADMIN" -H 'content-type: application/json' \
+    -H "x-api-key: bxos_SUA_CHAVE_ADMIN" -H 'content-type: application/json' \
     -d '{"config":{"service_account": { ... cole o JSON aqui ... }}}'
   ```
 
-Conectar/desconectar fonte pede papel **admin** (`bxadm_...`), não a chave de operador do MCP.
+Conectar/desconectar fonte pede papel **admin do OS** (`bxos_...`, no cabeçalho `x-api-key`),
+não a chave de operador do MCP. As conexões são **globais**: conecta uma vez e valem para todas as IAs.
 Para desconectar: `DELETE /os/market/connections/{source}`.
 
 > **Segurança:** nenhuma chave privada vai para o git (o repositório é público). Credenciais de
