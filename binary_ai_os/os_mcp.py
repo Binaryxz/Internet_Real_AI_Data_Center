@@ -11,7 +11,7 @@ Autentica com a chave de operador do OS (bxo_/bxos_) como Bearer.
 from __future__ import annotations
 
 PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "binary-polimata", "title": "Binary AI OS · Polímata", "version": "1.0.0"}
+SERVER_INFO = {"name": "binary-polimata", "title": "Binary AI OS · Polímata", "version": "1.0.1"}
 
 TOOLS = [
     {"name": "status", "description": "Visão geral da fábrica: pipelines por estágio, aprovações pendentes, "

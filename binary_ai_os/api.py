@@ -965,7 +965,9 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
                                  for m in ms) or "Catálogo vazio."
             return json.dumps(d, ensure_ascii=False)[:4000]
 
-    def _mcp_principal(authorization: str | None, x_api_key: str | None) -> Principal:
+    def mcp_auth(authorization: str | None = Header(default=None),
+                 x_api_key: str | None = Header(default=None)) -> Principal:
+        """Operador via Authorization: Bearer (conector do Claude) ou x-api-key. Dependência do FastAPI."""
         key = x_api_key
         if not key and authorization and authorization.lower().startswith("bearer "):
             key = authorization[7:].strip()
@@ -977,9 +979,7 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
         return p
 
     @app.post("/os/mcp/rpc")
-    async def os_mcp_rpc(request: Request, authorization: str | None = Header(default=None),
-                         x_api_key: str | None = Header(default=None)):
-        p = _mcp_principal(authorization, x_api_key)
+    async def os_mcp_rpc(request: Request, p: Principal = Depends(mcp_auth)):
         try:
             payload = await request.json()
         except Exception:  # noqa: BLE001
