@@ -1357,8 +1357,9 @@ function invoiceCard(inv) {
 }
 
 async function pageCredits() {
-  const [t, pay, invs] = await Promise.all([get("/account/topups"), get("/public/payments"), get("/account/invoices")]);
+  const [t, pay, invs, plansR] = await Promise.all([get("/account/topups"), get("/public/payments"), get("/account/invoices"), get("/public/plans")]);
   const methods = Object.entries(pay.methods).filter(([, on]) => on).map(([m]) => m);
+  const plansData = (plansR && plansR.plans) || [];
   const amount = input({ type: "number", min: 5, max: 10000, step: 1, value: 25 });
   const presets = h("div", { class: "bx-hstack" }, [10, 25, 100, 500].map((v) => h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost bx-btn--plain", type: "button", onclick: () => { amount.value = v; } }, usd(v, 0))));
   const slot = h("div");
@@ -1400,9 +1401,31 @@ async function pageCredits() {
   }
   const openInv = invs.find((i) => ["open", "detected"].includes(i.status));
   if (openInv) show(await get(`/account/invoices/${openInv.id}`));
+  // Planos: pacotes de crédito com bônus (recarga recorrente em cripto não é viável)
+  const buyPlan = async (pid, price) => {
+    if (!methods.length) { toast("Pagamento online ainda não está ligado. Use Recarregar para pedir ao operador.", true); return; }
+    const inv = (await api("/account/invoices", { method: "POST", body: { method: methods[0], usd: price, plan: pid } })).data;
+    if (inv.method === "card" && inv.url) { location.href = inv.url; return; }
+    await render();
+    document.getElementById("invoice")?.scrollIntoView({ behavior: "smooth" });
+  };
+  const planCard = (p) => {
+    const go = h("button", { class: "bx-btn bx-btn--sm", type: "button" }, "Comprar");
+    go.addEventListener("click", busy(go, () => buyPlan(p.id, p.price_usd)));
+    return h("div", { class: "st-card bx-stack-v" },
+      h("div", { class: "bx-hstack" }, tag(p.tag, "deep"), h("h3", { class: "bx-h3" }, p.label)),
+      h("div", { class: "bx-metric__value" }, usd(p.price_usd, 0)),
+      h("div", { class: "bx-small bx-muted" }, `vira ${usd(p.credit_usd, 0)} em crédito — ${usd(p.bonus_usd, 0)} de bônus`),
+      h("div", {}, go));
+  };
+  const plansBox = plansData.length ? h("div", { class: "bx-mt-6" },
+    h("h2", { class: "bx-h3" }, "Planos"),
+    h("p", { class: "bx-prose" }, "Pague por token (o preço mais barato do mercado: a partir de US$ 0,30 por milhão) ou leve um pacote com bônus — paga menos do que usa. Sem fidelidade, sem renovação automática."),
+    h("div", { class: "st-split bx-mt-4" }, plansData.map(planCard))) : null;
   const ST = { pending: ["aguardando", "wait"], credited: ["creditado", "ok"], rejected: ["recusado", "bad"] };
   return wrap(
     pagehead("Saldo e pagamentos", "Créditos", "Pré-pago. Cada pedido desconta do saldo da conta, que é compartilhado por todas as suas chaves."),
+    plansBox,
     h("div", { class: "st-split" },
       h("div", { class: "st-card" }, h("div", { class: "bx-eyebrow" }, "Saldo"), h("div", { class: "bx-metric__value" }, usd(S.me.balance_usd)),
         h("div", { class: "bx-metric__caption" }, "Antes de cada pedido conferimos se o saldo cobre o pior caso (entrada + max_tokens).")),

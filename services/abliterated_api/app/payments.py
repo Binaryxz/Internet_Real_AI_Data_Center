@@ -477,9 +477,23 @@ class MoneroWallet:
 
 
 # ===================================================================== rotas
+# Pacotes de crédito com bônus. Recarga recorrente em cripto não é viável, então "passe" e
+# "mensalidade" são pacotes: você paga o preço e recebe mais em crédito (bônus). O preço por
+# token continua sendo o mais barato do mercado — os pacotes só adoçam quem usa mais.
+PLANS = {
+    "passe_dia": {"label": "Passe diário", "price_usd": 10.0, "credit_usd": 12.0, "tag": "Dia"},
+    "dev_mes": {"label": "Mensalidade Dev", "price_usd": 20.0, "credit_usd": 25.0, "tag": "Dev"},
+}
+
+
+def plan_catalog() -> list[dict]:
+    return [{"id": pid, **p, "bonus_usd": round(p["credit_usd"] - p["price_usd"], 2)} for pid, p in PLANS.items()]
+
+
 class InvoiceIn(BaseModel):
     method: Literal["card", "bitcoin", "monero"]
     usd: float = Field(ge=5, le=10_000)
+    plan: str | None = Field(default=None, max_length=32)
 
 
 class PayConfigIn(BaseModel):
@@ -518,7 +532,8 @@ class Payments:
               credited_units INTEGER DEFAULT 0, credited_micro INTEGER DEFAULT 0, first_seen REAL, checked REAL);
         """)
         cols = {r[1] for r in store.db.execute("PRAGMA table_info(invoices)")}
-        for col, typ in (("mode", "TEXT DEFAULT 'auto'"), ("txid", "TEXT")):
+        for col, typ in (("mode", "TEXT DEFAULT 'auto'"), ("txid", "TEXT"),
+                         ("plan", "TEXT"), ("bonus_micro", "INTEGER DEFAULT 0"), ("bonus_done", "INTEGER DEFAULT 0")):
             if col not in cols:
                 store.db.execute(f"ALTER TABLE invoices ADD COLUMN {col} {typ}")
         store.db.commit()
@@ -587,6 +602,13 @@ class Payments:
     def create(self, user_id: str, body: InvoiceIn, base_url: str) -> dict:
         if not self.enabled()[body.method]:
             raise HTTPException(409, {"code": "method_disabled", "message": "forma de pagamento não configurada"})
+        bonus_micro = 0
+        if body.plan:
+            plan = PLANS.get(body.plan)
+            if not plan:
+                raise HTTPException(422, {"code": "unknown_plan"})
+            body.usd = plan["price_usd"]  # paga o preço do pacote
+            bonus_micro = int(round((plan["credit_usd"] - plan["price_usd"]) * MICRO))  # bônus entra quando pago
         open_n = self.store.q("SELECT COUNT(*) FROM invoices WHERE user_id=? AND status IN ('open','detected') "
                               "AND expires > ?", (user_id, time.time()))[0][0]
         if open_n >= 5:
@@ -620,9 +642,20 @@ class Payments:
                 expected = self._unique(addr, expected, 1)
             expires = now + QUOTE_MIN * 60
         self.store.q("INSERT INTO invoices (id, user_id, method, usd, status, created, expires, address, addr_index, "
-                     "expected, external_id, url, mode) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                     (iid, user_id, body.method, body.usd, "open", now, expires, addr, index, expected, ext, url, mode))
+                     "expected, external_id, url, mode, plan, bonus_micro) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (iid, user_id, body.method, body.usd, "open", now, expires, addr, index, expected, ext, url, mode,
+                      body.plan, bonus_micro))
         return self.get(user_id, iid, refresh=False)
+
+    def _apply_bonus(self, iid: str) -> None:
+        """Credita o bônus do pacote uma única vez, quando a fatura fica paga. Chamado com o lock tomado."""
+        rows = self._row("WHERE id=?", (iid,))
+        if not rows:
+            return
+        inv = rows[0]
+        if inv.get("plan") and inv.get("bonus_micro") and not inv.get("bonus_done") and inv["status"] == "paid":
+            self.store.q("UPDATE invoices SET bonus_done=1 WHERE id=?", (iid,))
+            self.credit_user(inv["user_id"], inv["bonus_micro"], f"bônus {inv['plan']} {iid}")
 
     def _unique(self, address: str, base: int, step: int) -> int:
         """Valor único entre as faturas ainda vigiadas deste endereço fixo: base + k·step, k de 1 a 9999."""
@@ -638,7 +671,7 @@ class Payments:
     def _row(self, where: str, args: tuple) -> list[dict]:
         cols = ("id", "user_id", "method", "usd", "status", "created", "expires", "address", "addr_index", "expected",
                 "external_id", "url", "received", "pending", "credited_units", "credited_micro", "first_seen",
-                "checked", "mode", "txid")
+                "checked", "mode", "txid", "plan", "bonus_micro", "bonus_done")
         return [dict(zip(cols, r)) for r in self.store.q(f"SELECT {', '.join(cols)} FROM invoices {where}", args)]
 
     def view(self, inv: dict) -> dict:
@@ -682,6 +715,7 @@ class Payments:
                     self.store.q("UPDATE invoices SET status='paid', received=?, credited_micro=?, first_seen=?, "
                                  "checked=? WHERE id=?", (cents, micro, now, now, inv["id"]))
                     self.credit_user(inv["user_id"], micro, f"cartão {inv['id']}")
+                    self._apply_bonus(inv["id"])
                 elif now > inv["expires"]:
                     self.store.q("UPDATE invoices SET status='expired', checked=? WHERE id=?", (now, inv["id"]))
                 return
@@ -723,6 +757,8 @@ class Payments:
                 status = "expired"
             self.store.q("UPDATE invoices SET status=?, received=?, pending=?, credited_micro=?, first_seen=?, "
                          "checked=? WHERE id=?", (status, conf, pend, credited_micro, first_seen, now, inv["id"]))
+            if status == "paid":
+                self._apply_bonus(inv["id"])
 
     def manual_credit(self, iid: str, usd: float | None) -> dict:
         with self.lock:
@@ -736,6 +772,7 @@ class Payments:
             self.store.q("UPDATE invoices SET status='paid', received=expected, credited_units=expected, "
                          "credited_micro=credited_micro+?, checked=? WHERE id=?", (micro, time.time(), iid))
             self.credit_user(inv["user_id"], micro, f"{COIN.get(inv['method'], inv['method'])} {iid} (operador)")
+            self._apply_bonus(iid)
         return self.view(self._row("WHERE id=?", (iid,))[0])
 
     def watch_list(self) -> list[dict]:
@@ -768,6 +805,10 @@ def mount(app: FastAPI, *, store, require_admin, current_user, csrf, credit_user
     @app.get("/public/payments")
     def public_payments():
         return {"methods": pay.enabled(), "min_usd": 5, "max_usd": 10_000, "quote_minutes": QUOTE_MIN}
+
+    @app.get("/public/plans")
+    def public_plans():
+        return {"plans": plan_catalog()}
 
     @app.post("/account/invoices", dependencies=[Depends(csrf)], status_code=201)
     def create_invoice(body: InvoiceIn, request: Request, user: dict = Depends(current_user)):

@@ -203,6 +203,27 @@ def test_bitcoin_invoice_flow(c, pay):
     assert any(e["ref"] == f"BTC {inv['id']}" for e in ledger)
 
 
+def test_plans_catalog_is_public(c):
+    plans = {p["id"]: p for p in c.get("/public/plans").json()["plans"]}
+    assert plans["passe_dia"]["price_usd"] == 10 and plans["passe_dia"]["credit_usd"] == 12
+    assert plans["dev_mes"]["price_usd"] == 20 and plans["dev_mes"]["credit_usd"] == 25
+    assert plans["dev_mes"]["bonus_usd"] == 5
+
+
+def test_plan_bundle_credits_price_plus_bonus_once(c, pay):
+    create(c)
+    # pacote Dev: paga US$ 20 (o usd é forçado pro preço do plano) e recebe US$ 25 em crédito
+    inv = c.post("/account/invoices", json={"method": "bitcoin", "usd": 999, "plan": "dev_mes"}, headers=CSRF).json()
+    assert inv["usd"] == 20  # preço do pacote, não o que o cliente mandou
+    pay.chain.by[inv["address"]] = (40_000, 0)  # US$ 20 a US$ 50k/BTC = 40 000 sats, confirmado
+    got = c.get(f"/account/invoices/{inv['id']}").json()
+    assert got["status"] == "paid" and balance(c) == pytest.approx(25)  # 20 pagos + 5 de bônus
+    c.get(f"/account/invoices/{inv['id']}")  # conferir de novo não credita o bônus duas vezes
+    assert balance(c) == pytest.approx(25)
+    assert c.post("/account/invoices", json={"method": "bitcoin", "usd": 10, "plan": "inexistente"},
+                  headers=CSRF).status_code == 422
+
+
 def test_bitcoin_partial_after_expiry_and_late_rate(c, pay):
     create(c)
     inv = c.post("/account/invoices", json={"method": "bitcoin", "usd": 20}, headers=CSRF).json()  # 40 000 sats
