@@ -336,7 +336,8 @@ async function logoutAction() { try { await api("/account/logout", { method: "PO
 function buildConsoleShell() {
   if ($("#bx-rail")) return;
   const rail = h("aside", { id: "bx-rail", class: "bx-rail", "aria-label": "Áreas do console" },
-    h("a", { class: "bx-rail__logo", href: "#/console", "aria-label": "Binary AI OS" }, icon("heart")));
+    h("a", { class: "bx-rail__logo", href: "#/console", "aria-label": "Binary AI OS" },
+      h("img", { class: "bx-rail__heart", src: "/static/media/heart.webp", alt: "", width: 40, height: 40 })));
   for (const [p, l] of NAV.console) rail.append(navlink(p, l, AREA_ICON[p] || "grid"));
   rail.append(h("div", { class: "bx-rail__spring" }));
   const railOut = h("button", { type: "button", class: "bx-rail__out", title: "Sair", "aria-label": "Sair" }, icon("undo"));

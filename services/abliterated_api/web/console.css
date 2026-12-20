@@ -43,6 +43,7 @@ body.bx--console .bx-rail {
 }
 .bx-rail__logo { width: 40px; height: 40px; display: grid; place-items: center; margin-bottom: 10px; color: var(--bx-mint-text); }
 .bx-rail__logo svg { width: 30px; height: 30px; }
+.bx-rail__heart { width: 40px; height: 40px; object-fit: contain; border-radius: 10px; }
 .bx-rail__spring { flex: 1; }
 .bx-rail a, .bx-rail button {
   width: 44px; height: 44px; display: grid; place-items: center; border-radius: 13px;
