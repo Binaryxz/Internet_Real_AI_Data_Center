@@ -198,3 +198,33 @@ body.bx--console .st-chart i { background: var(--bx-mint); border-radius: 3px 3p
   .bx-pagehead__art { justify-self: start; }
   .bx-pagehead__art svg { width: 150px; max-width: 42vw; }
 }
+
+/* ---- itens novos: toggles, marketplace de conectores, mapa de jurisdições, carteira ---- */
+.bx-check { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; font-size: 14px; color: var(--bx-ink); }
+.bx-check input { width: 16px; height: 16px; accent-color: var(--bx-mint); }
+.bx-h4 { font-size: 15px; font-weight: 600; letter-spacing: .01em; color: var(--bx-ink); margin: 0; }
+
+.mkt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.mkt-card { border: 1px solid var(--bx-line); border-radius: 14px; }
+
+/* mapa esquemático do mundo */
+.wm { width: 100%; height: auto; display: block; border-radius: 14px; border: 1px solid var(--bx-line); background: #06110c; }
+.wm-ocean { fill: #06130d; }
+.wm-land { fill: rgba(150, 226, 194, .10); stroke: rgba(150, 226, 194, .22); stroke-width: .5; }
+.wm-pin { stroke: #06110c; stroke-width: .8; }
+.wm-pin--ok, .wm-pin--deep { fill: #8ae9c0; }
+.wm-pin--warn { fill: #e9c46a; }
+.wm-pin--bad { fill: #f08a7a; }
+.wm-label { font-size: 5px; fill: var(--bx-ink-soft); font-family: ui-monospace, Menlo, Consolas, monospace; }
+.wm-count { font-size: 5px; fill: #06271a; font-weight: 700; }
+.wm-legend { gap: 16px; margin-top: 10px; }
+.wm-leg { gap: 6px; }
+.wm-swatch { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+.wm-swatch--ok, .wm-swatch--deep { background: #8ae9c0; }
+.wm-swatch--warn { background: #e9c46a; }
+.wm-swatch--bad { background: #f08a7a; }
+
+/* carteira: chave privada mostrada uma vez */
+.st-secret-wrap { border: 1px solid rgba(240, 138, 122, .4); }
+body.bx--console .st-secret--danger { background: #170a08; border-color: rgba(240, 138, 122, .5); color: var(--bx-bad-dark); }
+.st-secret--danger { word-break: break-all; }

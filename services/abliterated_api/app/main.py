@@ -119,6 +119,8 @@ class AgentRequest(BaseModel):
     max_tokens: int | None = Field(default=None, ge=1, le=131_072)
     key_id: str | None = None  # só no console: a chave que paga o agente
     usar_conectores: bool = True  # o agente usa as ferramentas dos conectores ligados da conta
+    usar_navegador: bool = True  # o agente pode abrir e ler páginas da web (navegador de leitura)
+    usar_carteira: bool = True  # o agente pode listar carteiras e PROPOR envios/compras (o dono aprova)
 
 
 class NewKey(BaseModel):
@@ -763,15 +765,32 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
 
     def _agente_response(key: dict, req: AgentRequest):
         from . import agent as agent_mod
+        from . import browser as browser_mod
         from . import connectors as conn_mod
+        from . import wallets as wallets_mod
         modelo = _agent_model(key, req.model)
 
-        tools, call_tool = ([], None)
-        if req.usar_conectores and key.get("owner"):
+        allow_local = env.get("ABLIT_CONNECTORS_ALLOW_LOCAL") == "1"
+        owner = key.get("owner") or (owner_of(key) if owner_of else None)
+        pairs = []
+        if getattr(req, "usar_navegador", True):
             try:
-                tools, call_tool = conn_mod.account_toolset(store, key["owner"])
+                pairs.append(browser_mod.builtin_tools(allow_local=allow_local))
+            except Exception:  # noqa: BLE001 — navegador quebrado não pode derrubar o agente
+                pass
+        if getattr(req, "usar_carteira", True) and owner:
+            try:
+                pairs.append(wallets_mod.account_wallet_tools(store, owner))
+            except Exception:  # noqa: BLE001 — carteira quebrada não pode derrubar o agente
+                pass
+        if req.usar_conectores and owner:
+            try:
+                pairs.append(conn_mod.account_toolset(store, owner))
             except Exception:  # noqa: BLE001 — conector quebrado não pode derrubar o agente
-                tools, call_tool = ([], None)
+                pass
+        tools, call_tool = conn_mod.merge_toolsets(*pairs) if pairs else ([], None)
+        if not tools:
+            call_tool = None
 
         def chat_step(msgs: list[dict]):
             creq = ChatRequest(model=modelo, messages=msgs, max_tokens=req.max_tokens or 1024)
@@ -1077,7 +1096,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     from . import hosting
     hosting.mount(app, store=store, require_admin=require_admin, current_user=acc["current_user"], csrf=acc["csrf"])
     from . import wallets
-    wallets.mount(app, store=store, current_user=acc["current_user"], csrf=acc["csrf"])
+    wallets.mount(app, store=store, current_user=acc["current_user"], csrf=acc["csrf"],
+                  require_key=require_key, owner_of=owner_of)
     from . import connectors
     connectors.mount(app, store=store, current_user=acc["current_user"], csrf=acc["csrf"],
                      allow_local=env.get("ABLIT_CONNECTORS_ALLOW_LOCAL") == "1")

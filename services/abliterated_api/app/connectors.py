@@ -36,12 +36,43 @@ MCP_TIMEOUT = 25.0          # um passo de ferramenta não pode travar o agente
 MAX_RESULT_CHARS = 8000     # corta resultado gigante antes de voltar pro modelo
 MAX_TOOLS = 24              # teto de ferramentas que o agente enxerga de uma vez
 
-# Sugestões honestas: exemplos de servidores MCP abertos. NÃO hospedamos nenhum; é só ponto de partida.
-# O cliente pode apontar para qualquer servidor MCP remoto (Streamable HTTP).
+# Marketplace de conectores (estilo "plugins/connectors do Claude), mas ABERTO: o catálogo do Claude é
+# fechado e não dá pra importar. Então listamos servidores MCP REMOTOS públicos e conhecidos (padrão
+# Streamable HTTP, o mesmo dos conectores do Claude) — NÃO hospedamos nenhum deles; são de terceiros.
+# "Adicionar" pré-preenche a URL; o cliente confirma a URL/token na doc do provedor. A URL pode mudar;
+# se falhar, o próprio probe mostra o erro. `remote` é o curinga pra qualquer outro servidor MCP.
 CATALOG = [
-    {"slug": "remote", "name": "Servidor MCP remoto", "needs_token": "optional",
-     "description": "Qualquer servidor MCP (Streamable HTTP) por URL. É o mesmo padrão aberto que os "
-                    "conectores do Claude usam — cole a URL e, se precisar, um token."},
+    {"slug": "remote", "name": "Servidor MCP remoto", "category": "Geral", "needs_token": "optional",
+     "url": "", "docs": "https://modelcontextprotocol.io/",
+     "description": "Qualquer servidor MCP (Streamable HTTP) por URL. O mesmo padrão aberto dos conectores "
+                    "do Claude — cole a URL e, se precisar, um token."},
+    {"slug": "deepwiki", "name": "DeepWiki", "category": "Código", "needs_token": "none",
+     "url": "https://mcp.deepwiki.com/mcp", "docs": "https://deepwiki.com/",
+     "description": "Pergunte sobre qualquer repositório público do GitHub (documentação gerada)."},
+    {"slug": "context7", "name": "Context7", "category": "Código", "needs_token": "optional",
+     "url": "https://mcp.context7.com/mcp", "docs": "https://context7.com/",
+     "description": "Documentação atualizada de bibliotecas e frameworks, direto no contexto do agente."},
+    {"slug": "huggingface", "name": "Hugging Face", "category": "IA e dados", "needs_token": "optional",
+     "url": "https://huggingface.co/mcp", "docs": "https://huggingface.co/settings/mcp",
+     "description": "Busca modelos, datasets e Spaces no Hugging Face."},
+    {"slug": "github", "name": "GitHub", "category": "Código", "needs_token": "required",
+     "url": "https://api.githubcopilot.com/mcp/", "docs": "https://github.com/github/github-mcp-server",
+     "description": "Repositórios, issues e pull requests do GitHub. Precisa de token do GitHub."},
+    {"slug": "sentry", "name": "Sentry", "category": "Observabilidade", "needs_token": "required",
+     "url": "https://mcp.sentry.dev/mcp", "docs": "https://docs.sentry.io/product/sentry-mcp/",
+     "description": "Erros e issues do Sentry do seu projeto."},
+    {"slug": "linear", "name": "Linear", "category": "Produtividade", "needs_token": "required",
+     "url": "https://mcp.linear.app/mcp", "docs": "https://linear.app/docs/mcp",
+     "description": "Tarefas e projetos no Linear."},
+    {"slug": "notion", "name": "Notion", "category": "Produtividade", "needs_token": "required",
+     "url": "https://mcp.notion.com/mcp", "docs": "https://developers.notion.com/docs/mcp",
+     "description": "Páginas e bancos de dados do Notion."},
+    {"slug": "stripe", "name": "Stripe", "category": "Pagamentos", "needs_token": "required",
+     "url": "https://mcp.stripe.com", "docs": "https://docs.stripe.com/mcp",
+     "description": "Consultas e operações na conta Stripe. Precisa de chave da Stripe."},
+    {"slug": "cloudflare-docs", "name": "Cloudflare Docs", "category": "Código", "needs_token": "none",
+     "url": "https://docs.mcp.cloudflare.com/mcp", "docs": "https://developers.cloudflare.com/agents/model-context-protocol/",
+     "description": "Documentação da Cloudflare para consulta."},
 ]
 CATALOG_SLUGS = {c["slug"] for c in CATALOG}
 
@@ -250,6 +281,36 @@ def account_toolset(store, user_id: str, *, post: Post | None = None):
     return tools, call_tool
 
 
+def merge_toolsets(*pairs):
+    """Junta vários (tools, call_tool) num só. Nomes repetidos ganham sufixo; cada nome vai pro
+    call_tool de origem. Usado pra somar o navegador embutido com os conectores da conta."""
+    tools: list[dict] = []
+    dispatch: dict[str, Callable[[str, dict], str]] = {}
+    seen: set[str] = set()
+    for pair in pairs:
+        if not pair:
+            continue
+        ptools, pcall = pair
+        if not ptools or not pcall:
+            continue
+        for t in ptools:
+            nome = t.get("nome")
+            if not nome:
+                continue
+            exposed = nome if nome not in seen else f"{nome}#{len(dispatch)}"
+            seen.add(exposed)
+            tools.append({**t, "nome": exposed})
+            dispatch[exposed] = (pcall, nome)
+
+    def call_tool(nome: str, args: dict) -> str:
+        if nome not in dispatch:
+            return f"Erro: ferramenta desconhecida '{nome}'."
+        pcall, real = dispatch[nome]
+        return pcall(real, args or {})
+
+    return tools, call_tool
+
+
 # --------------------------------------------------------------------- rotas
 def mount(app: FastAPI, *, store, current_user, csrf, allow_local: bool = False, post: Post | None = None) -> None:
     store.q("CREATE TABLE IF NOT EXISTS account_connectors (id TEXT PRIMARY KEY, user_id TEXT, slug TEXT, "
@@ -274,10 +335,16 @@ def mount(app: FastAPI, *, store, current_user, csrf, allow_local: bool = False,
 
     @app.get("/public/connectors")
     def catalog():
-        return {"catalog": CATALOG,
-                "note": "Padrão aberto (MCP, Streamable HTTP). Não hospedamos conectores de terceiros; "
-                        "você liga o servidor MCP que quiser e o agente passa a usar as ferramentas dele. "
-                        "A saída de rede do servidor também depende da política da sua instância."}
+        cats = []
+        for c in CATALOG:
+            cat = c.get("category", "Geral")
+            if cat not in cats:
+                cats.append(cat)
+        return {"catalog": CATALOG, "categories": cats,
+                "note": "Marketplace aberto (MCP, Streamable HTTP — o mesmo padrão dos conectores do Claude). "
+                        "Não hospedamos conectores de terceiros: ligamos você a servidores MCP públicos e você "
+                        "também pode apontar para qualquer outro. Confirme URL e token na doc do provedor. "
+                        "A saída de rede do servidor depende da política da sua instância."}
 
     @app.get("/account/connectors")
     def list_connectors(user: dict = Depends(current_user)):

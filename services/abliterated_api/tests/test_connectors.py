@@ -183,3 +183,28 @@ def test_agente_console_uses_connector(c, up, monkeypatch):
            if (d := line.strip()[5:].strip()) and line.strip().startswith("data:") and d != "[DONE]"]
     tool_evs = [e for e in evs if "ferramenta" in e]
     assert tool_evs and tool_evs[0]["resultado"] == "a soma é 42"
+
+
+# ------------------------------------------------------------------ marketplace + merge
+def test_marketplace_catalog_is_public(c):
+    d = c.get("/public/connectors").json()
+    slugs = {x["slug"] for x in d["catalog"]}
+    assert "remote" in slugs and len(d["catalog"]) >= 5  # é um marketplace, não um item só
+    assert "deepwiki" in slugs and "github" in slugs
+    assert "categories" in d and d["categories"]
+    gh = next(x for x in d["catalog"] if x["slug"] == "github")
+    assert gh["needs_token"] == "required" and gh["url"].startswith("http")
+
+
+def test_merge_toolsets_dedupes_and_dispatches():
+    ta = ([{"nome": "x", "descricao": "a", "schema": {}}], lambda n, a: f"A:{n}")
+    tb = ([{"nome": "x", "descricao": "b", "schema": {}},
+           {"nome": "y", "descricao": "b", "schema": {}}], lambda n, a: f"B:{n}")
+    tools, call = connectors.merge_toolsets(ta, tb)
+    names = [t["nome"] for t in tools]
+    assert names[0] == "x" and names[2] == "y"
+    assert names[1] != "x"  # o repetido ganhou sufixo
+    assert call("x", {}) == "A:x"            # 1º mantém o nome e cai no call de origem
+    assert call(names[1], {}) == "B:x"       # o repetido cai no 2º call com o nome real
+    assert call("y", {}) == "B:y"
+    assert "desconhecida" in call("zzz", {})

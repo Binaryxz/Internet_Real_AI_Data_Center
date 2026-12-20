@@ -643,14 +643,60 @@ const HOST_ST = { pending: ["aguardando o operador", "wait"], provisioning: ["su
   live: ["no ar", "ok"], declined: ["recusado", "bad"] };
 const gbRam = (mb) => `${Math.round(mb / 1024)} GB`;
 
-function hostingPlanCard(p) {
+// Silhuetas de continentes bem simplificadas (lng,lat) só pra leitura do mapa — é um mapa esquemático.
+const CONTINENTS = [
+  [[-168,65],[-150,70],[-95,70],[-60,60],[-55,50],[-75,45],[-80,25],[-98,18],[-105,23],[-118,33],[-125,48],[-140,60]],
+  [[-81,8],[-60,10],[-35,-5],[-40,-23],[-55,-35],[-68,-52],[-75,-45],[-72,-18],[-81,8]],
+  [[-10,36],[-10,44],[0,50],[-5,58],[5,62],[28,60],[40,48],[28,40],[20,38],[10,37]],
+  [[-17,14],[10,37],[32,32],[43,12],[51,12],[40,-5],[40,-25],[20,-35],[15,-30],[8,4]],
+  [[28,40],[40,48],[60,55],[90,55],[130,60],[142,45],[122,40],[120,22],[105,10],[92,20],[77,8],[70,25],[55,25],[43,12],[32,32]],
+  [[113,-22],[130,-12],[142,-11],[153,-28],[146,-38],[135,-35],[115,-34]],
+];
+const wmX = (lng) => lng + 180;
+const wmY = (lat) => 90 - lat;
+const TIER_ROLE = { fora14: "ok", nove14: "warn", cinco: "bad" };
+
+function worldMap(pins, { height = 280 } = {}) {
+  const land = CONTINENTS.map((poly) =>
+    svgel("path", { class: "wm-land", d: poly.map((p, i) => `${i ? "L" : "M"}${wmX(p[0]).toFixed(1)} ${wmY(p[1]).toFixed(1)}`).join(" ") + " Z" }));
+  const dots = [];
+  pins.forEach((p) => {
+    const x = wmX(p.lng), y = wmY(p.lat);
+    dots.push(svgel("circle", { class: `wm-pin wm-pin--${p.role || "deep"}`, cx: x, cy: y, r: p.r || 3.2 },
+      svgel("title", {}, p.title || p.label || "")));
+    if (p.count) dots.push(svgel("text", { class: "wm-count", x, y: y + 1.6, "text-anchor": "middle" }, String(p.count)));
+    if (p.label) dots.push(svgel("text", { class: "wm-label", x: x + 4.5, y: y + 1.5 }, p.label));
+  });
+  return svgel("svg", { class: "wm", viewBox: "0 0 360 180", height: String(height),
+    preserveAspectRatio: "xMidYMid meet", role: "img" },
+    svgel("rect", { class: "wm-ocean", x: 0, y: 0, width: 360, height: 180 }), land, dots);
+}
+
+const tierLegend = (tiers) => h("div", { class: "bx-hstack bx-wrap wm-legend" },
+  tiers.map((t) => h("span", { class: "bx-hstack wm-leg" },
+    h("i", { class: `wm-swatch wm-swatch--${TIER_ROLE[t.code] || "deep"}` }), h("span", { class: "bx-small" }, t.label))));
+
+function hostingPlanCard(p, instances = 1) {
   const q = p.quote;
+  const total = instances > 1 ? (q.total_usd_month * instances) : q.total_usd_month;
   return h("div", { class: "st-card bx-stack-v" },
     h("div", { class: "bx-hstack" }, h("h3", { class: "bx-h3" }, p.name), tag(p.id, "deep")),
-    h("div", { class: "st-account" }, `${usd(q.total_usd_month)}/mês`),
-    h("p", { class: "bx-small bx-muted" }, `Base Flux ${usd(q.base_usd_month)} + margem ${q.margin_pct}% (${usd(q.margin_usd_month)})`),
+    h("div", { class: "st-account" }, `${usd(q.total_usd_month)}/mês`, instances > 1 ? h("span", { class: "bx-small bx-muted" }, ` × ${instances} = ${usd(total)}/mês`) : null),
+    h("p", { class: "bx-small bx-muted" }, `Base Flux ${usd(q.base_usd_month)} + margem ${q.margin_pct}% (${usd(q.margin_usd_month)}) por instância`),
     h("p", { class: "bx-prose" }, p.note),
     h("div", { class: "bx-small bx-muted" }, `${p.cpu} vCPU · ${gbRam(p.ram_mb)} RAM · ${p.hdd_gb} GB SSD`));
+}
+
+function hostingPrivacyMap(d) {
+  const pins = d.jurisdictions.map((j) => ({ lng: j.lng, lat: j.lat, role: TIER_ROLE[j.tier] || "deep",
+    label: j.code, title: `${j.name} — ${(d.tiers.find((t) => t.code === j.tier) || {}).label || ""}` }));
+  return h("div", { class: "st-card bx-stack-v" },
+    h("h3", { class: "bx-h3" }, "Onde é mais privado"),
+    h("p", { class: "bx-small bx-muted" }, "Cada país é colorido pela participação em acordos de inteligência. Verde = fora dos 14 Eyes (mais privado); vermelho = núcleo 5 Eyes."),
+    worldMap(pins, { height: 300 }),
+    tierLegend(d.tiers),
+    h("div", { class: "bx-stack-v bx-mt-4" }, d.tiers.map((t) => h("p", { class: "bx-small bx-muted" },
+      h("b", {}, `${t.label}: `), t.note))));
 }
 
 async function pageHosting() {
@@ -663,11 +709,13 @@ async function pageHosting() {
       "Suba um modelo obliterado numa instância dedicada no Run-on-Flux, na região que fizer sentido pra você. Preço mensal estimado, já com a nossa margem. A instância é sua e a marca é a sua (white-label).",
       [S.me ? h("a", { class: "bx-btn", href: "#/console/hospedagem" }, "Pedir instância")
         : h("a", { class: "bx-btn", href: "#/criar-conta" }, "Criar conta para pedir")]),
+    h("div", { class: "bx-mt-5" }, hostingPrivacyMap(d)),
     h("h3", { class: "bx-h3 bx-mt-6" }, "Jurisdições"),
     h("div", { class: "st-grid3 bx-mt-4" }, d.jurisdictions.map(jcard)),
     h("p", { class: "bx-small bx-muted bx-mt-4" }, d.geo_note),
     h("h3", { class: "bx-h3 bx-mt-6" }, "Planos"),
-    h("div", { class: "st-split bx-mt-4" }, d.plans.map(hostingPlanCard)),
+    h("p", { class: "bx-small bx-muted bx-mt-2" }, d.multi_note),
+    h("div", { class: "st-split bx-mt-4" }, d.plans.map((p) => hostingPlanCard(p))),
     h("p", { class: "bx-small bx-muted bx-mt-5" }, `${d.disclaimer} ${d.gpu_note}`));
 }
 
@@ -675,67 +723,174 @@ async function pageHostingConsole() {
   const [d, mine] = await Promise.all([get("/public/hosting"), get("/account/hosting/requests")]);
   const jur = select(d.jurisdictions.map((j) => [j.code, `${j.name}${j.recommended ? " · mais privada" : ""}`]));
   const plan = select(d.plans.map((p) => [p.id, `${p.name} — ${usd(p.quote.total_usd_month)}/mês`]));
+  const insts = select(Array.from({ length: d.max_instances }, (_, i) => [String(i + 1), `${i + 1} instância${i ? "s" : ""}`]));
   const model = input({ placeholder: "Nome do seu modelo (opcional)", maxlength: 120 });
   const notes = h("textarea", { class: "bx-textarea", id: `f${++uid}`, rows: 3, placeholder: "Detalhes: tamanho do modelo, de onde vêm os pesos, requisitos (opcional)" });
   const planBox = h("div", { class: "st-card bx-stack-v" });
-  const drawPlan = () => planBox.replaceChildren(hostingPlanCard(d.plans.find((p) => p.id === plan.value) || d.plans[0]));
+  const drawPlan = () => planBox.replaceChildren(hostingPlanCard(d.plans.find((p) => p.id === plan.value) || d.plans[0], +insts.value));
   drawPlan();
   plan.addEventListener("change", drawPlan);
+  insts.addEventListener("change", drawPlan);
   const go = h("button", { class: "bx-btn", type: "submit" }, "Pedir instância");
   const jName = (code) => (d.jurisdictions.find((j) => j.code === code) || {}).name || code;
   const listBox = h("div", { class: "bx-stack-v" });
-  const drawList = (rows) => listBox.replaceChildren(table([
+  const mapBox = h("div", {});
+  const drawMap = (rows) => {
+    const act = rows.filter((r) => r.status === "live" || r.status === "provisioning");
+    mapBox.replaceChildren(act.length
+      ? h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Suas instâncias ativas"),
+          worldMap(act.map((r) => ({ lng: r.lng, lat: r.lat, role: TIER_ROLE[r.tier] || "deep",
+            count: r.instances, title: `${r.jurisdiction_name}: ${r.instances} instância(s)` })), { height: 280 }),
+          h("p", { class: "bx-small bx-muted" }, `${act.reduce((s, r) => s + (r.instances || 1), 0)} instância(s) no ar, em ${new Set(act.map((r) => r.jurisdiction)).size} jurisdição(ões).`))
+      : h("div", { class: "st-card" }, h("p", { class: "bx-small bx-muted" }, "Quando o operador subir as suas instâncias, elas aparecem aqui no mapa.")));
+  };
+  const drawList = (rows) => { drawMap(rows); listBox.replaceChildren(table([
     { label: "Jurisdição", get: (r) => jName(r.jurisdiction) },
     { label: "Plano", get: (r) => r.plan_id },
+    { label: "Instâncias", num: true, get: (r) => String(r.instances || 1) },
     { label: "Estimativa", num: true, get: (r) => usd(r.quote_usd) },
     { label: "Estado", get: (r) => tag(...(HOST_ST[r.status] || [r.status])) },
-  ], rows, "Nenhum pedido ainda."));
+  ], rows, "Nenhum pedido ainda.")); };
   drawList(mine);
   const form = h("form", { class: "st-form" }, field("Jurisdição", jur), field("Plano", plan),
+    field("Quantas instâncias (descentralização)", insts),
     field("Nome do modelo", model), field("Observações", notes), h("div", {}, go));
   form.addEventListener("submit", busy(go, async () => {
     await api("/account/hosting/requests", { method: "POST",
-      body: { jurisdiction: jur.value, plan_id: plan.value, model_name: model.value.trim() || null, notes: notes.value.trim() || null } });
+      body: { jurisdiction: jur.value, plan_id: plan.value, instances: +insts.value,
+        model_name: model.value.trim() || null, notes: notes.value.trim() || null } });
     toast("Pedido registrado. O operador vai cotar e subir a instância; nada é cobrado automaticamente.");
     model.value = ""; notes.value = "";
     drawList(await get("/account/hosting/requests"));
   }));
   return wrap(
     pagehead("Hospedagem", "Pedir instância dedicada",
-      "Escolha a jurisdição e o plano. O pedido vai pro operador: ele cota, sobe a instância no Run-on-Flux e te avisa. Nada é cobrado automaticamente."),
+      "Escolha a jurisdição, o plano e quantas instâncias quer (descentralização). O pedido vai pro operador: ele cota, sobe as instâncias no Run-on-Flux e te avisa. Nada é cobrado automaticamente."),
     h("div", { class: "st-split" }, h("div", { class: "st-card st-form" }, form), planBox),
+    h("div", { class: "bx-mt-5" }, mapBox),
     h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Seus pedidos"), listBox),
     h("p", { class: "bx-small bx-muted bx-mt-4" }, `${d.geo_note} ${d.disclaimer}`));
 }
 
+const WKIND = { receive: ["recebimento", "deep"], metamask: ["MetaMask", "ok"], generated: ["gerada", "wait"] };
+const ethToWeiHex = (amt) => {
+  const [i, f = ""] = String(amt).split(".");
+  const wei = BigInt(i || "0") * (10n ** 18n) + BigInt((f + "0".repeat(18)).slice(0, 18) || "0");
+  return "0x" + wei.toString(16);
+};
+
 async function pageWallet() {
-  const [meta, wallets] = await Promise.all([get("/public/wallet-coins"), get("/account/wallets")]);
+  const [meta, wallets, card, reqs] = await Promise.all([
+    get("/public/wallet-coins"), get("/account/wallets"), get("/account/card"), get("/account/wallet/requests")]);
+  const copy = (v) => btn("Copiar", async () => { await navigator.clipboard.writeText(v); toast("Copiado."); }, "bx-btn--plain bx-btn--sm");
+  const walletsBox = h("div", { class: "bx-stack-v" });
+  const reqBox = h("div", { class: "bx-stack-v" });
+  const reloadAll = async () => { drawWallets(await get("/account/wallets")); drawReqs(await get("/account/wallet/requests")); };
+
+  // ---- conectar MetaMask
+  const connectMM = btn("Conectar MetaMask", async () => {
+    if (!window.ethereum) { toast("MetaMask não encontrada neste navegador.", true); return; }
+    try {
+      const accs = await window.ethereum.request({ method: "eth_requestAccounts" });
+      if (!accs || !accs[0]) { toast("Nenhuma conta selecionada.", true); return; }
+      await api("/account/wallets/metamask", { method: "POST", body: { address: accs[0], label: "MetaMask" } });
+      toast("MetaMask conectada."); reloadAll();
+    } catch (e) { toast("Conexão cancelada.", true); }
+  });
+
+  // ---- gerar carteira (chave privada aparece uma vez)
+  const genBox = h("div", {});
+  const genBtn = btn("Gerar carteira nova", async () => {
+    const { data } = await api("/account/wallets/generate", { method: "POST", body: {} });
+    genBox.replaceChildren(h("div", { class: "st-card bx-stack-v st-secret-wrap" },
+      h("div", { class: "bx-hstack" }, tag("Carteira gerada", "wait"), h("b", {}, "ANOTE a chave privada agora")),
+      h("p", { class: "bx-small bx-muted" }, data.warning),
+      h("label", { class: "bx-small" }, "Endereço público"), h("div", { class: "st-secret" }, data.address), copy(data.address),
+      h("label", { class: "bx-small bx-mt-4" }, "Chave privada (só agora)"), h("div", { class: "st-secret st-secret--danger" }, data.private_key), copy(data.private_key),
+      btn("Já anotei, esconder", () => genBox.replaceChildren(), "bx-btn--sm bx-btn--ghost")));
+    reloadAll();
+  });
+
+  // ---- endereço de recebimento manual
   const coin = select(meta.coins.map((c) => [c.code, c.name]));
   const addr = input({ placeholder: "Endereço de recebimento", maxlength: 120 });
-  const label = input({ placeholder: "Rótulo (opcional). Ex.: carteira do agente", maxlength: 80 });
-  const go = h("button", { class: "bx-btn", type: "submit" }, "Adicionar");
-  const listBox = h("div", { class: "bx-stack-v" });
-  const copy = (v) => btn("Copiar", async () => { await navigator.clipboard.writeText(v); toast("Copiado."); }, "bx-btn--plain bx-btn--sm");
-  const drawList = (rows) => listBox.replaceChildren(rows.length
+  const label = input({ placeholder: "Rótulo (opcional)", maxlength: 80 });
+  const addGo = h("button", { class: "bx-btn", type: "submit" }, "Adicionar");
+  const addForm = h("form", { class: "st-form" }, field("Moeda", coin), field("Endereço", addr), field("Rótulo", label), h("div", {}, addGo));
+  addForm.addEventListener("submit", busy(addGo, async () => {
+    if (!addr.value.trim()) { toast("Cole o endereço.", true); return; }
+    await api("/account/wallets", { method: "POST", body: { coin: coin.value, address: addr.value.trim(), label: label.value.trim() || null } });
+    addr.value = ""; label.value = ""; toast("Endereço adicionado."); reloadAll();
+  }));
+
+  // ---- cartão cripto (agnóstico de emissor)
+  const cardProv = input({ placeholder: "Provedor do cartão. Ex.: Holyheld, Gnosis Pay…", maxlength: 80, value: card.provider || "" });
+  const cardNote = input({ placeholder: "Observação (opcional)", maxlength: 300, value: card.note || "" });
+  const cardGo = h("button", { class: "bx-btn", type: "submit" }, "Salvar cartão");
+  const cardForm = h("form", { class: "st-form" }, field("Provedor", cardProv), field("Observação", cardNote), h("div", {}, cardGo));
+  cardForm.addEventListener("submit", busy(cardGo, async () => {
+    await api("/account/card", { method: "POST", body: { provider: cardProv.value.trim() || null, note: cardNote.value.trim() || null } });
+    toast("Cartão salvo.");
+  }));
+
+  // ---- lista de carteiras
+  const drawWallets = (rows) => walletsBox.replaceChildren(rows.length
     ? h("div", { class: "bx-stack-v" }, rows.map((w) => h("div", { class: "st-card bx-stack-v" },
-        h("div", { class: "bx-hstack" }, tag(w.coin, "deep"), w.label ? h("span", { class: "bx-small" }, w.label) : null),
+        h("div", { class: "bx-hstack bx-wrap" }, tag(...(WKIND[w.kind] || [w.kind, "deep"])), tag(w.coin, "deep"),
+          w.label ? h("span", { class: "bx-small" }, w.label) : null),
         h("div", { class: "st-secret" }, w.address),
         h("div", { class: "bx-hstack" }, copy(w.address),
-          btn("Remover", async () => { await api(`/account/wallets/${w.id}`, { method: "DELETE" }); toast("Removido."); drawList(await get("/account/wallets")); }, "bx-btn--sm bx-btn--danger")))))
-    : h("p", { class: "bx-small bx-muted" }, "Nenhum endereço ainda."));
-  drawList(wallets);
-  const form = h("form", { class: "st-form" }, field("Moeda", coin), field("Endereço", addr), field("Rótulo", label), h("div", {}, go));
-  form.addEventListener("submit", busy(go, async () => {
-    if (!addr.value.trim()) { toast("Cole o endereço de recebimento.", true); return; }
-    await api("/account/wallets", { method: "POST", body: { coin: coin.value, address: addr.value.trim(), label: label.value.trim() || null } });
-    addr.value = ""; label.value = "";
-    toast("Endereço adicionado.");
-    drawList(await get("/account/wallets"));
-  }));
+          btn("Remover", async () => { await api(`/account/wallets/${w.id}`, { method: "DELETE" }); toast("Removido."); reloadAll(); }, "bx-btn--sm bx-btn--danger")))))
+    : h("p", { class: "bx-small bx-muted" }, "Nenhuma carteira ainda. Conecte a MetaMask, gere uma ou adicione um endereço."));
+
+  // ---- pedidos do agente (o dono aprova)
+  const REQ_ST = { pending: ["aguardando", "wait"], approved: ["aprovado", "ok"], rejected: ["recusado", "bad"] };
+  const signSend = async (r) => {
+    const w = (await get("/account/wallets")).find((x) => x.coin === "ETH" && (x.kind === "metamask" || x.kind === "generated"));
+    if (!window.ethereum || !w) { toast("Conecte a MetaMask (ETH) para assinar.", true); return; }
+    try {
+      const [from] = await window.ethereum.request({ method: "eth_requestAccounts" });
+      const tx = await window.ethereum.request({ method: "eth_sendTransaction",
+        params: [{ from, to: r.to_addr, value: ethToWeiHex(r.amount) }] });
+      await api(`/account/wallet/requests/${r.id}/approve`, { method: "POST", body: { tx_hash: tx } });
+      toast("Enviado e aprovado."); reloadAll();
+    } catch (e) { toast("Assinatura cancelada.", true); }
+  };
+  const reqCard = (r) => {
+    const desc = r.type === "card" ? `Cartão: ${usd(r.amount)} em ${r.merchant}` : `Enviar ${r.amount} ${r.coin} → ${r.to_addr}`;
+    const actions = [];
+    if (r.status === "pending") {
+      if (r.type === "send" && r.coin === "ETH") actions.push(btn("Assinar na MetaMask", () => signSend(r), "bx-btn--sm"));
+      actions.push(btn("Aprovar", async () => { await api(`/account/wallet/requests/${r.id}/approve`, { method: "POST", body: {} }); toast("Aprovado."); reloadAll(); }, "bx-btn--sm bx-btn--ghost"));
+      actions.push(btn("Recusar", async () => { await api(`/account/wallet/requests/${r.id}/reject`, { method: "POST", body: {} }); toast("Recusado."); reloadAll(); }, "bx-btn--sm bx-btn--danger"));
+    }
+    return h("div", { class: "st-card bx-stack-v" },
+      h("div", { class: "bx-hstack bx-wrap" }, tag(...(REQ_ST[r.status] || [r.status])),
+        h("span", { class: "bx-small bx-muted" }, `pedido pelo ${r.source === "agent" ? "agente" : "API"}`)),
+      h("div", {}, desc),
+      r.note ? h("p", { class: "bx-small bx-muted" }, r.note) : null,
+      r.tx_hash ? h("p", { class: "bx-small bx-muted" }, `tx: ${r.tx_hash}`) : null,
+      actions.length ? h("div", { class: "bx-hstack bx-wrap" }, actions) : null);
+  };
+  const drawReqs = (rows) => reqBox.replaceChildren(rows.length
+    ? h("div", { class: "bx-stack-v" }, rows.map(reqCard))
+    : h("p", { class: "bx-small bx-muted" }, "Sem pedidos. Quando o agente propuser um envio ou uma compra, ele aparece aqui para a sua aprovação."));
+
+  drawWallets(wallets); drawReqs(reqs);
   return wrap(
-    pagehead("Carteira", "Endereços de recebimento",
-      "Guarde os seus endereços cripto de recebimento — por exemplo, para o seu agente mostrar onde receber. Só recebimento: a Binary não custodia nem movimenta fundos; o endereço é seu."),
-    h("div", { class: "st-split" }, h("div", { class: "st-card st-form" }, form), listBox),
+    pagehead("Carteira", "Carteira do agente",
+      "Conecte a sua MetaMask ou gere uma carteira (você anota a chave privada). O agente pode listar e PROPOR envios e compras — mas nada sai sem a sua aprovação. A Binary não custodia nem guarda chave privada.",
+      [h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/console/agente" }, "Ir para o agente")]),
+    h("div", { class: "st-split" },
+      h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Adicionar carteira"),
+        h("div", { class: "bx-hstack bx-wrap" }, connectMM, genBtn), genBox,
+        h("p", { class: "bx-small bx-muted bx-mt-4" }, "Ou cole um endereço de recebimento:"), addForm),
+      h("div", { class: "bx-stack-v" }, h("h3", { class: "bx-h3" }, "Suas carteiras"), walletsBox)),
+    h("div", { class: "st-split bx-mt-5" },
+      h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Cartão cripto"),
+        h("p", { class: "bx-small bx-muted" }, "Agnóstico de emissor: diga qual provedor você usa. O agente pode PROPOR compras no cartão; você aprova. Não integramos emissor por padrão (é decisão/custo seu)."),
+        cardForm),
+      h("div", { class: "bx-stack-v" }, h("h3", { class: "bx-h3" }, "Pedidos do agente"), reqBox)),
     h("p", { class: "bx-small bx-muted bx-mt-4" }, meta.note));
 }
 
@@ -745,6 +900,24 @@ async function pageConnectors() {
   const url = input({ placeholder: "https://servidor-mcp.exemplo.com/mcp", maxlength: 400 });
   const token = input({ placeholder: "Token (opcional)", maxlength: 4000, autocomplete: "off" });
   const go = h("button", { class: "bx-btn", type: "submit" }, "Conectar");
+  let curSlug = "remote";
+  const tokenBadge = { none: null, optional: ["token opcional", "wait"], required: ["precisa de token", "warn"] };
+  const marketCard = (it) => h("div", { class: "st-card bx-stack-v mkt-card" },
+    h("div", { class: "bx-hstack bx-wrap" }, h("h4", { class: "bx-h4" }, it.name), tag(it.category, "deep"),
+      tokenBadge[it.needs_token] ? tag(...tokenBadge[it.needs_token]) : null),
+    h("p", { class: "bx-small bx-muted" }, it.description),
+    h("div", { class: "bx-hstack bx-wrap" },
+      it.slug !== "remote" ? btn("Adicionar", () => {
+        curSlug = it.slug; name.value = it.name; url.value = it.url || ""; token.value = "";
+        if (it.needs_token === "required") { token.focus(); toast("Cole o token do provedor e clique Conectar."); }
+        else { (url.value ? token : url).focus(); }
+        name.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, "bx-btn--sm") : h("span", { class: "bx-small bx-muted" }, "Cole a URL abaixo"),
+      it.docs ? h("a", { class: "bx-link bx-small", href: it.docs, target: "_blank", rel: "noopener" }, "Documentação") : null));
+  const marketBox = h("div", { class: "bx-stack-v" },
+    h("h3", { class: "bx-h3" }, "Marketplace de conectores"),
+    h("p", { class: "bx-small bx-muted" }, meta.note),
+    h("div", { class: "mkt-grid" }, meta.catalog.map(marketCard)));
   const listBox = h("div", { class: "bx-stack-v" });
   const toolTag = (t) => h("span", { class: "bx-tag", title: t.description || "" }, t.name);
   const card = (co) => {
@@ -770,17 +943,18 @@ async function pageConnectors() {
   form.addEventListener("submit", busy(go, async () => {
     if (!name.value.trim() || !url.value.trim()) { toast("Dê um nome e a URL do servidor MCP.", true); return; }
     const { data } = await api("/account/connectors", { method: "POST",
-      body: { name: name.value.trim(), url: url.value.trim(), token: token.value.trim() || null, slug: "remote" } });
-    name.value = ""; url.value = ""; token.value = "";
+      body: { name: name.value.trim(), url: url.value.trim(), token: token.value.trim() || null, slug: curSlug } });
+    name.value = ""; url.value = ""; token.value = ""; curSlug = "remote";
     toast(`Conectado: ${data.tools.length} ferramenta(s).`);
     drawList(await get("/account/connectors"));
   }));
   return wrap(
     pagehead("Ferramentas", "Conectores",
-      "Ligue qualquer servidor MCP (o mesmo padrão aberto dos conectores do Claude) e o seu agente contínuo passa a enxergar e usar as ferramentas dele. Nada da conversa é salvo; o token fica guardado e nunca é devolvido.",
+      "Marketplace aberto de conectores (MCP) — o mesmo padrão dos conectores do Claude. Ligue um da lista ou aponte qualquer servidor MCP, e o seu agente contínuo passa a usar as ferramentas dele. Nada da conversa é salvo; o token fica guardado e nunca é devolvido.",
       [h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/console/agente" }, "Ir para o agente")]),
-    h("div", { class: "st-split" }, h("div", { class: "st-card st-form" }, form), listBox),
-    h("p", { class: "bx-small bx-muted bx-mt-4" }, meta.note));
+    h("div", { class: "st-card" }, marketBox),
+    h("h3", { class: "bx-h3 bx-mt-6" }, "Ligar um servidor MCP"),
+    h("div", { class: "st-split bx-mt-4" }, h("div", { class: "st-card st-form" }, form), listBox));
 }
 
 async function pageTerms() {
@@ -1509,6 +1683,10 @@ async function pageAgent() {
   const model = select([["", "Automático"], ...avail.map((m) => [m.id, m.id])]);
   const steps = input({ type: "number", min: 1, max: 20, value: 6 });
   const maxTok = input({ type: "number", min: 1, max: 8192, value: 1024 });
+  const navToggle = h("input", { type: "checkbox", id: `f${++uid}`, checked: true });
+  const walToggle = h("input", { type: "checkbox", id: `f${++uid}`, checked: true });
+  const connToggle = h("input", { type: "checkbox", id: `f${++uid}`, checked: true });
+  const toggleRow = (box, label) => h("label", { class: "bx-check", for: box.id }, box, h("span", {}, label));
   const objetivo = h("textarea", { class: "bx-textarea", id: `f${++uid}`, rows: 5,
     placeholder: "Descreva a tarefa. Ex.: pesquise o tema, organize em tópicos e escreva um resumo final." });
   const log = h("div", { class: "st-chat bx-stack-v", "aria-live": "polite" });
@@ -1534,7 +1712,8 @@ async function pageAgent() {
     const r = await fetch("/account/agente", { method: "POST", credentials: "same-origin",
       headers: { "content-type": "application/json", "x-bx-csrf": "1" },
       body: JSON.stringify({ objetivo: obj, key_id: key.value, model: model.value || null,
-        max_passos: +steps.value, max_tokens: +maxTok.value }) });
+        max_passos: +steps.value, max_tokens: +maxTok.value,
+        usar_navegador: navToggle.checked, usar_carteira: walToggle.checked, usar_conectores: connToggle.checked }) });
     if (!r.ok) {
       const det = (await r.json().catch(() => ({}))).detail;
       const e = new Error((det && det.code && ERR[det.code]) || (det && det.message) || r.statusText);
@@ -1575,8 +1754,13 @@ async function pageAgent() {
       h("div", { class: "bx-stack-v" }, log, form),
       h("div", { class: "st-card st-form" }, field("Chave", key), field("Modelo", model),
         field("Máximo de passos", steps), field("Máximo de tokens por passo", maxTok),
+        h("div", { class: "bx-field" }, h("label", {}, "Capacidades"),
+          h("div", { class: "bx-stack-v" },
+            toggleRow(navToggle, "Navegador — abrir e ler páginas da web"),
+            toggleRow(connToggle, "Conectores (MCP) ligados"),
+            toggleRow(walToggle, "Carteira — listar e propor gastos (você aprova)"))),
         h("p", { class: "bx-small bx-muted" }, "Cada passo é uma chamada ao modelo e desconta do saldo, como a API. O agente para sozinho ao concluir ou ao atingir o limite."),
-        h("p", { class: "bx-small bx-muted" }, "O agente usa as ferramentas dos seus ", h("a", { class: "bx-link", href: "#/console/conectores" }, "conectores"), " ligados."))));
+        h("p", { class: "bx-small bx-muted" }, "O agente navega na web, usa as ferramentas dos seus ", h("a", { class: "bx-link", href: "#/console/conectores" }, "conectores"), " e pode propor gastos da ", h("a", { class: "bx-link", href: "#/console/carteira" }, "carteira"), " (nada é gasto sem a sua aprovação)."))));
 }
 
 // ================================================================== painel do operador
