@@ -15,8 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -770,6 +770,228 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
                 raise HTTPException(422, "aprovação inexistente ou não aprovada para esse pipeline")
         d = mcp_gate.check(body.role, body.server, body.tool, approval.id if approval else None)
         return {"allowed": d.allowed, "access": d.access, "reason": d.reason, "needs_approval": d.needs_approval}
+
+    # ------------------------------------ MCP remoto (Polímata + Forja) para o Claude
+    from . import os_mcp
+
+    def _stage_pt(pl) -> str:
+        return assistant.STAGE_PT.get(pl.stage.value, pl.stage.value)
+
+    def _pl_line(pl) -> str:
+        pend = [a for a in orch.approvals(pl.id) if a.status == "pending"]
+        flags = []
+        if pl.id in factory.running:
+            flags.append("rodando")
+        if pl.terminal:
+            flags.append("encerrada")
+        if pend:
+            flags.append(f"{len(pend)} aprovação(ões) pendente(s)")
+        tail = f" ({', '.join(flags)})" if flags else ""
+        return f"• {pl.id} — {pl.title} — {_stage_pt(pl)}{tail}"
+
+    def _pl_detail(pl) -> str:
+        lines = [f"IA {pl.id} — {pl.title}", f"Estágio: {_stage_pt(pl)} ({pl.stage.value})"]
+        lines.append("Rodando agora: sim" if pl.id in factory.running else "Rodando agora: não")
+        if pl.failure_reason:
+            lines.append(f"Motivo da parada: {pl.failure_reason}")
+        dep = deploy_info(pl.id)
+        if dep:
+            lines.append(f"No ar: {'sim' if dep['alive'] else 'não'} — {dep['public_url']}")
+        pend = [a for a in orch.approvals(pl.id) if a.status == "pending"]
+        if pend:
+            lines.append("Aprovações pendentes:")
+            for a in pend:
+                lines.append(f"  - {a.id}: {a.kind}" + (f" — {a.details}" if a.details else ""))
+        msgs = [e for e in factory.live.events(pl.id) if e.get("type") == "message" and e.get("text")]
+        if msgs:
+            lines.append("Últimas mensagens:")
+            for e in msgs[-12:]:
+                who = {"user": "você", "polimata": "Polímata"}.get(e.get("role"), e.get("role") or "?")
+                lines.append(f"  [{who}] {e['text'][:400]}")
+        return "\n".join(lines)
+
+    class _OsExecutor:
+        """Executa as ferramentas do MCP reaproveitando a orquestração, a fábrica e a Forja já montadas."""
+
+        def __init__(self, principal: Principal):
+            self.p = principal
+
+        @staticmethod
+        def _pl(pid: str):
+            try:
+                return orch.get(pid)
+            except KeyError:
+                raise os_mcp.ToolError("pipeline não encontrado")
+
+        def status(self) -> str:
+            pls = orch.list()
+            by_stage: dict[str, int] = {}
+            for pl in pls:
+                by_stage[_stage_pt(pl)] = by_stage.get(_stage_pt(pl), 0) + 1
+            pend = [a for a in orch.approvals() if a.status == "pending"]
+            jobs = cpu_forja().list() if hasattr(forja, "list") else []
+            jstat: dict[str, int] = {}
+            for j in jobs:
+                jstat[j.status] = jstat.get(j.status, 0) + 1
+            out = ["Fábrica Binary AI OS (Polímata + Forja)",
+                   f"IAs/pipelines: {len(pls)}" + (" — " + ", ".join(f"{k}: {v}" for k, v in by_stage.items()) if by_stage else ""),
+                   f"Rodando agora: {len(factory.running)}",
+                   f"Aprovações pendentes: {len(pend)}" + (" (" + ", ".join(a.pipeline_id for a in pend[:10]) + ")" if pend else ""),
+                   f"Jobs da Forja: {len(jobs)}" + (" — " + ", ".join(f"{k}: {v}" for k, v in jstat.items()) if jstat else " (Forja desligada neste nó)" if not hasattr(forja, "list") else ""),
+                   f"Kill switch global: {'LIGADO (nada roda)' if getattr(orch, 'global_killed', False) else 'desligado'}",
+                   f"Modelo próprio (cérebro): {factory.brain.name if factory.brain else 'nenhum configurado'}"]
+            return "\n".join(out)
+
+        def list_pipelines(self) -> str:
+            pls = orch.list()
+            if not pls:
+                return "Nenhuma IA ainda. Use 'criar_ia' para começar."
+            return "\n".join(_pl_line(pl) for pl in pls)
+
+        def pipeline(self, pid: str) -> str:
+            return _pl_detail(self._pl(pid))
+
+        def create_ia(self, ideia: str, nome: str | None) -> str:
+            idea = Idea(text=ideia.strip())
+            try:
+                pl = orch.create(idea, actor=self.p.name, title=((nome or "").strip()[:80] or None))
+            except TransitionError as e:
+                raise os_mcp.ToolError("; ".join(e.problems))
+            factory.live.emit(pl.id, "message", role="user", text=idea.text, by=self.p.name)
+            return (f"IA criada: {pl.id} — {pl.title}\nEstágio: {_stage_pt(pl)}.\n"
+                    f"Agora use 'rodar' com pipeline_id={pl.id} para o Polímata trabalhar.")
+
+        def run(self, pid: str) -> str:
+            pl = self._pl(pid)
+            if pl.terminal:
+                raise os_mcp.ToolError(f"pipeline encerrado em {pl.stage.value}")
+            if pid in factory.running:
+                raise os_mcp.ToolError("já está rodando")
+            try:
+                start_run(pid, self.p.name)
+            except HTTPException as e:
+                raise os_mcp.ToolError(str(e.detail))
+            return f"Polímata trabalhando em {pid} (em segundo plano). Acompanhe com 'ver_pipeline'."
+
+        def decide(self, pid: str, approve: bool, approval_id: str | None, motivo: str | None) -> str:
+            self._pl(pid)
+            try:
+                a = orch.decide(pid, approve, actor=self.p.name, approval_id=approval_id, reason=motivo or "")
+            except TransitionError as e:
+                raise os_mcp.ToolError("; ".join(e.problems))
+            if not approve:
+                on_idle(pid)
+            verbo = "aprovada" if approve else "rejeitada"
+            return f"Etapa {verbo} ({a.kind}, id={a.id}) no pipeline {pid}.\n" + _pl_detail(orch.get(pid))
+
+        def kill(self, pid: str, motivo: str | None) -> str:
+            self._pl(pid)
+            pl = orch.kill(pid, actor=self.p.name, reason=(motivo or "kill switch"))
+            return f"Pipeline {pid} interrompido ({pl.stage.value})."
+
+        def talk(self, pid: str, texto: str, intencao: str) -> str:
+            pl = self._pl(pid)
+            text = texto.strip()
+            kind = assistant.intent(text) if intencao == "auto" else intencao
+            if kind == "question":
+                factory.live.emit(pid, "message", role="user", text=text, by=self.p.name, intent="question")
+                factory.live.emit(pid, "thinking", on=True)
+
+                async def reply():
+                    try:
+                        await asyncio.to_thread(answer_question, pid, text)
+                    finally:
+                        factory.live.emit(pid, "thinking", on=False)
+
+                asyncio.get_running_loop().create_task(reply())
+                return "Pergunta enviada. O time segue sem parar; a resposta aparece em 'ver_pipeline' em instantes."
+            if pl.terminal or (pl.stage.value == "MONITOR" and pid not in factory.running):
+                new_id = open_iteration(pid, text, self.p.name)
+                return f"Ajuste aceito: abri a próxima iteração {new_id}, continuando de tudo que já foi construído."
+            factory.live.emit(pid, "message", role="user", text=text, by=self.p.name, intent="change")
+            items = queued().get(pid, []) + [text]
+            set_queued(pid, items)
+            if pid not in factory.running:
+                flush_queue(pid)
+            return (f"Ajuste anotado na fila ({len(items)}). Quando o ciclo atual terminar, entra na próxima "
+                    "iteração mantendo tudo que foi construído.")
+
+        def train(self, pipeline_id, tema, nome, sistema, n) -> str:
+            f = cpu_forja()
+            recipe: dict = {"name": nome, "topic": tema, "system": sistema, "examples": [], "documents": [],
+                            "n": 24 if n is None else int(n), "min_gain": 0.0}
+            if pipeline_id:
+                pl = self._pl(pipeline_id)
+                recipe["topic"] = recipe.get("topic") or pl.idea.text or pl.title
+                recipe["name"] = recipe.get("name") or pl.title.split(" · iteração")[0]
+                factory.live.emit(pl.id, "message", role="user", text="Ensinar esta IA na Forja.", by=self.p.name)
+                recipe["data_sources"] = datasets.manifest(hub.root(pl.id))
+                mat = datasets.sample(hub.root(pl.id))
+                if mat["examples"] or mat["documents"]:
+                    recipe["examples"] = recipe["examples"] + [{"prompt": e["prompt"], "response": e.get("response", "")}
+                                                               for e in mat["examples"]]
+                    recipe["documents"] = [{"text": d["text"]} for d in mat["documents"]]
+            if not recipe.get("topic") and not recipe.get("examples"):
+                raise os_mcp.ToolError("informe o tema (tema) ou ligue a um pipeline com dados")
+            store.audit(self.p.name, "forja.submit", pipeline_id or "-", {"name": recipe.get("name"), "n": recipe["n"]})
+            job = f.submit_recipe(recipe, pipeline_id=pipeline_id)
+            return f"Job da Forja criado: {job.id} (status: {job.status}). Acompanhe com 'forja_status'."
+
+        def forja(self, job_id: str | None) -> str:
+            f = cpu_forja()
+            if job_id:
+                try:
+                    j = f.get(job_id)
+                except KeyError:
+                    raise os_mcp.ToolError("job não encontrado")
+                d = job_view(j, full=True)
+                lines = [f"Job {j.id} — {j.name}", f"Status: {j.status} · etapa: {j.stage}"]
+                if j.message:
+                    lines.append(f"Mensagem: {j.message}")
+                if d.get("log"):
+                    lines.append("Fim do log:")
+                    lines += [f"  {x}" for x in d["log"][-20:]]
+                return "\n".join(lines)
+            jobs = f.list()
+            if not jobs:
+                return "Nenhum job na Forja ainda. Use 'treinar_na_forja'."
+            return "\n".join(f"• {j.id} — {j.name} — {j.status} ({j.stage})" for j in jobs)
+
+        def models(self) -> str:
+            d = models.describe()
+            ms = d.get("models", d) if isinstance(d, dict) else d
+            if isinstance(ms, list):
+                return "\n".join(f"• {m.get('id', '?')} — {m.get('family', m.get('endpoint', ''))}"
+                                 for m in ms) or "Catálogo vazio."
+            return json.dumps(d, ensure_ascii=False)[:4000]
+
+    def _mcp_principal(authorization: str | None, x_api_key: str | None) -> Principal:
+        key = x_api_key
+        if not key and authorization and authorization.lower().startswith("bearer "):
+            key = authorization[7:].strip()
+        p = lookup(key)
+        if p is None:
+            raise HTTPException(401, "chave de operador ausente ou inválida")
+        if ROLE_RANK[p.role] < ROLE_RANK["operator"]:
+            raise HTTPException(403, "requer papel operador")
+        return p
+
+    @app.post("/os/mcp/rpc")
+    async def os_mcp_rpc(request: Request, authorization: str | None = Header(default=None),
+                         x_api_key: str | None = Header(default=None)):
+        p = _mcp_principal(authorization, x_api_key)
+        try:
+            payload = await request.json()
+        except Exception:  # noqa: BLE001
+            return JSONResponse(os_mcp._err(None, -32700, "JSON inválido."), status_code=400)
+        ex = _OsExecutor(p)
+        if isinstance(payload, list):
+            out = [r for r in (os_mcp.handle(item, ex) for item in payload) if r is not None]
+            return JSONResponse(out) if out else Response(status_code=202)
+        resp = os_mcp.handle(payload, ex)
+        if resp is None:
+            return Response(status_code=202)
+        return JSONResponse(resp)
 
     @app.get("/os/roles/{rid}/skills")
     def role_skills(rid: str, _: Principal = Depends(viewer)):
