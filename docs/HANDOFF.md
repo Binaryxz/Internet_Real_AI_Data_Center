@@ -283,9 +283,10 @@ No ar: tudo da seção 7 (o Orbit puxa o branch `deploy` a cada ~5 min e reroda 
 
 **Acabamento do backlog publicado no `deploy` em 2026-12-20** (aval do dono "Publicar no deploy"): logo da empresa no painel Abliterated, ícone "Demo" removido, assets animados no Polímata, Polímata sem IA manda para `https://binaryxz.com/ai-os`, botão de gerar chave na página Conectar no Claude, e correção do Bad Gateway do MCP (SSE com keepalive no `/mcp`).
 
-**Aguardando o dono para publicar (no branch de trabalho, ainda não no `deploy`):**
-- Modelo de preço competitivo — pacotes de crédito com bônus (pré-pago, Passe diário US$ 10 → US$ 12, Mensalidade Dev US$ 20 → US$ 25); `GET /public/plans` + seção **Planos** em Créditos. Commit `acd60d8`.
-- Agente com **navegador de leitura** + **carteira** no toolset; **marketplace de conectores** (MCP remotos conhecidos); hospedagem com **mapa de privacidade** (camadas 5/9/14 Eyes) + **mapa de instâncias ativas** + **multi-instância**; **carteira do agente** (MetaMask/gerar sem guardar chave + cartão agnóstico + agente PROPÕE e o dono aprova), API `/v1/wallet/*` e `/v1/card/charge`. Fecha os itens que faltavam dos pedidos #25/#26/#27/#28 do dono.
+**Publicado no `deploy` em 2026-12-20** (aval do dono "publica ai" / "faz tudo que pedi"):
+- Modelo de preço competitivo — pacotes de crédito com bônus (pré-pago, Passe diário US$ 10 → US$ 12, Mensalidade Dev US$ 20 → US$ 25); `GET /public/plans` + seção **Planos** em Créditos.
+- Agente com **navegador de leitura** + **carteira** no toolset; **marketplace de conectores** (MCP remotos conhecidos); hospedagem com **mapa de privacidade** (camadas 5/9/14 Eyes) + **mapa de instâncias ativas** + **multi-instância**; **carteira do agente** (MetaMask/gerar sem guardar chave + cartão agnóstico + agente PROPÕE e o dono aprova), API `/v1/wallet/*` e `/v1/card/charge`. Fecha os pedidos #25/#26/#27/#28 do dono.
+- **Coração mecânico da Binary** no trilho lateral do console (antes um ícone genérico). Commit `276f733`.
 
 Esperando o dono:
 - **Kimi K3 obliterado** (via kimi-k3-in-c): precisa de servidor dedicado, cerca de US$ 700/mês + US$ 350 de instalação. Nada contratado.
