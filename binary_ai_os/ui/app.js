@@ -78,6 +78,7 @@ const NAV = [
   ["#/time", "team", "users", "Time"],
   ["#/apps", "apps", "blocks", "Apps"],
   ["#/modelos", "models", "cpu", "Modelos"],
+  ["#/dados", "data", "database", "Fontes de dados"],
   ["#/mcp", "mcp", "network", "Conectar no Claude"],
   ["#/motor", "engine", "layers", "Motor"],
   ["#/auditoria", "audit", "file-text", "Auditoria"],
