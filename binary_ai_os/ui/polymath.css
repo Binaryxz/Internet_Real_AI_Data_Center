@@ -226,4 +226,36 @@ body.bx .lp-tile--plain { background: transparent; border: 0; }
   body.bx .lp-shot, body.bx .lp-gif { padding: 7px; border-radius: 14px; }
 }
 
-@media (prefers-reduced-motion: reduce) { .pmx-ico, .pmx-search, .pmx-icobtn { transition: none; } }
+/* ---------- assets animados ---------- */
+/* coração batendo (trilho + herói de conexão) */
+@keyframes pmx-beat {
+  0%, 62%, 100% { transform: scale(1); }
+  12% { transform: scale(1.055); }
+  24% { transform: scale(0.99); }
+  36% { transform: scale(1.03); }
+}
+@keyframes pmx-glow {
+  0%, 100% { box-shadow: 0 0 20px rgba(120, 246, 207, .16); }
+  50% { box-shadow: 0 0 30px rgba(120, 246, 207, .34); }
+}
+.pmx-rail__heart { animation: pmx-beat 2.6s ease-in-out infinite, pmx-glow 2.6s ease-in-out infinite; transform-origin: center; }
+.pmx-heart-hero img { animation: pmx-beat 2.6s ease-in-out infinite; transform-origin: center; }
+
+/* placas 3D da Forja flutuando (escalonado) + varredura de brilho */
+@keyframes pmx-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+.pmx-motor .bx-stack { animation: pmx-float 5s ease-in-out infinite; will-change: transform; }
+.pmx-motor .bx-stack--2 { animation-delay: .5s; } .pmx-motor .bx-stack--3 { animation-delay: 1s; }
+
+/* brilho pulsante nas barras cheias (etapas / forja) */
+@keyframes pmx-barpulse { 0%, 100% { box-shadow: 0 0 12px rgba(120,246,207,.3); } 50% { box-shadow: 0 0 22px rgba(120,246,207,.55); } }
+.pmx-stage__fill, body.bx .bx-bar__fill { animation: pmx-barpulse 3.2s ease-in-out infinite; }
+
+/* ponto mint do status (conectado) pulsa de leve */
+@keyframes pmx-dot { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+body.bx .bx-dot--on { animation: pmx-dot 1.8s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pmx-ico, .pmx-search, .pmx-icobtn { transition: none; }
+  .pmx-rail__heart, .pmx-heart-hero img, .pmx-motor .bx-stack,
+  .pmx-stage__fill, body.bx .bx-bar__fill, body.bx .bx-dot--on { animation: none; }
+}
