@@ -19,6 +19,13 @@ sleep 1
 
 cd "$ROOT"
 
+# Bytecode fresco: o app roda de um checkout no volume e o `git pull` deixa os __pycache__
+# antigos lá. Em alguns boots o Python servia .pyc velho de um módulo (ex.: api.py sem a trava
+# nova) enquanto outro módulo vinha novo — endpoint ficava inconsistente. Apagar e não gravar
+# bytecode garante que o código em disco é o que roda.
+find "$ROOT" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+export PYTHONDONTWRITEBYTECODE=1
+
 # Chaves estáticas do console (só hash sha256; a chave em claro nunca entra no git).
 # As chaves de operador criadas em runtime ficam no console_keys.json do volume e se perdem
 # quando o app é reagendado para outro nó (volume novo). Garantir aqui a chave do dono faz ela
