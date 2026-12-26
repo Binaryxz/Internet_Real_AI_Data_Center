@@ -11,7 +11,7 @@ Autentica com a chave de operador do OS (bxo_/bxos_) como Bearer.
 from __future__ import annotations
 
 PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "binary-polimata", "title": "Binary AI OS · Polímata", "version": "1.0.2"}
+SERVER_INFO = {"name": "binary-polimata", "title": "Binary AI OS · Polímata", "version": "1.0.3"}
 
 TOOLS = [
     {"name": "status", "description": "Visão geral da fábrica: pipelines por estágio, aprovações pendentes, "
@@ -60,6 +60,26 @@ TOOLS = [
      "detalhe e o fim do log.", "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}}}},
     {"name": "listar_modelos", "description": "Catálogo de modelos do OS (base da Forja e roteador).",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "contratar_humano", "description": "PROPÕE contratar um humano / delegar uma tarefa no mundo real "
+     "(ex.: marketplace tipo Fiverr). Só cria a proposta; o DONO aprova antes de qualquer gasto ou pedido.",
+     "inputSchema": {"type": "object", "properties": {"tarefa": {"type": "string"},
+      "orcamento": {"type": "string", "description": "Valor máximo, ex.: 'US$ 50'."},
+      "prazo": {"type": "string"}, "marketplace": {"type": "string"}, "pipeline_id": {"type": "string"}},
+      "required": ["tarefa"]}},
+    {"name": "enviar_cripto", "description": "PROPÕE enviar pagamento em cripto (BTC/ETH/XMR). Só cria a proposta; "
+     "o DONO aprova e assina — o agente nunca envia sozinho.", "inputSchema": {"type": "object",
+      "properties": {"moeda": {"type": "string", "enum": ["BTC", "ETH", "XMR"]}, "endereco": {"type": "string"},
+       "valor": {"type": "string"}, "pipeline_id": {"type": "string"}}, "required": ["moeda", "endereco", "valor"]}},
+    {"name": "gastar_cartao", "description": "PROPÕE um gasto no cartão cripto do agente. Só cria a proposta; o DONO "
+     "aprova antes do gasto.", "inputSchema": {"type": "object", "properties": {"valor": {"type": "string"},
+      "descricao": {"type": "string"}, "pipeline_id": {"type": "string"}}, "required": ["valor", "descricao"]}},
+    {"name": "escalar", "description": "PROPÕE escalar a hospedagem (rodar em N instâncias na Flux). Só cria a "
+     "proposta; o DONO aprova (é gasto).", "inputSchema": {"type": "object",
+      "properties": {"instancias": {"type": "integer", "minimum": 1, "maximum": 10}, "regiao": {"type": "string"},
+       "pipeline_id": {"type": "string"}}, "required": ["instancias"]}},
+    {"name": "acoes", "description": "Lista as ações no mundo real propostas (contratar humano, enviar cripto, "
+     "gastar no cartão, escalar) e o estado de cada uma. Filtre por status.", "inputSchema": {"type": "object",
+      "properties": {"status": {"type": "string", "enum": ["pending", "approved", "rejected", "done"]}}}},
 ]
 
 
@@ -112,6 +132,18 @@ def _call_tool(name, args, ex):
         return _text(ex.forja(args.get("job_id")))
     if name == "listar_modelos":
         return _text(ex.models())
+    if name == "contratar_humano":
+        return _text(ex.contratar_humano(_req(args, "tarefa"), args.get("orcamento"), args.get("prazo"),
+                                         args.get("marketplace"), args.get("pipeline_id")))
+    if name == "enviar_cripto":
+        return _text(ex.enviar_cripto(_req(args, "moeda"), _req(args, "endereco"), _req(args, "valor"),
+                                      args.get("pipeline_id")))
+    if name == "gastar_cartao":
+        return _text(ex.gastar_cartao(_req(args, "valor"), _req(args, "descricao"), args.get("pipeline_id")))
+    if name == "escalar":
+        return _text(ex.escalar(_req(args, "instancias"), args.get("regiao"), args.get("pipeline_id")))
+    if name == "acoes":
+        return _text(ex.acoes(args.get("status")))
     raise ToolError(f"Ferramenta desconhecida: {name}")
 
 

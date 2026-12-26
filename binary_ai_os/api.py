@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import NAME, __version__, assistant, catalog, heartbeat
+from . import NAME, __version__, actions, assistant, catalog, heartbeat
 from .artifacts import ArtifactStore
 from .polimata import Idea, Orchestrator, TransitionError
 from .crypto import KeyRing, Signer, canonical_json
@@ -108,6 +108,16 @@ class HeartbeatIn(BaseModel):
 
 class ReplicateIn(BaseModel):
     rodar: bool = False
+
+
+class ActionIn(BaseModel):
+    kind: str
+    params: dict = {}
+    pipeline_id: str | None = None
+
+
+class ActionDecisionIn(BaseModel):
+    motivo: str = ""
 
 
 class ModelRefIn(BaseModel):
@@ -479,6 +489,9 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
     # ---- Heartbeat: autonomia controlada (auto-encerrar / auto-replicar) ----
     hb = heartbeat.Heartbeat(s.data_dir / "heartbeat.json")
 
+    # ---- Ações no mundo real: agente propõe, dono aprova ----
+    acts = actions.ActionStore(s.data_dir / "actions.json")
+
     def _hb_status(pid: str) -> dict:
         get_pipeline(pid)  # 404 se não existir
         pol = hb.policy(pid)
@@ -792,6 +805,38 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
                             p: Principal = Depends(operator)):
         return view(_hb_replicate(pid, p.name, body.rodar))
 
+    # ---- Ações no mundo real (agente propõe → dono aprova) ----
+    @app.get("/os/actions")
+    def actions_list(status: str | None = None, _: Principal = Depends(viewer)):
+        return {"kinds": actions.KINDS, "actions": acts.list(status)}
+
+    @app.post("/os/actions", status_code=201)
+    def actions_propose(body: ActionIn, p: Principal = Depends(operator)):
+        try:
+            a = acts.propose(body.kind, body.params, p.name, body.pipeline_id)
+        except actions.ActionError as e:
+            raise HTTPException(422, str(e)) from None
+        store.audit(p.name, "action.propose", a["id"], {"kind": body.kind, "pipeline_id": body.pipeline_id})
+        return a
+
+    @app.post("/os/actions/{aid}/approve")
+    def actions_approve(aid: str, body: ActionDecisionIn = ActionDecisionIn(), p: Principal = Depends(admin)):
+        try:
+            a = acts.decide(aid, True, p.name, body.motivo)
+        except actions.ActionError as e:
+            raise HTTPException(409, str(e)) from None
+        store.audit(p.name, "action.approve", aid, {"kind": a["kind"]})
+        return a
+
+    @app.post("/os/actions/{aid}/reject")
+    def actions_reject(aid: str, body: ActionDecisionIn = ActionDecisionIn(), p: Principal = Depends(admin)):
+        try:
+            a = acts.decide(aid, False, p.name, body.motivo)
+        except actions.ActionError as e:
+            raise HTTPException(409, str(e)) from None
+        store.audit(p.name, "action.reject", aid, {"kind": a["kind"]})
+        return a
+
     @app.get("/os/evidence/{pid}")
     def evidence(pid: str, _: Principal = Depends(viewer)):
         get_pipeline(pid)
@@ -986,6 +1031,45 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
             self._pl(pid)
             pl = _hb_terminate(pid, self.p.name, motivo)
             return f"Agente {pid} encerrou a própria execução ({pl.stage.value})."
+
+        def _propor(self, kind: str, params: dict, pipeline_id: str | None) -> str:
+            if pipeline_id:
+                self._pl(pipeline_id)
+            try:
+                a = acts.propose(kind, params, self.p.name, pipeline_id)
+            except actions.ActionError as e:
+                raise os_mcp.ToolError(str(e))
+            store.audit(self.p.name, "action.propose", a["id"], {"kind": kind, "pipeline_id": pipeline_id})
+            return (f"Proposta criada: {a['id']} — {a['rotulo']}.\n"
+                    f"Pendente de APROVAÇÃO do dono (nada acontece no mundo real até ele aprovar).\n"
+                    f"Parâmetros: {json.dumps(params, ensure_ascii=False)}")
+
+        def contratar_humano(self, tarefa, orcamento, prazo, marketplace, pipeline_id) -> str:
+            params = {"tarefa": tarefa, "orcamento": orcamento, "prazo": prazo,
+                      "marketplace": marketplace or "a definir pelo dono"}
+            return self._propor("contratar_humano", {k: v for k, v in params.items() if v is not None}, pipeline_id)
+
+        def enviar_cripto(self, moeda, endereco, valor, pipeline_id) -> str:
+            return self._propor("enviar_cripto",
+                                 {"moeda": moeda, "endereco": endereco, "valor": valor}, pipeline_id)
+
+        def gastar_cartao(self, valor, descricao, pipeline_id) -> str:
+            return self._propor("gastar_cartao", {"valor": valor, "descricao": descricao}, pipeline_id)
+
+        def escalar(self, instancias, regiao, pipeline_id) -> str:
+            params = {"instancias": instancias, "regiao": regiao}
+            return self._propor("escalar", {k: v for k, v in params.items() if v is not None}, pipeline_id)
+
+        def acoes(self, status) -> str:
+            lst = acts.list(status)
+            if not lst:
+                return "Nenhuma ação na fila." if not status else f"Nenhuma ação '{status}'."
+            linhas = []
+            for a in lst[:30]:
+                linhas.append(f"• {a['id']} — {a['rotulo']} — {a['status']}"
+                              + (f" (pipeline {a['pipeline_id']})" if a.get("pipeline_id") else "")
+                              + f" — {json.dumps(a.get('params', {}), ensure_ascii=False)}")
+            return "\n".join(linhas)
 
         def talk(self, pid: str, texto: str, intencao: str) -> str:
             pl = self._pl(pid)

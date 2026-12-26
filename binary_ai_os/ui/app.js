@@ -80,6 +80,7 @@ const NAV = [
   ["#/modelos", "models", "cpu", "Modelos"],
   ["#/dados", "data", "database", "Fontes de dados"],
   ["#/mcp", "mcp", "network", "Conectar no Claude"],
+  ["#/acoes", "acoes", "circle-check", "Ações"],
   ["#/motor", "engine", "layers", "Motor"],
   ["#/auditoria", "audit", "file-text", "Auditoria"],
 ];
