@@ -16,7 +16,7 @@ do console.
 1. Claude → Configurações → Conectores → **Adicionar conector personalizado**.
 2. URL: `https://binaryplat.app.runonflux.io/os/mcp/rpc`
 3. Cabeçalho de autenticação: `Authorization: Bearer bxo_SUA_CHAVE`
-4. Salvar. As 12 ferramentas abaixo aparecem para o Claude usar.
+4. Salvar. As 15 ferramentas abaixo aparecem para o Claude usar.
 
 ## Ferramentas
 
@@ -30,6 +30,9 @@ do console.
 | `aprovar` | Aprova a etapa pendente (libera ação que pede aprovação humana). | `pipeline_id`, `approval_id?`, `motivo?` |
 | `rejeitar` | Rejeita a etapa pendente. | `pipeline_id`, `approval_id?`, `motivo?` |
 | `matar` | Interrompe um pipeline (kill switch do pipeline). | `pipeline_id`, `motivo?` |
+| `heartbeat` | Vê/configura a autonomia do agente. Sem `ligar`/`max_replicas` só mostra; com eles liga/desliga a auto-replicação e ajusta o teto. | `pipeline_id`, `ligar?`, `max_replicas?` |
+| `replicar` | O agente cria uma cópia de si mesmo (nova IA da mesma ideia). Exige `heartbeat` com replicação **ligada**; respeita o teto por pipeline e o global. | `pipeline_id`, `rodar?` |
+| `encerrar_se` | O agente encerra a própria execução (auto-terminar). | `pipeline_id`, `motivo?` |
 | `conversar` | Fala com o time: pergunta responde sem parar o trabalho; ajuste vira a próxima iteração. | `pipeline_id`, `texto`, `intencao?` (`auto`\|`question`\|`change`) |
 | `treinar_na_forja` | Submete treino/destilação na Forja (CPU). Com `pipeline_id`, usa os dados dele. | `pipeline_id?`, `tema?`, `nome?`, `sistema?`, `n?` |
 | `forja_status` | Status dos jobs da Forja. Sem `job_id` lista todos; com `job_id` traz detalhe + fim do log. | `job_id?` |
@@ -37,6 +40,16 @@ do console.
 
 Aprovações e gastos continuam sendo **decisão humana**: o Claude só propõe; aprovar/rejeitar é um
 passo seu (via `aprovar`/`rejeitar`), com tudo registrado no audit log.
+
+### Heartbeat (autonomia do agente)
+
+O agente pode **encerrar a si mesmo** (`encerrar_se`) e **replicar-se** (`replicar`). A replicação
+nasce **desligada** por pipeline (ligue com `heartbeat`), tem **teto por pipeline** (`max_replicas`,
+padrão 2, máx. 10) e **teto global** (20 réplicas vivas no nó). O kill switch global continua parando
+tudo, e cada batimento, réplica e encerramento vai para o audit log. Nada aqui gasta dinheiro sozinho.
+
+Pela REST: `GET/PUT /os/pipelines/{id}/heartbeat`, `POST /os/pipelines/{id}/heartbeat/replicate`
+(`{"rodar": true}` opcional), `POST /os/pipelines/{id}/heartbeat/terminate`.
 
 ## Exemplos (curl)
 

@@ -11,7 +11,7 @@ Autentica com a chave de operador do OS (bxo_/bxos_) como Bearer.
 from __future__ import annotations
 
 PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "binary-polimata", "title": "Binary AI OS · Polímata", "version": "1.0.1"}
+SERVER_INFO = {"name": "binary-polimata", "title": "Binary AI OS · Polímata", "version": "1.0.2"}
 
 TOOLS = [
     {"name": "status", "description": "Visão geral da fábrica: pipelines por estágio, aprovações pendentes, "
@@ -35,6 +35,18 @@ TOOLS = [
       "properties": {"pipeline_id": {"type": "string"}, "approval_id": {"type": "string"}, "motivo": {"type": "string"}},
       "required": ["pipeline_id"]}},
     {"name": "matar", "description": "Interrompe um pipeline (kill switch do pipeline).", "inputSchema": {"type": "object",
+      "properties": {"pipeline_id": {"type": "string"}, "motivo": {"type": "string"}}, "required": ["pipeline_id"]}},
+    {"name": "heartbeat", "description": "Batimento/autonomia do agente: vê e configura o heartbeat de um pipeline. "
+     "Sem 'ligar'/'max_replicas' só mostra o estado; com eles liga/desliga a auto-replicação e ajusta o teto.",
+     "inputSchema": {"type": "object", "properties": {"pipeline_id": {"type": "string"},
+      "ligar": {"type": "boolean", "description": "Liga (true) ou desliga (false) a auto-replicação deste agente."},
+      "max_replicas": {"type": "integer", "minimum": 0, "maximum": 10}}, "required": ["pipeline_id"]}},
+    {"name": "replicar", "description": "O agente cria uma cópia de si mesmo (nova IA a partir da mesma ideia) para "
+     "seguir o objetivo. Exige heartbeat com replicação ligada; respeita o teto por pipeline e o teto global.",
+     "inputSchema": {"type": "object", "properties": {"pipeline_id": {"type": "string"},
+      "rodar": {"type": "boolean", "description": "Se true, já põe a réplica para trabalhar."}}, "required": ["pipeline_id"]}},
+    {"name": "encerrar_se", "description": "O agente encerra a própria execução (auto-terminar): interrompe o pipeline "
+     "indicado pela ótica do próprio agente.", "inputSchema": {"type": "object",
       "properties": {"pipeline_id": {"type": "string"}, "motivo": {"type": "string"}}, "required": ["pipeline_id"]}},
     {"name": "conversar", "description": "Fala com o time do pipeline: uma pergunta é respondida sem interromper o "
      "trabalho; um ajuste vira a próxima iteração. A resposta aparece em 'ver_pipeline'.",
@@ -85,6 +97,12 @@ def _call_tool(name, args, ex):
         return _text(ex.decide(_req(args, "pipeline_id"), False, args.get("approval_id"), args.get("motivo")))
     if name == "matar":
         return _text(ex.kill(_req(args, "pipeline_id"), args.get("motivo")))
+    if name == "heartbeat":
+        return _text(ex.heartbeat(_req(args, "pipeline_id"), args.get("ligar"), args.get("max_replicas")))
+    if name == "replicar":
+        return _text(ex.replicar(_req(args, "pipeline_id"), args.get("rodar")))
+    if name == "encerrar_se":
+        return _text(ex.encerrar_se(_req(args, "pipeline_id"), args.get("motivo")))
     if name == "conversar":
         return _text(ex.talk(_req(args, "pipeline_id"), _req(args, "texto"), args.get("intencao") or "auto"))
     if name == "treinar_na_forja":

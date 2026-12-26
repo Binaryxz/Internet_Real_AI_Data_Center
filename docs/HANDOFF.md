@@ -279,6 +279,15 @@ A lista completa está em `git log --reverse --oneline`.
   GPQA é fechado: precisa de token do HF (Conexões) de conta que aceitou os termos. `BAIOS_BENCH_AUTO=0` desliga
   a rodada automática.
 
+- **Heartbeat (autonomia do agente), 2026-12-26:** auditoria do texto de marketing mostrou que "Heartbeat"
+  (agente encerra a si mesmo ou se replica) não existia — só havia kill switch por operador. Implementado em
+  `binary_ai_os/heartbeat.py` como recurso de API/MCP, com teto por pipeline e global, replicação desligada por
+  padrão e auditoria. Promessas que continuam **à frente do produto** (documentar ou construir depois): "10.000
+  computadores simultâneos" (roda em 1 instância, multi-instância até ~10), "cartões para contratar humanos"
+  (cartão é só config + proposta pendente; sem integração de contratação), "enviar pagamentos" (agente propõe,
+  dono aprova/assina) e "imutável" (sem recurso que garanta). A fazer: multi-instância real (provisionar na Flux,
+  gasto do dono) — pedido do dono em 2026-12-26.
+
 ## 8. Estado atual e pendências
 
 No ar: tudo da seção 7 (o Orbit puxa o branch `deploy` a cada ~5 min e reroda o `start.sh`). Inclui o modelo de código (`qwen3-coder-binary-30b-a3b`), o carregamento sob demanda com despejo LRU no motor e o **console do Polímata com o tema Polymath** (escuro esmeralda, trilho com o coração, visão geral nova e barra inferior no celular).
@@ -294,6 +303,8 @@ No ar: tudo da seção 7 (o Orbit puxa o branch `deploy` a cada ~5 min e reroda 
 
 - **MCP remoto do Polímata + Forja** ("um que faz tudo") — **publicado no `deploy` em 2026-12-20**, commit `6f93b60`: `POST /os/mcp/rpc` com 12 ferramentas (criar IA, rodar, aprovar/rejeitar, matar, conversar, treinar na Forja, status), autenticado com chave de operador (`bxo_...`). Doc em `docs/os/mcp-polimata.md` (inclui como ligar como conector no Claude e como conectar Kaggle/HF/GCS). Chave real entregue ao dono fora do repo.
 - **Telas no Polímata: "Conectar no Claude" (`#/mcp`) e "Fontes de dados" (`#/dados`)** — **publicado no `deploy` em 2026-12-20**, commit `c20c7a2`: a primeira mostra o link do MCP, o cabeçalho pronto, gerar chave dedicada (admin) e testar; a segunda abre o painel de conexões (Kaggle/HF/GCS) sem precisar de IA. O painel de conexões é só admin (`bxos_`).
+- **Heartbeat: autonomia controlada do agente (recurso da API + MCP)** — pronto no branch (2026-12-26), **aguardando push para `deploy`**. Módulo `binary_ai_os/heartbeat.py` + endpoints REST `GET/PUT /os/pipelines/{id}/heartbeat`, `.../heartbeat/replicate`, `.../heartbeat/terminate` + 3 ferramentas MCP (`heartbeat`, `replicar`, `encerrar_se`, agora 15 no total, `os_mcp` v1.0.2). O agente pode **auto-encerrar** e **auto-replicar**, mas a replicação nasce desligada por pipeline, tem teto por pipeline (padrão 2, máx. 10) e teto global (20), e tudo é auditado — não gasta dinheiro sozinho. Testes em `tests/test_heartbeat.py` (verdes). Fecha a lacuna do texto de marketing "Heartbeat".
+- **PENDENTE DE PUBLICAÇÃO — correção de segurança do MCP:** no mesmo branch está a correção que fecha o `/os/mcp/rpc` (autenticação por `Depends(mcp_auth)`) + limpeza de bytecode no `start.sh` (`__pycache__`/`PYTHONDONTWRITEBYTECODE`). **Enquanto o `deploy` não receber o push, o endpoint MCP continua aberto sem chave no ar.** Publicar = `git push origin claude/sleepy-hopper-31yodm:deploy` (aval do dono).
 
 Esperando o dono:
 - **Kimi K3 obliterado** (via kimi-k3-in-c): precisa de servidor dedicado, cerca de US$ 700/mês + US$ 350 de instalação. Nada contratado.

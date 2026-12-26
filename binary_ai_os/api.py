@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import NAME, __version__, assistant, catalog
+from . import NAME, __version__, assistant, catalog, heartbeat
 from .artifacts import ArtifactStore
 from .polimata import Idea, Orchestrator, TransitionError
 from .crypto import KeyRing, Signer, canonical_json
@@ -99,6 +99,15 @@ class ForkIn(BaseModel):
 
 class RunIn(BaseModel):
     inject_fault: bool = False
+
+
+class HeartbeatIn(BaseModel):
+    replicacao: bool | None = None
+    max_replicas: int | None = None
+
+
+class ReplicateIn(BaseModel):
+    rodar: bool = False
 
 
 class ModelRefIn(BaseModel):
@@ -467,6 +476,42 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
             q.pop(pid, None)
         queue_file.write_text(json.dumps(q, ensure_ascii=False))
 
+    # ---- Heartbeat: autonomia controlada (auto-encerrar / auto-replicar) ----
+    hb = heartbeat.Heartbeat(s.data_dir / "heartbeat.json")
+
+    def _hb_status(pid: str) -> dict:
+        get_pipeline(pid)  # 404 se não existir
+        pol = hb.policy(pid)
+        ok, motivo = hb.can_replicate(pid, global_killed=getattr(orch, "global_killed", False))
+        return {"pipeline_id": pid, "politica": pol, "pode_replicar": ok, "motivo": motivo,
+                "replicas_globais": hb.global_count()}
+
+    def _hb_terminate(pid: str, actor: str, motivo: str | None):
+        get_pipeline(pid)
+        pl = orch.kill(pid, actor=actor, reason=(motivo or "heartbeat: auto-encerramento"))
+        store.audit(actor, "heartbeat.terminate", pid, {"motivo": motivo})
+        return pl
+
+    def _hb_replicate(pid: str, actor: str, rodar: bool):
+        pl = get_pipeline(pid)
+        ok, motivo = hb.can_replicate(pid, global_killed=getattr(orch, "global_killed", False))
+        if not ok:
+            raise HTTPException(409, f"não pode replicar: {motivo}")
+        idea = Idea(modality=pl.idea.modality, text=pl.idea.text, artifact=pl.idea.artifact)
+        base = pl.title.split(" · réplica")[0].split(" · iteração")[0]
+        n = len(hb.policy(pid)["replicas"]) + 1
+        try:
+            new = orch.create(idea, actor=actor, title=f"{base} · réplica {n}"[:80])
+        except TransitionError as e:
+            raise conflict(e) from None
+        hb.note_replica(pid, new.id)
+        store.audit(actor, "heartbeat.replicate", pid, {"nova": new.id, "rodar": bool(rodar)})
+        factory.live.emit(new.id, "message", role="user",
+                          text=f"Réplica de {pid} criada pelo heartbeat do agente.", by=actor)
+        if rodar:
+            start_run(new.id, actor)
+        return new
+
     def open_iteration(pid: str, text: str, actor: str, *, echo: bool = True) -> str:
         """Ajuste num ciclo encerrado: nova iteração que já nasce com o projeto e o app base da anterior."""
         pl = get_pipeline(pid)
@@ -725,6 +770,28 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
         orch.reset_global_kill(actor=p.name)
         return {"global_killed": False}
 
+    @app.get("/os/pipelines/{pid}/heartbeat")
+    def heartbeat_get(pid: str, _: Principal = Depends(viewer)):
+        return _hb_status(pid)
+
+    @app.put("/os/pipelines/{pid}/heartbeat")
+    def heartbeat_set(pid: str, body: HeartbeatIn, p: Principal = Depends(operator)):
+        get_pipeline(pid)
+        hb.set_policy(pid, replicacao=body.replicacao, max_replicas=body.max_replicas)
+        store.audit(p.name, "heartbeat.config", pid,
+                    {"replicacao": body.replicacao, "max_replicas": body.max_replicas})
+        return _hb_status(pid)
+
+    @app.post("/os/pipelines/{pid}/heartbeat/terminate")
+    def heartbeat_terminate(pid: str, body: KillIn = KillIn(reason="heartbeat"),
+                            p: Principal = Depends(operator)):
+        return view(_hb_terminate(pid, p.name, body.reason))
+
+    @app.post("/os/pipelines/{pid}/heartbeat/replicate", status_code=201)
+    def heartbeat_replicate(pid: str, body: ReplicateIn = ReplicateIn(),
+                            p: Principal = Depends(operator)):
+        return view(_hb_replicate(pid, p.name, body.rodar))
+
     @app.get("/os/evidence/{pid}")
     def evidence(pid: str, _: Principal = Depends(viewer)):
         get_pipeline(pid)
@@ -888,6 +955,37 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
             self._pl(pid)
             pl = orch.kill(pid, actor=self.p.name, reason=(motivo or "kill switch"))
             return f"Pipeline {pid} interrompido ({pl.stage.value})."
+
+        def heartbeat(self, pid: str, ligar, max_replicas) -> str:
+            self._pl(pid)
+            if ligar is not None or max_replicas is not None:
+                hb.set_policy(pid, replicacao=ligar, max_replicas=max_replicas)
+                store.audit(self.p.name, "heartbeat.config", pid,
+                            {"replicacao": ligar, "max_replicas": max_replicas})
+            st = _hb_status(pid)
+            pol = st["politica"]
+            return ("\n".join([
+                f"Heartbeat de {pid}:",
+                f"• Replicação: {'ligada' if pol['replicacao'] else 'desligada'} "
+                f"(usadas {len(pol['replicas'])}/{pol['max_replicas']})",
+                f"• Réplicas: {', '.join(pol['replicas']) or '—'}",
+                f"• Réplica de: {pol['replica_de'] or '—'}",
+                f"• Pode replicar agora: {'sim' if st['pode_replicar'] else 'não — ' + st['motivo']}",
+            ]))
+
+        def replicar(self, pid: str, rodar) -> str:
+            self._pl(pid)
+            try:
+                new = _hb_replicate(pid, self.p.name, bool(rodar))
+            except HTTPException as e:
+                raise os_mcp.ToolError(str(e.detail))
+            return (f"Réplica criada: {new.id} — {new.title}." +
+                    (" Já está trabalhando." if rodar else " Use 'rodar' para ela começar."))
+
+        def encerrar_se(self, pid: str, motivo: str | None) -> str:
+            self._pl(pid)
+            pl = _hb_terminate(pid, self.p.name, motivo)
+            return f"Agente {pid} encerrou a própria execução ({pl.stage.value})."
 
         def talk(self, pid: str, texto: str, intencao: str) -> str:
             pl = self._pl(pid)
