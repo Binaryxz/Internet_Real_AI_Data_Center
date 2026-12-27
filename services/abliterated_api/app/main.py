@@ -635,10 +635,20 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
 
             return chunks()
 
-        try:
-            r = client.post(f"{upstream_url}/chat/completions", json=payload, headers=headers)
-        except httpx.HTTPError:
-            raise fail(502, "upstream_unreachable") from None
+        # Retry curto em erro de carga do modelo (cold-load/LRU devolve 502/503/504): quase sempre vai na 2ª.
+        r = None
+        for attempt in range(3):
+            try:
+                r = client.post(f"{upstream_url}/chat/completions", json=payload, headers=headers)
+            except httpx.HTTPError:
+                if attempt == 2:
+                    raise fail(502, "upstream_unreachable") from None
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            if r.status_code in (502, 503, 504) and attempt < 2:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            break
         if r.status_code >= 400:
             raise fail(502, "upstream_error", upstream_status=r.status_code)
         data = r.json()

@@ -25,6 +25,7 @@ class Upstream:
         self.calls = []
         self.reply = "resposta do modelo"
         self.status = 200
+        self.status_queue = []  # se preenchido, cada chamada consome um status (p/ testar retry)
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
@@ -32,8 +33,9 @@ class Upstream:
         if getattr(self, "delay", 0):
             import time as _t
             _t.sleep(self.delay)
-        if self.status != 200:
-            return httpx.Response(self.status)
+        status = self.status_queue.pop(0) if self.status_queue else self.status
+        if status != 200:
+            return httpx.Response(status)
         if body.get("stream"):  # SSE no formato OpenAI, com o uso no fim (stream_options.include_usage)
             words = self.reply.split(" ")
             evs = [{"choices": [{"index": 0, "delta": {"role": "assistant"}}]}]
@@ -82,6 +84,29 @@ def new_key(c, usd=10.0, **kw):
 def chat(c, auth, content="olá", model="qwen3.6-binary-35b-a3b", **kw):
     return c.post("/v1/chat/completions", headers=auth,
                   json={"model": model, "messages": [{"role": "user", "content": content}], **kw})
+
+
+def test_chat_retries_cold_load_503(tmp_path, up, monkeypatch):
+    # Cold-load do modelo devolve 503 nas primeiras e 200 depois: o gateway tenta de novo e entrega.
+    import app.main as m
+    monkeypatch.setattr(m.time, "sleep", lambda *_: None)  # sem espera no teste
+    c = make(tmp_path, up)
+    _, auth = new_key(c, usd=10)
+    up.status_queue = [503, 503, 200]
+    r = chat(c, auth)
+    assert r.status_code == 200, r.text
+    assert len(up.calls) == 3  # 2 falhas + 1 sucesso
+
+
+def test_chat_gives_up_after_retries(tmp_path, up, monkeypatch):
+    import app.main as m
+    monkeypatch.setattr(m.time, "sleep", lambda *_: None)
+    c = make(tmp_path, up)
+    _, auth = new_key(c, usd=10)
+    up.status = 503
+    r = chat(c, auth)
+    assert r.status_code == 502 and r.json()["detail"]["code"] == "upstream_error"
+    assert len(up.calls) == 3  # tentou 3 vezes e desistiu
 
 
 def test_models_file_matches_os_catalog():
