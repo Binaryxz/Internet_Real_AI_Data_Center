@@ -389,9 +389,52 @@ async function toggleArtifact(sha, box) {
   } catch (e) { toast(e.message, true); }
 }
 
+function heartbeatCard(pid, hbs) {
+  const pol = hbs.politica;
+  const chk = h("input", { type: "checkbox", class: "bx-check" }); chk.checked = !!pol.replicacao;
+  const num = h("input", { type: "number", min: "0", max: "10", class: "bx-input", style: "max-width:110px", value: String(pol.max_replicas) });
+  const salvar = h("button", { class: "bx-btn", type: "button" }, "Salvar política");
+  salvar.onclick = async () => {
+    try {
+      await api(`/os/pipelines/${pid}/heartbeat`, { method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ replicacao: chk.checked, max_replicas: Math.max(0, parseInt(num.value || "0", 10)) }) });
+      toast("Política de heartbeat salva."); render();
+    } catch (e) { toast(e.message, true); }
+  };
+  const replicar = h("button", { class: "bx-btn bx-btn--ghost", type: "button" }, "Replicar agora");
+  replicar.onclick = async () => {
+    try { const n = await post(`/os/pipelines/${pid}/heartbeat/replicate`, { rodar: false });
+      toast(`Réplica criada: ${n.title}`); location.hash = "#/pipelines"; }
+    catch (e) { toast(e.message, true); }
+  };
+  const encerrar = h("button", { class: "bx-btn bx-btn--danger", type: "button" }, "Encerrar agora");
+  encerrar.onclick = async () => {
+    if (!confirm("Encerrar esta IA agora? (auto-encerramento manual)")) return;
+    try { await post(`/os/pipelines/${pid}/heartbeat/terminate`, { reason: "encerramento manual pelo operador" });
+      toast("IA encerrada."); render(); }
+    catch (e) { toast(e.message, true); }
+  };
+  return section("bx-sage bx-section--tight",
+    h("div", { class: "bx-eyebrow" }, "Heartbeat — autonomia controlada"),
+    h("p", { class: "bx-small bx-muted bx-mt-4" }, "O agente pode se auto-encerrar e se auto-replicar dentro dos tetos. Nada foge do seu controle: tudo é auditado e respeita o kill switch global."),
+    h("div", { class: "bx-panel bx-mt-4" },
+      h("div", { class: "bx-panel__main" },
+        h("label", { class: "bx-hstack", style: "gap:8px;cursor:pointer" }, chk, h("span", {}, "Permitir auto-replicação")),
+        h("label", { class: "bx-stack-v bx-mt-4" }, h("span", { class: "bx-label" }, "Máximo de réplicas desta IA"), num),
+        h("div", { class: "bx-actions bx-mt-5" }, salvar, replicar, encerrar)),
+      h("div", { class: "bx-panel__aside" },
+        h("div", { class: "bx-small bx-muted" }, "Réplicas"),
+        h("div", { class: "bx-metric__value" }, `${pol.replicas.length}/${pol.max_replicas}`),
+        h("div", { class: "bx-metric__caption" }, `desta IA · ${hbs.replicas_globais} no total (teto global)`),
+        h("div", { class: "bx-grow" }),
+        h("div", { class: `bx-small ${hbs.pode_replicar ? "" : "bx-muted"}` }, hbs.pode_replicar ? "✓ Pode replicar agora" : `Bloqueado: ${hbs.motivo}`))));
+}
+
 VIEWS.pipeline = async (pid) => {
   const p = await api(`/os/pipelines/${pid}`);
   const ev = await api(`/os/evidence/${pid}`);
+  let hbs = null;
+  try { hbs = await api(`/os/pipelines/${pid}/heartbeat`); } catch (_) { /* heartbeat indisponível: não quebra a tela */ }
   const u = p.usage, b = p.budget;
   const dims = [["Tokens", u.tokens, b.tokens, fmt], ["US$", u.usd, b.usd, (v) => fmt(v, 2)],
     ["GPU-h", u.gpu_hours, b.gpu_hours, (v) => fmt(v, 2)], ["Tempo (s)", u.wall_clock_s, b.wall_clock_s, (v) => fmt(v, 1)]];
@@ -433,6 +476,7 @@ VIEWS.pipeline = async (pid) => {
           h("ul", { class: "bx-timeline" }, p.history.map((t) =>
             h("li", { class: TERMINAL.includes(t.to_stage) ? "bad" : "" }, `${STAGE_PT[t.from_stage]} → ${STAGE_PT[t.to_stage]}`,
               h("small", {}, `${t.actor} · ${when(t.ts)}${t.reason ? ` · ${t.reason}` : ""}`))))))),
+    hbs ? heartbeatCard(p.id, hbs) : null,
     section("bx-cream bx-section--tight",
       h("div", { class: "bx-eyebrow" }, "Evidências"),
       h("div", { class: "bx-rows bx-mt-4" }, evidenceRows, ev.length ? null : h("div", { class: "bx-empty" }, "Nenhuma evidência ainda."))),
