@@ -757,9 +757,8 @@ $("#keyform").addEventListener("submit", async (e) => {
 $("#apikey").addEventListener("change", () => $("#keyform").requestSubmit());
 window.addEventListener("hashchange", () => { S.openArtifact = {}; render(); window.scrollTo(0, 0); });
 
-// Quem chega sem chave (não é operador/cliente ainda) vai para o site do produto.
-// Operador com a sessão limpa entra pela rota de escape #/entrar (mostra o campo de chave).
-const SITE_AI = "https://binaryxz.com/ai-os";
+// Sem chave salva: mostra a landing do Polímata (com "Entrar com chave de API").
+// As rotas #/entrar, #/login e #/console continuam levando direto ao campo de chave.
 function wantsLogin() {
   const h = (location.hash || "").replace(/^#\/?/, "");
   return h === "entrar" || h === "login" || h === "console";
@@ -771,10 +770,8 @@ function wantsLogin() {
     if (!S.meRole) toast("Sua chave de API não é mais válida. Confira a chave no topo.", true);
     await refresh();
     connectStream();
-  } else if (wantsLogin()) {
-    render();  // operador entrando com a chave
   } else {
-    location.replace(SITE_AI);  // sem IA: manda para o site
+    render();  // sem chave: mostra a landing do Polímata (hero + "Entrar com chave de API"), sem expulsar para fora
     return;
   }
   poll();
