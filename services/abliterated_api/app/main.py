@@ -780,7 +780,9 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 pass
         if getattr(req, "usar_carteira", True) and owner:
             try:
-                pairs.append(wallets_mod.account_wallet_tools(store, owner))
+                from . import notify as notify_mod
+                _notify = lambda rq: notify_mod.notify_request(store, owner, rq)  # noqa: E731
+                pairs.append(wallets_mod.account_wallet_tools(store, owner, notify=_notify))
             except Exception:  # noqa: BLE001 — carteira quebrada não pode derrubar o agente
                 pass
         if req.usar_conectores and owner:
@@ -1095,6 +1097,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                   csrf=acc["csrf"])
     from . import hosting
     hosting.mount(app, store=store, require_admin=require_admin, current_user=acc["current_user"], csrf=acc["csrf"])
+    from . import notify as notify_mod
+    notify_mod.mount(app, store=store, current_user=acc["current_user"], csrf=acc["csrf"])
     from . import wallets
     wallets.mount(app, store=store, current_user=acc["current_user"], csrf=acc["csrf"],
                   require_key=require_key, owner_of=owner_of)

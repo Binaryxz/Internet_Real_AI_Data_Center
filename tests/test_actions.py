@@ -84,6 +84,62 @@ def test_mcp_action_tools_listed(client):
     assert {"contratar_humano", "enviar_cripto", "gastar_cartao", "escalar", "acoes"} <= names
 
 
+def _token_of(tmp_path, aid):
+    st = actions.ActionStore(tmp_path / "data" / "actions.json")
+    return st.get(aid)["token"]
+
+
+def test_propose_does_not_leak_token(client):
+    r = client.post("/os/actions", json={"kind": "gastar_cartao", "params": {"valor": "US$ 5", "descricao": "x"}},
+                    headers={"x-api-key": OPER})
+    assert r.status_code == 201
+    body = r.json()
+    assert "token" not in body                 # proponente não recebe o token do link
+    assert body["notificacao"]["sent"] is False  # sem canal configurado
+    # a listagem também não vaza token
+    lst = client.get("/os/actions", headers={"x-api-key": VIEW}).json()["actions"]
+    assert all("token" not in a for a in lst)
+
+
+def test_contratar_humano_gets_fiverr_link(client):
+    r = client.post("/os/actions", json={"kind": "contratar_humano", "params": {"tarefa": "traduzir landing"}},
+                    headers={"x-api-key": OPER})
+    assert r.status_code == 201
+    assert "fiverr.com/search" in r.json()["params"]["marketplace_url"]
+
+
+def test_review_link_approves_without_admin_key(client, tmp_path):
+    aid = client.post("/os/actions", json={"kind": "enviar_cripto",
+                      "params": {"moeda": "BTC", "endereco": "bc1q", "valor": "0.01"}},
+                      headers={"x-api-key": OPER}).json()["id"]
+    tok = _token_of(tmp_path, aid)
+
+    # token errado → 403
+    assert client.get(f"/os/actions/{aid}/review?t=errado").status_code == 403
+    # token certo → página 200 com o rótulo
+    page = client.get(f"/os/actions/{aid}/review?t={tok}")
+    assert page.status_code == 200 and "Enviar pagamento em cripto" in page.text
+
+    # aprova pelo formulário do link (sem chave de admin)
+    d = client.post(f"/os/actions/{aid}/decide", data={"t": tok, "decisao": "aprovar"})
+    assert d.status_code == 200 and "aprovada" in d.text.lower()
+    assert client.get(f"/os/actions/{aid}/review?t={tok}").status_code == 200
+    # confirma no estado
+    st = [a for a in client.get("/os/actions", headers={"x-api-key": VIEW}).json()["actions"] if a["id"] == aid][0]
+    assert st["status"] == "approved" and st["decidida_por"] == "dono (link)"
+
+
+def test_notify_config_masks_secret(client):
+    r = client.put("/os/notify", json={"channel": "email",
+                   "email": {"smtp_host": "smtp.x.com", "username": "a@x.com", "password": "segredo", "to": "dono@x.com"}},
+                   headers={"x-api-key": ADMIN})
+    assert r.status_code == 200
+    assert r.json()["email"]["password"] == "********"   # nunca devolve o segredo
+    assert r.json()["configured"] is True
+    # viewer não lê a config
+    assert client.get("/os/notify", headers={"x-api-key": VIEW}).status_code == 403
+
+
 def test_mcp_propose_lands_in_queue(client):
     res = _mcp(client, "contratar_humano", {"tarefa": "traduzir landing", "orcamento": "US$ 40"})
     assert res.get("isError") is not True

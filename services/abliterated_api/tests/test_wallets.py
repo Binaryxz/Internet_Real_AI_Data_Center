@@ -51,7 +51,8 @@ def test_agent_tools_propose_send_and_card_pending(c):
     uid = signup(c)
     store = c.app.state.store
     tools, call = wallets.account_wallet_tools(store, uid)
-    assert {t["nome"] for t in tools} == {"carteira_listar", "carteira_enviar", "cartao_gastar"}
+    assert {t["nome"] for t in tools} == {"carteira_listar", "carteira_enviar", "cartao_gastar",
+                                          "contratar_humano", "escalar"}
     assert "Nenhuma" in call("carteira_listar", {})
     # propor envio cripto
     out = call("carteira_enviar", {"moeda": "ETH", "para": ETH, "valor": 0.5, "nota": "teste"})
@@ -64,6 +65,49 @@ def test_agent_tools_propose_send_and_card_pending(c):
     assert len(reqs) == 2
     assert {r["type"] for r in reqs} == {"send", "card"}
     assert all(r["status"] == "pending" and r["source"] == "agent" for r in reqs)
+
+
+def test_hire_and_scale_propose(c):
+    uid = signup(c)
+    store = c.app.state.store
+    _, call = wallets.account_wallet_tools(store, uid)
+    assert "AGUARDANDO APROVAÇÃO" in call("contratar_humano", {"tarefa": "traduzir landing", "orcamento": "US$ 40"})
+    assert "AGUARDANDO APROVAÇÃO" in call("escalar", {"instancias": 3, "regiao": "eu"})
+    reqs = c.get("/account/wallet/requests").json()
+    assert {r["type"] for r in reqs} == {"hire", "scale"}
+    hire = next(r for r in reqs if r["type"] == "hire")
+    assert "fiverr.com/search" in hire["extra"]["marketplace_url"]
+    assert hire["rotulo"] == "Contratar humano / delegar tarefa"
+
+
+def test_review_link_approves_without_login(c):
+    uid = signup(c)
+    store = c.app.state.store
+    _, call = wallets.account_wallet_tools(store, uid)
+    call("contratar_humano", {"tarefa": "traduzir landing"})
+    rid = c.get("/account/wallet/requests").json()[0]["id"]
+    tok = store.q("SELECT token FROM wallet_requests WHERE id=?", (rid,))[0][0]
+    # a listagem do dono não expõe o token
+    assert "token" not in c.get("/account/wallet/requests").json()[0]
+    # token errado → 403
+    assert c.get(f"/account/requests/{rid}/review?t=errado").status_code == 403
+    page = c.get(f"/account/requests/{rid}/review?t={tok}")
+    assert page.status_code == 200 and "abrir no Fiverr" in page.text
+    # aprova pelo formulário do link (sem login/CSRF)
+    d = c.post(f"/account/requests/{rid}/decide", data={"t": tok, "decisao": "aprovar"})
+    assert d.status_code == 200 and "aprovada" in d.text.lower()
+    assert c.get("/account/wallet/requests").json()[0]["status"] == "approved"
+
+
+def test_notify_config_masks_secret(c):
+    signup(c)
+    r = c.put("/account/notify", json={"channel": "email", "em_host": "smtp.x.com", "em_user": "a@x.com",
+              "em_pass": "segredo", "em_to": "dono@x.com"}, headers=CSRF)
+    assert r.status_code == 200, r.text
+    assert r.json()["em_pass"] == "********" and r.json()["configured"] is True
+    # segredo preservado quando reenvia mascarado
+    r2 = c.put("/account/notify", json={"channel": "email", "em_pass": "********"}, headers=CSRF)
+    assert r2.json()["configured"] is True
 
 
 def test_owner_approves_and_rejects(c):

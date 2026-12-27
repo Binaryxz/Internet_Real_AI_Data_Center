@@ -17,6 +17,7 @@ import json
 import secrets
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 # tipo de ação -> rótulo em PT-BR (também é a lista do que é aceito)
 KINDS = {
@@ -57,12 +58,16 @@ class ActionStore:
     def propose(self, kind: str, params: dict, by: str, pipeline_id: str | None = None) -> dict:
         if kind not in KINDS:
             raise ActionError(f"tipo de ação desconhecido: {kind}")
+        params = dict(params or {})
+        if kind == "contratar_humano" and params.get("tarefa") and not params.get("marketplace_url"):
+            params["marketplace_url"] = "https://www.fiverr.com/search/gigs?query=" + quote(str(params["tarefa"]))
         a = {
             "id": "act_" + secrets.token_hex(6),
             "kind": kind,
             "rotulo": KINDS[kind],
-            "params": params or {},
+            "params": params,
             "pipeline_id": pipeline_id,
+            "token": secrets.token_urlsafe(24),
             "status": "pending",
             "proposta_por": by,
             "criada": _now(),
@@ -76,11 +81,17 @@ class ActionStore:
         self._save(actions)
         return a
 
-    def list(self, status: str | None = None) -> list[dict]:
+    @staticmethod
+    def public(a: dict) -> dict:
+        """Sem o token do link (que é segredo de aprovação)."""
+        return {k: v for k, v in a.items() if k != "token"}
+
+    def list(self, status: str | None = None, *, public: bool = True) -> list[dict]:
         actions = self._load()
         if status:
             actions = [a for a in actions if a.get("status") == status]
-        return sorted(actions, key=lambda a: a.get("criada", ""), reverse=True)
+        actions = sorted(actions, key=lambda a: a.get("criada", ""), reverse=True)
+        return [self.public(a) for a in actions] if public else actions
 
     def get(self, aid: str) -> dict:
         for a in self._load():

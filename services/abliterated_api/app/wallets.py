@@ -21,14 +21,19 @@ O que NUNCA fazemos: guardar chave privada, mover fundos automaticamente, custod
 """
 from __future__ import annotations
 
+import html as _html
+import json
 import re
 import secrets
 import time
+from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from . import ethkey
+from . import notify as notify_mod
 
 # Validação conservadora por moeda. Só o formato do endereço público; nada de chave privada.
 COIN_RE = {
@@ -40,6 +45,15 @@ COINS = list(COIN_RE)
 COIN_NAME = {"BTC": "Bitcoin", "XMR": "Monero", "ETH": "Ethereum"}
 KINDS = {"receive", "metamask", "generated"}
 MAX_AMOUNT = 1e12
+
+# Rótulos dos pedidos (mesmos conceitos do console do Polímata: ações no mundo real).
+TYPE_LABEL = {
+    "send": "Enviar cripto",
+    "card": "Gastar no cartão cripto",
+    "hire": "Contratar humano / delegar tarefa",
+    "scale": "Escalar hospedagem",
+}
+FIVERR_SEARCH = "https://www.fiverr.com/search/gigs?query="
 
 
 class WalletIn(BaseModel):
@@ -82,9 +96,19 @@ class DecideIn(BaseModel):
 
 
 # --------------------------------------------------------------------- ferramentas do agente
-def account_wallet_tools(store, user_id: str):
-    """(tools, call_tool) pro agente. Ler endereços, PROPOR envio e PROPOR compra no cartão.
-    Propor nunca gasta: cria um pedido pendente que o dono aprova. Nunca levanta."""
+def account_wallet_tools(store, user_id: str, notify=None):
+    """(tools, call_tool) pro agente: ações no mundo real. Ler endereços, PROPOR envio de cripto,
+    compra no cartão, contratação de humano e escala de hospedagem. Propor NUNCA executa: cria um pedido
+    pendente que o dono aprova (e, no cripto, assina). `notify(req)` avisa o dono (link). Nunca levanta."""
+    def _after(rid: str, token: str, rtype: str, **extra) -> None:
+        if notify is None:
+            return
+        try:
+            notify({"id": rid, "token": token, "type": rtype, "rotulo": TYPE_LABEL.get(rtype, rtype),
+                    "resumo": extra.get("resumo", "")})
+        except Exception:  # noqa: BLE001 — aviso nunca derruba o agente
+            pass
+
     tools = [
         {"nome": "carteira_listar", "descricao": "Lista os endereços/carteiras cripto da conta (recebimento, "
          "MetaMask conectada, carteira gerada). Use pra saber onde receber ou de onde enviar.",
@@ -97,6 +121,15 @@ def account_wallet_tools(store, user_id: str):
          "pedido que o dono precisa aprovar. Args: valor (número), moeda, estabelecimento, nota.",
          "schema": {"type": "object", "properties": {"valor": {"type": "number"}, "moeda": {"type": "string"},
                     "estabelecimento": {"type": "string"}, "nota": {"type": "string"}}, "required": ["valor", "estabelecimento"]}},
+        {"nome": "contratar_humano", "descricao": "PROPÕE contratar um humano / delegar uma tarefa num "
+         "marketplace (Fiverr). Não contrata na hora: cria um pedido que o dono aprova; o link já traz os "
+         "candidatos no Fiverr. Args: tarefa (texto), orcamento, prazo, nota.",
+         "schema": {"type": "object", "properties": {"tarefa": {"type": "string"}, "orcamento": {"type": "string"},
+                    "prazo": {"type": "string"}, "nota": {"type": "string"}}, "required": ["tarefa"]}},
+        {"nome": "escalar", "descricao": "PROPÕE escalar a hospedagem (mais instâncias). Não escala na hora: "
+         "cria um pedido que o dono aprova (custo é decisão dele). Args: instancias (número), regiao, nota.",
+         "schema": {"type": "object", "properties": {"instancias": {"type": "number"}, "regiao": {"type": "string"},
+                    "nota": {"type": "string"}}, "required": ["instancias"]}},
     ]
 
     def call_tool(nome: str, args: dict) -> str:
@@ -116,8 +149,9 @@ def account_wallet_tools(store, user_id: str):
                     return "Erro: informe moeda (BTC/XMR/ETH), para (endereço) e valor."
                 if not COIN_RE[coin].match(to):
                     return f"Erro: endereço {COIN_NAME.get(coin, coin)} inválido."
-                rid = _new_request(store, user_id, "send", coin=coin, to_addr=to, amount=float(amount),
-                                   note=str(args.get("nota") or args.get("note") or "")[:300], source="agent")
+                rid, tok = _new_request(store, user_id, "send", coin=coin, to_addr=to, amount=float(amount),
+                                        note=str(args.get("nota") or args.get("note") or "")[:300], source="agent")
+                _after(rid, tok, "send", resumo=f"{amount} {coin} para {to}")
                 return (f"Pedido de envio registrado ({rid}): {amount} {coin} para {to}. "
                         "AGUARDANDO APROVAÇÃO DO DONO — nada foi enviado ainda.")
             if nome == "cartao_gastar":
@@ -125,27 +159,51 @@ def account_wallet_tools(store, user_id: str):
                 merchant = str(args.get("estabelecimento") or args.get("merchant") or "").strip()
                 if amount is None or not merchant:
                     return "Erro: informe valor e estabelecimento."
-                rid = _new_request(store, user_id, "card", amount=float(amount),
-                                   currency=str(args.get("moeda") or args.get("currency") or "USD")[:6],
-                                   merchant=merchant, note=str(args.get("nota") or args.get("note") or "")[:300],
-                                   source="agent")
+                rid, tok = _new_request(store, user_id, "card", amount=float(amount),
+                                        currency=str(args.get("moeda") or args.get("currency") or "USD")[:6],
+                                        merchant=merchant, note=str(args.get("nota") or args.get("note") or "")[:300],
+                                        source="agent")
+                _after(rid, tok, "card", resumo=f"{amount} em {merchant}")
                 return (f"Pedido de compra no cartão registrado ({rid}): {amount} em {merchant}. "
                         "AGUARDANDO APROVAÇÃO DO DONO — nada foi gasto ainda.")
+            if nome == "contratar_humano":
+                tarefa = str(args.get("tarefa") or "").strip()
+                if not tarefa:
+                    return "Erro: informe a tarefa."
+                extra = {"tarefa": tarefa, "orcamento": str(args.get("orcamento") or ""),
+                         "prazo": str(args.get("prazo") or ""), "marketplace_url": FIVERR_SEARCH + quote(tarefa)}
+                rid, tok = _new_request(store, user_id, "hire", merchant=tarefa[:120],
+                                        note=str(args.get("nota") or "")[:300], source="agent", extra=extra)
+                _after(rid, tok, "hire", resumo=tarefa)
+                return (f"Pedido de contratação registrado ({rid}): {tarefa}. Candidatos no Fiverr no link. "
+                        "AGUARDANDO APROVAÇÃO DO DONO — nada foi contratado ainda.")
+            if nome == "escalar":
+                inst = args.get("instancias") if args.get("instancias") is not None else args.get("instances")
+                if inst is None:
+                    return "Erro: informe o número de instâncias."
+                regiao = str(args.get("regiao") or args.get("region") or "")
+                extra = {"instancias": inst, "regiao": regiao}
+                rid, tok = _new_request(store, user_id, "scale", amount=float(inst), merchant=regiao[:120] or None,
+                                        note=str(args.get("nota") or "")[:300], source="agent", extra=extra)
+                _after(rid, tok, "scale", resumo=f"{inst} instâncias {('em '+regiao) if regiao else ''}".strip())
+                return (f"Pedido de escala registrado ({rid}): {inst} instâncias. "
+                        "AGUARDANDO APROVAÇÃO DO DONO — nada foi escalado ainda.")
             return f"Erro: ferramenta desconhecida '{nome}'."
         except Exception as e:  # noqa: BLE001 — ferramenta nunca derruba o agente
-            return f"Erro na carteira: {e}"
+            return f"Erro na ação: {e}"
 
     return tools, call_tool
 
 
 def _new_request(store, user_id, rtype, *, coin=None, to_addr=None, amount=0.0, currency=None,
-                 merchant=None, note=None, source="api") -> str:
+                 merchant=None, note=None, source="api", extra=None) -> tuple[str, str]:
     rid = "wreq_" + secrets.token_hex(6)
+    token = secrets.token_urlsafe(24)
     store.q("INSERT INTO wallet_requests (id, user_id, type, coin, to_addr, amount, currency, merchant, note, "
-            "source, status, tx_hash, created, decided) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "source, status, tx_hash, created, decided, token, extra) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (rid, user_id, rtype, coin, to_addr, float(amount), currency, merchant, note, source,
-             "pending", None, time.time(), None))
-    return rid
+             "pending", None, time.time(), None, token, json.dumps(extra) if extra else None))
+    return rid, token
 
 
 def mount(app: FastAPI, *, store, current_user, csrf, require_key=None, owner_of=None) -> None:
@@ -157,6 +215,11 @@ def mount(app: FastAPI, *, store, current_user, csrf, require_key=None, owner_of
     store.q("CREATE TABLE IF NOT EXISTS wallet_requests (id TEXT PRIMARY KEY, user_id TEXT, type TEXT, coin TEXT, "
             "to_addr TEXT, amount REAL, currency TEXT, merchant TEXT, note TEXT, source TEXT, status TEXT, "
             "tx_hash TEXT, created REAL, decided REAL)")
+    rcols = {r[1] for r in store.q("PRAGMA table_info(wallet_requests)")}
+    if "token" not in rcols:
+        store.q("ALTER TABLE wallet_requests ADD COLUMN token TEXT")
+    if "extra" not in rcols:
+        store.q("ALTER TABLE wallet_requests ADD COLUMN extra TEXT")
     store.q("CREATE TABLE IF NOT EXISTS card_config (user_id TEXT PRIMARY KEY, provider TEXT, note TEXT, updated REAL)")
 
     def wrow(r: tuple) -> dict:
@@ -164,9 +227,18 @@ def mount(app: FastAPI, *, store, current_user, csrf, require_key=None, owner_of
                 "label": r[3], "created": r[4], "kind": (r[5] if len(r) > 5 and r[5] else "receive")}
 
     def rrow(r: tuple) -> dict:
-        return {"id": r[0], "type": r[1], "coin": r[2], "to_addr": r[3], "amount": r[4], "currency": r[5],
-                "merchant": r[6], "note": r[7], "source": r[8], "status": r[9], "tx_hash": r[10],
-                "created": r[11], "decided": r[12]}
+        extra = {}
+        if len(r) > 13 and r[13]:
+            try:
+                extra = json.loads(r[13])
+            except (ValueError, TypeError):
+                extra = {}
+        return {"id": r[0], "type": r[1], "rotulo": TYPE_LABEL.get(r[1], r[1]), "coin": r[2], "to_addr": r[3],
+                "amount": r[4], "currency": r[5], "merchant": r[6], "note": r[7], "source": r[8], "status": r[9],
+                "tx_hash": r[10], "created": r[11], "decided": r[12], "extra": extra}
+
+    REQ_SELECT = ("SELECT id, type, coin, to_addr, amount, currency, merchant, note, source, status, tx_hash, "
+                  "created, decided, extra FROM wallet_requests")
 
     def own(user: dict, wid: str) -> None:
         if not store.q("SELECT 1 FROM account_wallets WHERE id=? AND user_id=?", (wid, user["id"])):
@@ -239,8 +311,7 @@ def mount(app: FastAPI, *, store, current_user, csrf, require_key=None, owner_of
     # ---- pedidos (propostos pelo agente/API; o dono decide)
     @app.get("/account/wallet/requests")
     def my_requests(user: dict = Depends(current_user)):
-        rows = store.q("SELECT id, type, coin, to_addr, amount, currency, merchant, note, source, status, tx_hash, "
-                       "created, decided FROM wallet_requests WHERE user_id=? ORDER BY created DESC", (user["id"],))
+        rows = store.q(REQ_SELECT + " WHERE user_id=? ORDER BY created DESC", (user["id"],))
         return [rrow(r) for r in rows]
 
     def _decide(user_id: str, rid: str, status: str, tx_hash: str | None = None):
@@ -261,6 +332,55 @@ def mount(app: FastAPI, *, store, current_user, csrf, require_key=None, owner_of
     @app.post("/account/wallet/requests/{rid}/reject", dependencies=[Depends(csrf)])
     def reject_request(rid: str, user: dict = Depends(current_user)):
         return _decide(user["id"], rid, "rejected")
+
+    @app.post("/account/wallet/requests/{rid}/send-link", dependencies=[Depends(csrf)])
+    def send_link(rid: str, request: Request, user: dict = Depends(current_user)):
+        got = store.q("SELECT type, token FROM wallet_requests WHERE id=? AND user_id=?", (rid, user["id"]))
+        if not got:
+            raise HTTPException(404, {"code": "request_not_found"})
+        rtype, token = got[0]
+        noti = notify_mod.notify_request(store, user["id"],
+                                         {"id": rid, "token": token, "type": rtype,
+                                          "rotulo": TYPE_LABEL.get(rtype, rtype)}, str(request.base_url))
+        return {"sent": noti["sent"], "reason": noti.get("reason"), "link": noti["link"],
+                "channel": notify_mod.public(store, user["id"])["channel"]}
+
+    # ---- página pública de aprovação/assinatura (magic link: autoriza pelo token do pedido)
+    REQ_SELECT_TOK = REQ_SELECT.replace(" FROM wallet_requests", ", user_id, token FROM wallet_requests")
+
+    def _row_by_token(rid: str, token: str) -> tuple | None:
+        got = store.q(REQ_SELECT_TOK + " WHERE id=?", (rid,))
+        if not got:
+            return None
+        r = got[0]  # ...rrow cols..., user_id (r[-2]), token (r[-1])
+        if not (token and r[-1] and secrets.compare_digest(str(token), str(r[-1]))):
+            return None
+        return r
+
+    @app.get("/account/requests/{rid}/review", response_class=HTMLResponse)
+    def review(rid: str, t: str | None = None):
+        r = _row_by_token(rid, t or "")
+        if r is None:
+            return HTMLResponse(_review_html(None, "", "Link inválido ou expirado."), status_code=403)
+        return HTMLResponse(_review_html(rrow(r), t))
+
+    @app.post("/account/requests/{rid}/decide", response_class=HTMLResponse)
+    def review_decide(rid: str, t: str = Form(...), decisao: str = Form(...), tx_hash: str = Form(default="")):
+        r = _row_by_token(rid, t)
+        if r is None:
+            return HTMLResponse(_review_html(None, "", "Link inválido ou expirado."), status_code=403)
+        uid = r[-2]
+        approve = decisao == "aprovar"
+        try:
+            _decide(uid, rid, "approved" if approve else "rejected", (tx_hash.strip() or None))
+        except HTTPException as e:
+            detail = e.detail.get("code") if isinstance(e.detail, dict) else e.detail
+            return HTMLResponse(_review_html(None, "", f"Não foi possível: {detail}"), status_code=e.status_code)
+        verbo = "aprovada" if approve else "rejeitada"
+        extra = ""
+        if approve and r[1] == "send" and not tx_hash.strip():
+            extra = "Agora assine a transação na sua carteira (MetaMask) para concluir o envio."
+        return HTMLResponse(_review_html(rrow(r), t, f"Ação {verbo}. {extra}".strip(), done=True))
 
     # ---- API pro agente/cliente (chave bx_): PROPÕE; nunca gasta
     if require_key is not None and owner_of is not None:
@@ -286,15 +406,86 @@ def mount(app: FastAPI, *, store, current_user, csrf, require_key=None, owner_of
                 raise HTTPException(422, {"code": "unknown_coin", "coins": COINS})
             if not COIN_RE[coin].match(body.to.strip()):
                 raise HTTPException(422, {"code": "bad_address"})
-            rid = _new_request(store, oid, "send", coin=coin, to_addr=body.to.strip(), amount=body.amount,
-                               note=body.note, source="api")
+            rid, tok = _new_request(store, oid, "send", coin=coin, to_addr=body.to.strip(), amount=body.amount,
+                                    note=body.note, source="api")
+            notify_mod.notify_request(store, oid, {"id": rid, "token": tok, "type": "send",
+                                      "rotulo": TYPE_LABEL["send"], "resumo": f"{body.amount} {coin} para {body.to.strip()}"})
             return {"id": rid, "status": "pending",
                     "message": "Proposta registrada. Aguardando aprovação do dono — nada foi enviado."}
 
         @app.post("/v1/card/charge")
         def api_card(body: CardIn, key: dict = Depends(require_key)):
             oid = _owner(key)
-            rid = _new_request(store, oid, "card", amount=body.amount, currency=body.currency,
-                               merchant=body.merchant, note=body.note, source="api")
+            rid, tok = _new_request(store, oid, "card", amount=body.amount, currency=body.currency,
+                                    merchant=body.merchant, note=body.note, source="api")
+            notify_mod.notify_request(store, oid, {"id": rid, "token": tok, "type": "card",
+                                      "rotulo": TYPE_LABEL["card"], "resumo": f"{body.amount} em {body.merchant}"})
             return {"id": rid, "status": "pending",
                     "message": "Proposta registrada. Aguardando aprovação do dono — nada foi gasto."}
+
+
+def _review_rows(a: dict) -> list[tuple[str, str]]:
+    t, ex = a.get("type"), (a.get("extra") or {})
+    if t == "send":
+        return [("moeda", a.get("coin")), ("valor", a.get("amount")), ("para", a.get("to_addr")),
+                ("nota", a.get("note"))]
+    if t == "card":
+        return [("valor", a.get("amount")), ("moeda", a.get("currency")),
+                ("estabelecimento", a.get("merchant")), ("nota", a.get("note"))]
+    if t == "hire":
+        return [("tarefa", ex.get("tarefa") or a.get("merchant")), ("orçamento", ex.get("orcamento")),
+                ("prazo", ex.get("prazo")), ("nota", a.get("note"))]
+    if t == "scale":
+        return [("instâncias", ex.get("instancias") or a.get("amount")), ("região", ex.get("regiao")),
+                ("nota", a.get("note"))]
+    return [("nota", a.get("note"))]
+
+
+def _review_html(a: dict | None, token: str, msg: str = "", done: bool = False) -> str:
+    """Página isolada (tema escuro) p/ o dono aprovar/assinar pelo link do WhatsApp/e-mail.
+    Mesmo visual do console do Polímata, replicado p/ não acoplar os serviços."""
+    e = _html.escape
+    head = ("<!doctype html><html lang=pt-BR><head><meta charset=utf-8>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<title>Binary · Aprovação</title><style>"
+            "body{margin:0;background:#07160f;color:#e8f5ee;font-family:'Inter Tight',system-ui,sans-serif;"
+            "display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px}"
+            ".card{background:#0e241a;border:1px solid #1d4a37;border-radius:20px;max-width:520px;width:100%;padding:28px 26px}"
+            ".bd{font:600 11px/1 'JetBrains Mono',monospace;letter-spacing:.14em;color:#6fe7c0;"
+            "border:1px solid #2a6a4e;border-radius:999px;padding:7px 12px;display:inline-block}"
+            "h1{font-size:26px;margin:16px 0 4px;font-weight:600}.sub{color:#9ec9b4;margin:0 0 18px}"
+            ".kv{font-size:14px;margin:4px 0;color:#cfeedd}.kv b{color:#fff}"
+            ".row{display:flex;gap:10px;margin-top:22px;flex-wrap:wrap}"
+            "button{flex:1;min-width:140px;border:0;border-radius:12px;padding:14px;font-size:15px;font-weight:600;cursor:pointer}"
+            ".ok{background:#49e2a6;color:#06231a}.no{background:transparent;color:#e8f5ee;border:1px solid #2a6a4e}"
+            "a{color:#6fe7c0}.note{background:#13311f;border:1px solid #2a6a4e;border-radius:12px;padding:12px;margin:16px 0;font-size:14px}"
+            "input{width:100%;box-sizing:border-box;background:#07160f;color:#e8f5ee;border:1px solid #2a6a4e;"
+            "border-radius:10px;padding:10px;margin-top:14px;font-family:inherit}</style></head><body><div class=card>"
+            "<span class=bd>BINARY · AÇÃO NO MUNDO REAL</span>")
+    if a is None:
+        return head + f"<h1>{e(msg or 'Link inválido')}</h1><p class=sub>Peça um novo link no console.</p></div></body></html>"
+    rows = "".join(f"<div class=kv><b>{e(str(k))}:</b> {e(str(v))}</div>"
+                   for k, v in _review_rows(a) if v not in (None, "", "None"))
+    body = [head, f"<h1>{e(a.get('rotulo', a.get('type', '')))}</h1>",
+            f"<p class=sub>Pedido {e(a.get('id', ''))} · origem {e(a.get('source') or '—')}</p>", rows]
+    mk = (a.get("extra") or {}).get("marketplace_url")
+    if mk:
+        body.append(f"<div class=note>Candidatos no marketplace: <a href='{e(str(mk))}' target=_blank rel=noopener>abrir no Fiverr ↗</a></div>")
+    if a.get("type") == "send" and not done:
+        body.append("<div class=note>Ao aprovar, você ainda assina a transação na sua carteira (MetaMask). "
+                    "Pode colar o hash da transação abaixo (opcional).</div>")
+    if msg:
+        body.append(f"<div class=note>{e(msg)}</div>")
+    if not done and a.get("status") == "pending":
+        txf = "<input name=tx_hash placeholder='Hash da transação (opcional)'>" if a.get("type") == "send" else ""
+        body.append(
+            f"<form method=post action='/account/requests/{e(a.get('id', ''))}/decide'>"
+            f"<input type=hidden name=t value='{e(token)}'>{txf}"
+            "<div class=row>"
+            "<button class=ok name=decisao value=aprovar>Aprovar</button>"
+            "<button class=no name=decisao value=rejeitar>Rejeitar</button>"
+            "</div></form>")
+    elif not done:
+        body.append(f"<p class=sub>Este pedido já está <b>{e(a.get('status', ''))}</b>.</p>")
+    body.append("</div></body></html>")
+    return "".join(body)

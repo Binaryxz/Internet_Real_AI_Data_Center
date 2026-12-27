@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html as _html
 import re
 import hmac
 import json
@@ -16,11 +17,11 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import NAME, __version__, actions, assistant, catalog, heartbeat
+from . import NAME, __version__, actions, assistant, catalog, heartbeat, notify
 from .artifacts import ArtifactStore
 from .polimata import Idea, Orchestrator, TransitionError
 from .crypto import KeyRing, Signer, canonical_json
@@ -491,6 +492,52 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
 
     # ---- Ações no mundo real: agente propõe, dono aprova ----
     acts = actions.ActionStore(s.data_dir / "actions.json")
+    notifier = notify.OwnerNotifier(s.data_dir / "owner_notify.json")
+
+    def _review_link(a: dict, base: str = "") -> str:
+        base = (base or notifier.base_url() or "").rstrip("/")
+        path = f"/os/actions/{a['id']}/review?t={a.get('token', '')}"
+        return base + path if base else path
+
+    def _notify_action(a: dict, base: str = "") -> dict:
+        """Manda o link de aprovação ao dono (melhor esforço). Nunca devolve o token ao proponente."""
+        link = _review_link(a, base)
+        if not notifier.ready():
+            return {"sent": False, "reason": "sem canal de notificação configurado", "link": link}
+        corpo = (f"Nova ação para aprovar: {a['rotulo']}.\n"
+                 f"{json.dumps(a.get('params', {}), ensure_ascii=False)}\n\n"
+                 f"Aprovar/assinar: {link}")
+        try:
+            notifier.send("Binary AI OS — aprovação pendente", corpo)
+            return {"sent": True, "link": link}
+        except notify.NotifyError as e:
+            return {"sent": False, "reason": str(e), "link": link}
+
+    def _action_decider(aid: str, approve: bool, t: str | None,
+                        authorization: str | None, x_api_key: str | None, motivo: str) -> dict:
+        """Autoriza por token do link (dono) OU chave de admin; devolve a ação já decidida (pública)."""
+        try:
+            full = acts.get(aid)
+        except actions.ActionError:
+            raise HTTPException(404, "ação não encontrada") from None
+        actor = None
+        if t and full.get("token") and hmac.compare_digest(str(t), str(full["token"])):
+            actor = "dono (link)"
+        else:
+            key = x_api_key
+            if not key and authorization and authorization.lower().startswith("bearer "):
+                key = authorization[7:].strip()
+            pr = lookup(key)
+            if pr and ROLE_RANK[pr.role] >= ROLE_RANK["admin"]:
+                actor = pr.name
+        if not actor:
+            raise HTTPException(403, "requer admin ou link de aprovação válido")
+        try:
+            a = acts.decide(aid, approve, actor, motivo or "")
+        except actions.ActionError as e:
+            raise HTTPException(409, str(e)) from None
+        store.audit(actor, "action." + ("approve" if approve else "reject"), aid, {"kind": a["kind"]})
+        return actions.ActionStore.public(a)
 
     def _hb_status(pid: str) -> dict:
         get_pipeline(pid)  # 404 se não existir
@@ -811,31 +858,78 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
         return {"kinds": actions.KINDS, "actions": acts.list(status)}
 
     @app.post("/os/actions", status_code=201)
-    def actions_propose(body: ActionIn, p: Principal = Depends(operator)):
+    def actions_propose(body: ActionIn, request: Request, p: Principal = Depends(operator)):
         try:
             a = acts.propose(body.kind, body.params, p.name, body.pipeline_id)
         except actions.ActionError as e:
             raise HTTPException(422, str(e)) from None
         store.audit(p.name, "action.propose", a["id"], {"kind": body.kind, "pipeline_id": body.pipeline_id})
-        return a
+        noti = _notify_action(a, str(request.base_url))
+        out = actions.ActionStore.public(a)
+        out["notificacao"] = {"sent": noti["sent"], "reason": noti.get("reason")}
+        return out
 
     @app.post("/os/actions/{aid}/approve")
-    def actions_approve(aid: str, body: ActionDecisionIn = ActionDecisionIn(), p: Principal = Depends(admin)):
-        try:
-            a = acts.decide(aid, True, p.name, body.motivo)
-        except actions.ActionError as e:
-            raise HTTPException(409, str(e)) from None
-        store.audit(p.name, "action.approve", aid, {"kind": a["kind"]})
-        return a
+    def actions_approve(aid: str, body: ActionDecisionIn = ActionDecisionIn(), t: str | None = None,
+                        authorization: str | None = Header(default=None), x_api_key: str | None = Header(default=None)):
+        return _action_decider(aid, True, t, authorization, x_api_key, body.motivo)
 
     @app.post("/os/actions/{aid}/reject")
-    def actions_reject(aid: str, body: ActionDecisionIn = ActionDecisionIn(), p: Principal = Depends(admin)):
+    def actions_reject(aid: str, body: ActionDecisionIn = ActionDecisionIn(), t: str | None = None,
+                       authorization: str | None = Header(default=None), x_api_key: str | None = Header(default=None)):
+        return _action_decider(aid, False, t, authorization, x_api_key, body.motivo)
+
+    @app.post("/os/actions/{aid}/send-link")
+    def actions_send_link(aid: str, request: Request, p: Principal = Depends(admin)):
         try:
-            a = acts.decide(aid, False, p.name, body.motivo)
+            a = acts.get(aid)
         except actions.ActionError as e:
-            raise HTTPException(409, str(e)) from None
-        store.audit(p.name, "action.reject", aid, {"kind": a["kind"]})
-        return a
+            raise HTTPException(404, str(e)) from None
+        noti = _notify_action(a, str(request.base_url))
+        return {"sent": noti["sent"], "reason": noti.get("reason"), "link": noti["link"], "channel": notifier.public_config()["channel"]}
+
+    # página pública de aprovação/assinatura (autoriza pelo token do link — "magic link")
+    @app.get("/os/actions/{aid}/review", response_class=HTMLResponse)
+    def actions_review(aid: str, t: str | None = None):
+        try:
+            a = acts.get(aid)
+        except actions.ActionError:
+            return HTMLResponse(_review_html(None, "", "Ação não encontrada."), status_code=404)
+        if not (t and a.get("token") and hmac.compare_digest(str(t), str(a["token"]))):
+            return HTMLResponse(_review_html(None, "", "Link inválido ou expirado."), status_code=403)
+        return HTMLResponse(_review_html(a, t))
+
+    @app.post("/os/actions/{aid}/decide", response_class=HTMLResponse)
+    def actions_decide_form(aid: str, t: str = Form(...), decisao: str = Form(...), motivo: str = Form(default="")):
+        approve = decisao == "aprovar"
+        try:
+            a = _action_decider(aid, approve, t, None, None, motivo)
+        except HTTPException as e:
+            return HTMLResponse(_review_html(None, "", f"Não foi possível: {e.detail}"), status_code=e.status_code)
+        verbo = "aprovada" if approve else "rejeitada"
+        extra = ""
+        if approve and a["kind"] == "enviar_cripto":
+            extra = "Agora assine a transação na sua carteira para concluir o envio."
+        return HTMLResponse(_review_html(a, t, f"Ação {verbo}. {extra}".strip(), done=True))
+
+    @app.get("/os/notify")
+    def notify_get(_: Principal = Depends(admin)):
+        return notifier.public_config()
+
+    @app.put("/os/notify")
+    def notify_set(body: dict, p: Principal = Depends(admin)):
+        cfg = notifier.set_config(body or {})
+        store.audit(p.name, "notify.config", cfg.get("channel", "off"), {"configured": cfg.get("configured")})
+        return cfg
+
+    @app.post("/os/notify/test")
+    def notify_test(p: Principal = Depends(admin)):
+        try:
+            r = notifier.send("Binary AI OS — teste", "Teste de notificação do dono. Se você recebeu, está tudo certo.")
+        except notify.NotifyError as e:
+            raise HTTPException(400, str(e)) from None
+        store.audit(p.name, "notify.test", r.get("channel", "?"), {})
+        return r
 
     @app.get("/os/evidence/{pid}")
     def evidence(pid: str, _: Principal = Depends(viewer)):
@@ -1040,8 +1134,11 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
             except actions.ActionError as e:
                 raise os_mcp.ToolError(str(e))
             store.audit(self.p.name, "action.propose", a["id"], {"kind": kind, "pipeline_id": pipeline_id})
+            noti = _notify_action(a)
+            aviso = ("Link de aprovação enviado ao dono por " + notifier.public_config()["channel"] + "."
+                     if noti["sent"] else "O dono aprova no console (" + str(noti.get("reason", "")) + ").")
             return (f"Proposta criada: {a['id']} — {a['rotulo']}.\n"
-                    f"Pendente de APROVAÇÃO do dono (nada acontece no mundo real até ele aprovar).\n"
+                    f"Pendente de APROVAÇÃO do dono (nada acontece no mundo real até ele aprovar). {aviso}\n"
                     f"Parâmetros: {json.dumps(params, ensure_ascii=False)}")
 
         def contratar_humano(self, tarefa, orcamento, prazo, marketplace, pipeline_id) -> str:
@@ -1317,6 +1414,53 @@ def create_app(settings: Settings | None = None, forja: ForjaClient | None = Non
             return FileResponse(UI_DIR / "index.html")
 
     return app
+
+
+def _review_html(a: dict | None, token: str, msg: str = "", done: bool = False) -> str:
+    """Página isolada (tema escuro) para o dono aprovar/assinar pelo link do WhatsApp/e-mail."""
+    e = _html.escape
+    head = ("<!doctype html><html lang=pt-BR><head><meta charset=utf-8>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<title>Binary AI OS · Aprovação</title><style>"
+            "body{margin:0;background:#07160f;color:#e8f5ee;font-family:'Inter Tight',system-ui,sans-serif;"
+            "display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px}"
+            ".card{background:#0e241a;border:1px solid #1d4a37;border-radius:20px;max-width:520px;width:100%;padding:28px 26px}"
+            ".bd{font:600 11px/1 'JetBrains Mono',monospace;letter-spacing:.14em;color:#6fe7c0;"
+            "border:1px solid #2a6a4e;border-radius:999px;padding:7px 12px;display:inline-block}"
+            "h1{font-size:26px;margin:16px 0 4px;font-weight:600}.sub{color:#9ec9b4;margin:0 0 18px}"
+            ".kv{font-size:14px;margin:4px 0;color:#cfeeDD}.kv b{color:#fff}"
+            ".row{display:flex;gap:10px;margin-top:22px;flex-wrap:wrap}"
+            "button{flex:1;min-width:140px;border:0;border-radius:12px;padding:14px;font-size:15px;font-weight:600;cursor:pointer}"
+            ".ok{background:#49e2a6;color:#06231a}.no{background:transparent;color:#e8f5ee;border:1px solid #2a6a4e}"
+            "a{color:#6fe7c0}.note{background:#13311f;border:1px solid #2a6a4e;border-radius:12px;padding:12px;margin:16px 0;font-size:14px}"
+            "textarea{width:100%;box-sizing:border-box;background:#07160f;color:#e8f5ee;border:1px solid #2a6a4e;"
+            "border-radius:10px;padding:10px;margin-top:14px;font-family:inherit}</style></head><body><div class=card>"
+            "<span class=bd>BINARY AI OS · AÇÃO NO MUNDO REAL</span>")
+    if a is None:
+        return head + f"<h1>{e(msg or 'Link inválido')}</h1><p class=sub>Peça um novo link no console.</p></div></body></html>"
+    rows = "".join(f"<div class=kv><b>{e(str(k))}:</b> {e(str(v))}</div>" for k, v in (a.get("params") or {}).items())
+    body = [head, f"<h1>{e(a.get('rotulo', a.get('kind', '')))}</h1>",
+            f"<p class=sub>Proposta por {e(str(a.get('proposta_por') or '—'))} · {e(a.get('id', ''))}</p>", rows]
+    mk = (a.get("params") or {}).get("marketplace_url")
+    if mk:
+        body.append(f"<div class=note>Candidatos no marketplace: <a href='{e(str(mk))}' target=_blank rel=noopener>abrir no Fiverr ↗</a></div>")
+    if a.get("kind") == "enviar_cripto" and not done:
+        body.append("<div class=note>Ao aprovar, você ainda assina a transação na sua carteira para concluir o envio.</div>")
+    if msg:
+        body.append(f"<div class=note>{e(msg)}</div>")
+    if not done and a.get("status") == "pending":
+        body.append(
+            f"<form method=post action='/os/actions/{e(a.get('id', ''))}/decide'>"
+            f"<input type=hidden name=t value='{e(token)}'>"
+            "<textarea name=motivo rows=2 placeholder='Motivo (opcional)'></textarea>"
+            "<div class=row>"
+            "<button class=ok name=decisao value=aprovar>Aprovar</button>"
+            "<button class=no name=decisao value=rejeitar>Rejeitar</button>"
+            "</div></form>")
+    elif not done:
+        body.append(f"<p class=sub>Esta ação já está <b>{e(a.get('status', ''))}</b>.</p>")
+    body.append("</div></body></html>")
+    return "".join(body)
 
 
 def _owner(stage: str) -> str | None:

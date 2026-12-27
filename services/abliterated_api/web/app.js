@@ -781,8 +781,9 @@ const ethToWeiHex = (amt) => {
 };
 
 async function pageWallet() {
-  const [meta, wallets, card, reqs] = await Promise.all([
-    get("/public/wallet-coins"), get("/account/wallets"), get("/account/card"), get("/account/wallet/requests")]);
+  const [meta, wallets, card, reqs, noti] = await Promise.all([
+    get("/public/wallet-coins"), get("/account/wallets"), get("/account/card"), get("/account/wallet/requests"),
+    get("/account/notify")]);
   const copy = (v) => btn("Copiar", async () => { await navigator.clipboard.writeText(v); toast("Copiado."); }, "bx-btn--plain bx-btn--sm");
   const walletsBox = h("div", { class: "bx-stack-v" });
   const reqBox = h("div", { class: "bx-stack-v" });
@@ -857,18 +858,30 @@ async function pageWallet() {
       toast("Enviado e aprovado."); reloadAll();
     } catch (e) { toast("Assinatura cancelada.", true); }
   };
+  const reqDesc = (r) => {
+    const ex = r.extra || {};
+    if (r.type === "card") return `Cartão: ${usd(r.amount)} em ${r.merchant}`;
+    if (r.type === "hire") return `Contratar humano: ${ex.tarefa || r.merchant || ""}${ex.orcamento ? ` · ${ex.orcamento}` : ""}`;
+    if (r.type === "scale") return `Escalar: ${ex.instancias || r.amount} instâncias${ex.regiao ? ` em ${ex.regiao}` : ""}`;
+    return `Enviar ${r.amount} ${r.coin} → ${r.to_addr}`;
+  };
   const reqCard = (r) => {
-    const desc = r.type === "card" ? `Cartão: ${usd(r.amount)} em ${r.merchant}` : `Enviar ${r.amount} ${r.coin} → ${r.to_addr}`;
+    const ex = r.extra || {};
     const actions = [];
     if (r.status === "pending") {
       if (r.type === "send" && r.coin === "ETH") actions.push(btn("Assinar na MetaMask", () => signSend(r), "bx-btn--sm"));
       actions.push(btn("Aprovar", async () => { await api(`/account/wallet/requests/${r.id}/approve`, { method: "POST", body: {} }); toast("Aprovado."); reloadAll(); }, "bx-btn--sm bx-btn--ghost"));
       actions.push(btn("Recusar", async () => { await api(`/account/wallet/requests/${r.id}/reject`, { method: "POST", body: {} }); toast("Recusado."); reloadAll(); }, "bx-btn--sm bx-btn--danger"));
+      actions.push(btn("Enviar link", async () => {
+        const { data } = await api(`/account/wallet/requests/${r.id}/send-link`, { method: "POST", body: {} });
+        toast(data.sent ? `Link enviado por ${data.channel}.` : `Não enviou: ${data.reason || "configure os avisos abaixo"}`, !data.sent);
+      }, "bx-btn--sm bx-btn--plain"));
     }
     return h("div", { class: "st-card bx-stack-v" },
       h("div", { class: "bx-hstack bx-wrap" }, tag(...(REQ_ST[r.status] || [r.status])),
         h("span", { class: "bx-small bx-muted" }, `pedido pelo ${r.source === "agent" ? "agente" : "API"}`)),
-      h("div", {}, desc),
+      h("div", {}, reqDesc(r)),
+      ex.marketplace_url ? h("a", { class: "bx-link bx-small", href: ex.marketplace_url, target: "_blank", rel: "noopener" }, "Ver candidatos no Fiverr ↗") : null,
       r.note ? h("p", { class: "bx-small bx-muted" }, r.note) : null,
       r.tx_hash ? h("p", { class: "bx-small bx-muted" }, `tx: ${r.tx_hash}`) : null,
       actions.length ? h("div", { class: "bx-hstack bx-wrap" }, actions) : null);
@@ -876,6 +889,37 @@ async function pageWallet() {
   const drawReqs = (rows) => reqBox.replaceChildren(rows.length
     ? h("div", { class: "bx-stack-v" }, rows.map(reqCard))
     : h("p", { class: "bx-small bx-muted" }, "Sem pedidos. Quando o agente propuser um envio ou uma compra, ele aparece aqui para a sua aprovação."));
+
+  // ---- avisos do dono (link de aprovação por WhatsApp/e-mail)
+  const chanSel = select([["off", "Desligado"], ["whatsapp", "WhatsApp"], ["email", "E-mail"]], { value: noti.channel || "off" });
+  const waF = {
+    wa_phone: input({ placeholder: "phone_number_id", maxlength: 60, value: noti.wa_phone || "" }),
+    wa_token: input({ placeholder: "access_token", type: "password", maxlength: 400, value: noti.wa_token || "" }),
+    wa_to: input({ placeholder: "Seu número. Ex.: 5511999999999", maxlength: 30, value: noti.wa_to || "" }) };
+  const emF = {
+    em_host: input({ placeholder: "smtp.exemplo.com", maxlength: 120, value: noti.em_host || "" }),
+    em_port: input({ placeholder: "465", maxlength: 6, value: noti.em_port || "" }),
+    em_user: input({ placeholder: "usuário", maxlength: 120, value: noti.em_user || "" }),
+    em_pass: input({ placeholder: "senha", type: "password", maxlength: 200, value: noti.em_pass || "" }),
+    em_from: input({ placeholder: "de (from)", maxlength: 120, value: noti.em_from || "" }),
+    em_to: input({ placeholder: "seu e-mail", maxlength: 120, value: noti.em_to || "" }) };
+  const waBox = h("div", { class: "bx-stack-v" }, field("phone_number_id", waF.wa_phone), field("access_token", waF.wa_token), field("Seu número", waF.wa_to));
+  const emBox = h("div", { class: "bx-stack-v" }, field("Servidor SMTP", emF.em_host), field("Porta", emF.em_port), field("Usuário", emF.em_user), field("Senha", emF.em_pass), field("De (from)", emF.em_from), field("Seu e-mail", emF.em_to));
+  const syncChan = () => { waBox.style.display = chanSel.value === "whatsapp" ? "" : "none"; emBox.style.display = chanSel.value === "email" ? "" : "none"; };
+  chanSel.addEventListener("change", syncChan); syncChan();
+  const notiSave = btn("Salvar avisos", async () => {
+    const body = { channel: chanSel.value, base_url: location.origin };
+    if (chanSel.value === "whatsapp") Object.assign(body, { wa_phone: waF.wa_phone.value.trim(), wa_token: waF.wa_token.value, wa_to: waF.wa_to.value.trim() });
+    if (chanSel.value === "email") Object.assign(body, { em_host: emF.em_host.value.trim(), em_port: emF.em_port.value.trim(), em_user: emF.em_user.value.trim(), em_pass: emF.em_pass.value, em_from: emF.em_from.value.trim(), em_to: emF.em_to.value.trim() });
+    await api("/account/notify", { method: "PUT", body }); toast("Avisos salvos.");
+  });
+  const notiTest = btn("Enviar teste", async () => {
+    try { const { data } = await api("/account/notify/test", { method: "POST", body: {} }); toast(`Teste enviado por ${data.channel}.`); }
+    catch (e) { toast("Falha no teste. Confira os dados do canal.", true); }
+  }, "bx-btn--ghost");
+  const notifyCard = h("div", { class: "st-card bx-stack-v bx-mt-5" }, h("h3", { class: "bx-h3" }, "Avisos do dono"),
+    h("p", { class: "bx-small bx-muted" }, "Quando o agente propuser uma ação, receba o link de aprovação/assinatura no WhatsApp ou e-mail e decida de onde estiver. Os segredos ficam só na sua conta, nunca no git."),
+    field("Canal", chanSel), waBox, emBox, h("div", { class: "bx-hstack bx-wrap" }, notiSave, notiTest));
 
   drawWallets(wallets); drawReqs(reqs);
   return wrap(
@@ -892,6 +936,7 @@ async function pageWallet() {
         h("p", { class: "bx-small bx-muted" }, "Agnóstico de emissor: diga qual provedor você usa. O agente pode PROPOR compras no cartão; você aprova. Não integramos emissor por padrão (é decisão/custo seu)."),
         cardForm),
       h("div", { class: "bx-stack-v" }, h("h3", { class: "bx-h3" }, "Pedidos do agente"), reqBox)),
+    notifyCard,
     h("p", { class: "bx-small bx-muted bx-mt-4" }, meta.note));
 }
 
