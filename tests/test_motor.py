@@ -139,10 +139,10 @@ def test_router_serves_ready_model_and_aliases(tmp_path):
 def test_router_says_when_model_is_not_ready(tmp_path):
     m = make(tmp_path, ram=8, ram_gb=17)  # denso de 17 GB não cabe em 8, nem despejando tudo
     c = TestClient(motor_mod.create_app(m))
+    # grande demais para caber: o roteador espera, vê que não sobe (falta RAM) e devolve 503 "não pronto".
     r = c.post("/v1/chat/completions", json={"model": "binary-abliterated", "messages": []})
     assert r.status_code == 503 and r.json()["error"]["type"] in ("model_not_ready", "model_loading")
     wait_state(m, "falta RAM")
-    # grande demais para caber: o roteador para de tentar e diz que não está pronto
     r2 = c.post("/v1/chat/completions", json={"model": "binary-abliterated", "messages": []})
     assert r2.status_code == 503 and r2.json()["error"]["type"] == "model_not_ready"
 
@@ -219,12 +219,10 @@ def test_dead_model_process_is_revived(tmp_path):
         mod.proc.kill()
         mod.proc.wait()
         c = TestClient(motor_mod.create_app(m))
+        # o processo caiu: o roteador religa e SEGURA o pedido até voltar, respondendo 200 no mesmo pedido
         r = c.post("/v1/chat/completions", json={"model": "binary-abliterated", "messages": [{"role": "user", "content": "oi"}]})
-        assert r.status_code == 503  # avisa e religa em segundo plano
-        wait_state(m, "no ar")
-        assert mod.proc.pid != old and mod.proc.poll() is None
-        r = c.post("/v1/chat/completions", json={"model": "binary-abliterated", "messages": [{"role": "user", "content": "oi"}]})
-        assert r.status_code == 200
+        assert r.status_code == 200, r.text
+        assert mod.proc.pid != old and mod.proc.poll() is None  # religado com processo novo
         assert "religando" in (tmp_path / "models.log").read_text() if (tmp_path / "models.log").exists() else True
     finally:
         m.stop()

@@ -15,6 +15,7 @@ com retomada. Todo arquivo é conferido pelo sha256 fixado em models.json antes 
 from __future__ import annotations
 
 import hashlib
+import asyncio
 import json
 import os
 import re
@@ -510,16 +511,32 @@ def create_app(motor: Motor):
         return StreamingResponse(body_iter(), status_code=r.status_code,
                                  media_type=r.headers.get("content-type", "application/json"))
 
-    async def forward_model(request: Request, url: str, body: bytes, m: Model):
-        """Como forward, mas conta o pedido como em voo em m enquanto a resposta escorre (o modelo não é despejado no meio)."""
-        req = client.build_request(request.method, url, content=body,
-                                   headers={k: v for k, v in request.headers.items() if k.lower() in ("content-type", "accept")})
+    async def forward_model(request: Request, path: str, body: bytes, m: Model):
+        """Como forward, mas conta o pedido como em voo em m enquanto a resposta escorre (o modelo não é despejado no meio).
+        A URL é relida de m.port a cada tentativa: se o modelo religar numa porta nova, o retry acerta a atual."""
         m.inflight += 1
-        try:
-            r = await client.send(req, stream=True)
-        except httpx.HTTPError as e:
+        # O modelo acabou de subir (ou religar): a porta pode recusar/ainda mudar por um instante. Tenta algumas vezes.
+        r = None
+        for attempt in range(8):
+            if not m.port or m.proc is None or m.proc.poll() is not None:
+                await asyncio.sleep(0.3)
+                continue
+            url = f"http://127.0.0.1:{m.port}/{path}"
+            req = client.build_request(request.method, url, content=body,
+                                       headers={k: v for k, v in request.headers.items() if k.lower() in ("content-type", "accept")})
+            try:
+                r = await client.send(req, stream=True)
+                break
+            except httpx.ConnectError:
+                if attempt < 7:
+                    await asyncio.sleep(0.3)
+                    continue
+            except httpx.HTTPError as e:
+                m.inflight -= 1
+                return JSONResponse({"error": {"message": f"motor indisponível: {type(e).__name__}: {e}"}}, status_code=502)
+        if r is None:
             m.inflight -= 1
-            return JSONResponse({"error": {"message": f"motor indisponível: {type(e).__name__}: {e}"}}, status_code=502)
+            return JSONResponse({"error": {"message": "motor indisponível: ConnectError"}}, status_code=502)
 
         async def body_iter():
             try:
@@ -531,6 +548,20 @@ def create_app(motor: Motor):
 
         return StreamingResponse(body_iter(), status_code=r.status_code,
                                  media_type=r.headers.get("content-type", "application/json"))
+
+    async def _wait_ready(m: Model, timeout: float = 300.0) -> bool:
+        """Espera o modelo chegar a 'no ar' com porta (cold-load/religar). False se estourar o tempo ou falhar de vez."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            # Pronto só com processo VIVO: evita a janela em que o religar zera proc/porta (porta velha).
+            if m.state == "no ar" and m.port and m.proc is not None and m.proc.poll() is None:
+                return True
+            if m.state == "falhou":
+                return False
+            if m.state == "falta RAM" and not motor.can_load(m):
+                return False
+            await asyncio.sleep(0.2)
+        return False
 
     @app.get("/api/version")
     def version():
@@ -592,19 +623,22 @@ def create_app(motor: Motor):
         if m is None:
             return await forward(request, f"{motor.ollama_url}/v1/{path}", body)
         motor.touch(m)  # LRU: este foi o último modelo pedido
+        # Modelo fora da RAM (cold-load) ou caído: em vez de devolver 503 na hora e deixar o cliente repetir,
+        # dispara o carregamento e SEGURA o pedido até o modelo subir (os pesados 30B/35B demoram). Só devolve
+        # 503 se estourar o tempo de espera ou se não houver como subir (falhou de vez / falta RAM sem despejo).
         if motor.dead(m):
             threading.Thread(target=motor.revive, args=(m,), daemon=True).start()
-            return JSONResponse({"error": {"message": f"modelo {m.id} caiu e está sendo religado; tente de novo em instantes",
-                                           "type": "model_not_ready"}}, status_code=503)
-        if m.state != "no ar" or not m.port:
-            if motor.can_load(m):  # no disco, fora da RAM: sobe sob demanda abrindo espaço (descarrega o ocioso)
-                threading.Thread(target=motor.load_on_demand, args=(m,), daemon=True).start()
-                return JSONResponse({"error": {"message": f"modelo {m.id} está subindo sob demanda; tente de novo em instantes",
-                                               "type": "model_loading"}}, status_code=503)
-            return JSONResponse({"error": {"message": f"modelo {m.id} ainda não está no ar: {m.state} {m.detail}".strip(),
-                                           "type": "model_not_ready"}}, status_code=503)
+        elif (m.state != "no ar" or not m.port) and motor.can_load(m):
+            threading.Thread(target=motor.load_on_demand, args=(m,), daemon=True).start()
+        if motor.dead(m) or m.state != "no ar" or not m.port:
+            ready = await _wait_ready(m)
+            if not ready:
+                reason = f"{m.state} {m.detail}".strip()
+                terminal = m.state in ("falhou", "falta RAM")  # não vai subir sozinho agora
+                return JSONResponse({"error": {"message": f"modelo {m.id} {'não está pronto' if terminal else 'ainda está subindo'} ({reason}); tente de novo em instantes",
+                                               "type": "model_not_ready" if terminal else "model_loading"}}, status_code=503)
         payload["model"] = m.id
-        return await forward_model(request, f"http://127.0.0.1:{m.port}/v1/{path}", json.dumps(payload).encode(), m)
+        return await forward_model(request, f"v1/{path}", json.dumps(payload).encode(), m)
 
     @app.api_route("/{path:path}", methods=["GET", "POST", "DELETE", "HEAD"])
     async def rest(path: str, request: Request):
