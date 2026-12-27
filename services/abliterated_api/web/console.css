@@ -229,3 +229,8 @@ body.bx--console .st-chart i { background: var(--bx-mint); border-radius: 3px 3p
 .st-secret-wrap { border: 1px solid rgba(240, 138, 122, .4); }
 body.bx--console .st-secret--danger { background: #170a08; border-color: rgba(240, 138, 122, .5); color: var(--bx-bad-dark); }
 .st-secret--danger { word-break: break-all; }
+
+/* Carteira estilo banco */
+.wl-head { display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; }
+.wl-balance { font-size:2.6rem; font-weight:700; line-height:1.05; letter-spacing:-0.02em; }
+.wl-qr { width:184px; height:184px; border-radius:12px; background:#fff; padding:10px; display:block; }

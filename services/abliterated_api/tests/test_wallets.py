@@ -146,3 +146,28 @@ def test_card_config_roundtrip(c):
     c.post("/account/card", json={"provider": "Holyheld", "note": "cartão do agente"}, headers=CSRF)
     got = c.get("/account/card").json()
     assert got["provider"] == "Holyheld" and got["configured"] is True
+
+
+def test_wallet_qr_svg(c):
+    signup(c)
+    w = c.post("/account/wallets/generate", json={"label": "dep"}, headers=CSRF).json()
+    r = c.get(f"/account/wallet/{w['id']}/qr.svg")
+    assert r.status_code == 200, r.text
+    assert "image/svg" in r.headers["content-type"]
+    assert b"<svg" in r.content
+    assert c.get("/account/wallet/qr_inexistente/qr.svg").status_code == 404
+
+
+def test_spend_limit_toggle_and_block(c):
+    from app import wallets as w
+    uid = signup(c)
+    # padrão: desligado
+    assert c.get("/account/wallet/limit", headers=CSRF).json()["enabled"] is False
+    # liga teto de 50 USD/mês
+    st = c.put("/account/wallet/limit", headers=CSRF, json={"enabled": True, "usd_cap": 50, "period": "month"}).json()
+    assert st["enabled"] is True and st["usd_cap"] == 50 and st["remaining_usd"] == 50
+    store = c.app.state.store
+    assert w.card_block_reason(store, uid, 40) is None       # dentro do teto
+    assert w.card_block_reason(store, uid, 60) is not None    # estoura
+    # período inválido é recusado
+    assert c.put("/account/wallet/limit", headers=CSRF, json={"period": "ano"}).status_code == 422

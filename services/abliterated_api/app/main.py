@@ -772,26 +772,29 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
 
         allow_local = env.get("ABLIT_CONNECTORS_ALLOW_LOCAL") == "1"
         owner = key.get("owner") or (owner_of(key) if owner_of else None)
+        from . import features as features_mod
+        # Efetivo = conta ligou a feature (liga/desliga por API) E o pedido pediu usá-la.
+        feat = features_mod.get(store, owner) if owner else {f: True for f in features_mod.FEATURES}
         pairs = []
-        if getattr(req, "usar_navegador", True):
+        if getattr(req, "usar_navegador", True) and feat.get("navegador", True):
             try:
                 pairs.append(browser_mod.builtin_tools(allow_local=allow_local))
             except Exception:  # noqa: BLE001 — navegador quebrado não pode derrubar o agente
                 pass
-        if getattr(req, "usar_carteira", True) and owner:
+        if getattr(req, "usar_carteira", True) and owner and feat.get("carteira", True):
             try:
                 from . import notify as notify_mod
                 _notify = lambda rq: notify_mod.notify_request(store, owner, rq)  # noqa: E731
                 pairs.append(wallets_mod.account_wallet_tools(store, owner, notify=_notify))
             except Exception:  # noqa: BLE001 — carteira quebrada não pode derrubar o agente
                 pass
-        if getattr(req, "usar_documentos", True) and owner:
+        if getattr(req, "usar_documentos", True) and owner and feat.get("documentos", True):
             try:
                 from . import workspace as ws_mod
                 pairs.append(ws_mod.account_doc_tools(store, owner))
             except Exception:  # noqa: BLE001 — RAG quebrado não pode derrubar o agente
                 pass
-        if req.usar_conectores and owner:
+        if req.usar_conectores and owner and feat.get("conectores", True):
             try:
                 pairs.append(conn_mod.account_toolset(store, owner))
             except Exception:  # noqa: BLE001 — conector quebrado não pode derrubar o agente
@@ -1111,6 +1114,9 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     from . import connectors
     connectors.mount(app, store=store, current_user=acc["current_user"], csrf=acc["csrf"],
                      allow_local=env.get("ABLIT_CONNECTORS_ALLOW_LOCAL") == "1")
+    from . import features as features_mod
+    features_mod.mount(app, store=store, current_user=acc["current_user"], csrf=acc["csrf"],
+                       require_key=require_key, owner_of=owner_of)
     purge_logs()
     return app
 

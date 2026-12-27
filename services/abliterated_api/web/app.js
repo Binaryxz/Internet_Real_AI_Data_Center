@@ -781,9 +781,9 @@ const ethToWeiHex = (amt) => {
 };
 
 async function pageWallet() {
-  const [meta, wallets, card, reqs, noti] = await Promise.all([
+  const [meta, wallets, card, reqs, noti, me, limit] = await Promise.all([
     get("/public/wallet-coins"), get("/account/wallets"), get("/account/card"), get("/account/wallet/requests"),
-    get("/account/notify")]);
+    get("/account/notify"), get("/account/me"), get("/account/wallet/limit")]);
   const copy = (v) => btn("Copiar", async () => { await navigator.clipboard.writeText(v); toast("Copiado."); }, "bx-btn--plain bx-btn--sm");
   const walletsBox = h("div", { class: "bx-stack-v" });
   const reqBox = h("div", { class: "bx-stack-v" });
@@ -837,12 +837,22 @@ async function pageWallet() {
 
   // ---- lista de carteiras
   const drawWallets = (rows) => walletsBox.replaceChildren(rows.length
-    ? h("div", { class: "bx-stack-v" }, rows.map((w) => h("div", { class: "st-card bx-stack-v" },
-        h("div", { class: "bx-hstack bx-wrap" }, tag(...(WKIND[w.kind] || [w.kind, "deep"])), tag(w.coin, "deep"),
-          w.label ? h("span", { class: "bx-small" }, w.label) : null),
-        h("div", { class: "st-secret" }, w.address),
-        h("div", { class: "bx-hstack" }, copy(w.address),
-          btn("Remover", async () => { await api(`/account/wallets/${w.id}`, { method: "DELETE" }); toast("Removido."); reloadAll(); }, "bx-btn--sm bx-btn--danger")))))
+    ? h("div", { class: "bx-stack-v" }, rows.map((w) => {
+        const qrSlot = h("div", {});
+        const qrBtn = btn("QR de depósito", () => {
+          if (qrSlot.children.length) { qrSlot.replaceChildren(); return; }
+          qrSlot.replaceChildren(
+            h("img", { class: "wl-qr", src: `/account/wallet/${w.id}/qr.svg`, alt: `QR ${w.coin_name}`, width: 184, height: 184 }),
+            h("p", { class: "bx-small bx-muted" }, `Aponte a câmera da carteira ${w.coin_name} para depositar neste endereço.`));
+        }, "bx-btn--sm bx-btn--plain");
+        return h("div", { class: "st-card bx-stack-v" },
+          h("div", { class: "bx-hstack bx-wrap" }, tag(...(WKIND[w.kind] || [w.kind, "deep"])), tag(w.coin, "deep"),
+            w.label ? h("span", { class: "bx-small" }, w.label) : null),
+          h("div", { class: "st-secret" }, w.address),
+          h("div", { class: "bx-hstack bx-wrap" }, copy(w.address), qrBtn,
+            btn("Remover", async () => { await api(`/account/wallets/${w.id}`, { method: "DELETE" }); toast("Removido."); reloadAll(); }, "bx-btn--sm bx-btn--danger")),
+          qrSlot);
+      }))
     : h("p", { class: "bx-small bx-muted" }, "Nenhuma carteira ainda. Conecte a MetaMask, gere uma ou adicione um endereço."));
 
   // ---- pedidos do agente (o dono aprova)
@@ -921,20 +931,54 @@ async function pageWallet() {
     h("p", { class: "bx-small bx-muted" }, "Quando o agente propuser uma ação, receba o link de aprovação/assinatura no WhatsApp ou e-mail e decida de onde estiver. Os segredos ficam só na sua conta, nunca no git."),
     field("Canal", chanSel), waBox, emBox, h("div", { class: "bx-hstack bx-wrap" }, notiSave, notiTest));
 
+  // ---- saldo em destaque (visual de banco)
+  const saldoHero = h("div", { class: "st-card bx-stack-v" },
+    h("div", { class: "wl-head" },
+      h("div", { class: "bx-stack-v" },
+        h("span", { class: "bx-small bx-muted" }, "Saldo da conta"),
+        h("div", { class: "wl-balance" }, usd(me.balance_usd || 0)),
+        h("span", { class: "bx-small bx-muted" }, "Crédito que paga a API, o agente e as compras aprovadas.")),
+      h("div", { class: "bx-hstack bx-wrap" },
+        h("a", { class: "bx-btn", href: "#/console/creditos" }, "Depositar"),
+        h("a", { class: "bx-btn bx-btn--ghost", href: "#/console/creditos" }, "Extrato"))));
+
+  // ---- limite de gasto do cartão (liga/desliga + teto)
+  const limEnabled = h("input", { type: "checkbox", id: `f${++uid}` }); limEnabled.checked = !!limit.enabled;
+  const limCap = input({ type: "number", min: 0, step: 1, value: limit.usd_cap || 0 });
+  const limPeriod = select([["month", "por mês"], ["total", "total"]], { value: limit.period || "month" });
+  const limState = h("div", { class: "bx-small bx-muted" });
+  const drawLimState = (s) => { limState.textContent = s.enabled
+    ? `Teto ${usd(s.usd_cap)} / ${s.period === "month" ? "mês" : "total"} · já reservado ${usd(s.spent_usd)} · resta ${usd(s.remaining_usd || 0)}`
+    : "Sem limite: o agente pode propor qualquer valor (você ainda aprova cada pedido)."; };
+  drawLimState(limit);
+  const limSave = btn("Salvar limite", async () => {
+    const { data } = await api("/account/wallet/limit", { method: "PUT",
+      body: { enabled: limEnabled.checked, usd_cap: Number(limCap.value) || 0, period: limPeriod.value } });
+    drawLimState(data); toast("Limite salvo.");
+  });
+  const limitCard = h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Limite de gasto do cartão"),
+    h("p", { class: "bx-small bx-muted" }, "Liga/desliga um teto em dólar para as compras no cartão propostas pelo agente. Pedidos acima do teto são recusados antes de chegar a você."),
+    h("label", { class: "bx-check", for: limEnabled.id }, limEnabled, h("span", {}, "Ativar limite")),
+    field("Teto (US$)", limCap), field("Período", limPeriod),
+    h("div", { class: "bx-hstack" }, limSave), limState);
+
   drawWallets(wallets); drawReqs(reqs);
   return wrap(
     pagehead("Carteira", "Carteira do agente",
-      "Conecte a sua MetaMask ou gere uma carteira (você anota a chave privada). O agente pode listar e PROPOR envios e compras — mas nada sai sem a sua aprovação. A Binary não custodia nem guarda chave privada.",
+      "Seu saldo, depósito por QR, limite de gasto e o cartão — tudo num lugar. O agente pode listar e PROPOR envios e compras, mas nada sai sem a sua aprovação. A Binary não custodia nem guarda chave privada.",
       [h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/console/agente" }, "Ir para o agente")]),
-    h("div", { class: "st-split" },
+    saldoHero,
+    h("div", { class: "st-split bx-mt-5" },
       h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Adicionar carteira"),
         h("div", { class: "bx-hstack bx-wrap" }, connectMM, genBtn), genBox,
         h("p", { class: "bx-small bx-muted bx-mt-4" }, "Ou cole um endereço de recebimento:"), addForm),
       h("div", { class: "bx-stack-v" }, h("h3", { class: "bx-h3" }, "Suas carteiras"), walletsBox)),
     h("div", { class: "st-split bx-mt-5" },
-      h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Cartão cripto"),
-        h("p", { class: "bx-small bx-muted" }, "Agnóstico de emissor: diga qual provedor você usa. O agente pode PROPOR compras no cartão; você aprova. Não integramos emissor por padrão (é decisão/custo seu)."),
-        cardForm),
+      h("div", { class: "bx-stack-v" },
+        h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Cartão cripto"),
+          h("p", { class: "bx-small bx-muted" }, "Agnóstico de emissor: diga qual provedor você usa. O agente pode PROPOR compras no cartão; você aprova. Não integramos emissor por padrão (é decisão/custo seu)."),
+          cardForm),
+        limitCard),
       h("div", { class: "bx-stack-v" }, h("h3", { class: "bx-h3" }, "Pedidos do agente"), reqBox)),
     notifyCard,
     h("p", { class: "bx-small bx-muted bx-mt-4" }, meta.note));
@@ -1729,10 +1773,31 @@ async function pageAgent() {
   const model = select([["", "Automático"], ...avail.map((m) => [m.id, m.id])]);
   const steps = input({ type: "number", min: 1, max: 20, value: 6 });
   const maxTok = input({ type: "number", min: 1, max: 8192, value: 1024 });
+  const fd = await get("/account/features").catch(() => ({ features: {} }));
+  const feats = fd.features || {};
+  const on = (k) => feats[k] !== false;
   const navToggle = h("input", { type: "checkbox", id: `f${++uid}`, checked: true });
   const walToggle = h("input", { type: "checkbox", id: `f${++uid}`, checked: true });
   const connToggle = h("input", { type: "checkbox", id: `f${++uid}`, checked: true });
   const toggleRow = (box, label) => h("label", { class: "bx-check", for: box.id }, box, h("span", {}, label));
+  // Liga/desliga PERSISTENTE da conta (vale pro console e pra API /v1/features). Salva na hora.
+  const featToggle = (fkey, label) => {
+    const cb = h("input", { type: "checkbox", id: `f${++uid}` }); cb.checked = on(fkey);
+    cb.addEventListener("change", async () => {
+      try { await api("/account/features", { method: "PUT", body: { [fkey]: cb.checked } });
+        toast(`${label}: ${cb.checked ? "ligado" : "desligado"}`); }
+      catch (e) { cb.checked = !cb.checked; toast(e.message, true); }
+    });
+    return h("label", { class: "bx-check", for: cb.id }, cb, h("span", {}, label));
+  };
+  const accCard = h("div", { class: "st-card st-form" },
+    h("div", { class: "bx-field" }, h("label", {}, "Recursos da conta — liga/desliga (vale pra API também)"),
+      h("div", { class: "bx-stack-v" },
+        featToggle("carteira", "Carteira"),
+        featToggle("documentos", "Documentos (RAG)"),
+        featToggle("conectores", "Conectores (MCP)"),
+        featToggle("navegador", "Navegador de leitura"))),
+    h("p", { class: "bx-small bx-muted" }, "Desligar aqui vale pra todo o agente (console e API, GET/PUT /v1/features). Os controles de capacidade acima valem só pra esta execução."));
   const objetivo = h("textarea", { class: "bx-textarea", id: `f${++uid}`, rows: 5,
     placeholder: "Descreva a tarefa. Ex.: pesquise o tema, organize em tópicos e escreva um resumo final." });
   const log = h("div", { class: "st-chat bx-stack-v", "aria-live": "polite" });
@@ -1798,6 +1863,7 @@ async function pageAgent() {
       [h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/console/mcp" }, "Usar pelo Claude")]),
     h("div", { class: "st-split" },
       h("div", { class: "bx-stack-v" }, log, form),
+      h("div", { class: "bx-stack-v" },
       h("div", { class: "st-card st-form" }, field("Chave", key), field("Modelo", model),
         field("Máximo de passos", steps), field("Máximo de tokens por passo", maxTok),
         h("div", { class: "bx-field" }, h("label", {}, "Capacidades"),
@@ -1806,7 +1872,8 @@ async function pageAgent() {
             toggleRow(connToggle, "Conectores (MCP) ligados"),
             toggleRow(walToggle, "Carteira — listar e propor gastos (você aprova)"))),
         h("p", { class: "bx-small bx-muted" }, "Cada passo é uma chamada ao modelo e desconta do saldo, como a API. O agente para sozinho ao concluir ou ao atingir o limite."),
-        h("p", { class: "bx-small bx-muted" }, "O agente navega na web, usa as ferramentas dos seus ", h("a", { class: "bx-link", href: "#/console/conectores" }, "conectores"), " e pode propor gastos da ", h("a", { class: "bx-link", href: "#/console/carteira" }, "carteira"), " (nada é gasto sem a sua aprovação)."))));
+        h("p", { class: "bx-small bx-muted" }, "O agente navega na web, usa as ferramentas dos seus ", h("a", { class: "bx-link", href: "#/console/conectores" }, "conectores"), " e pode propor gastos da ", h("a", { class: "bx-link", href: "#/console/carteira" }, "carteira"), " (nada é gasto sem a sua aprovação).")),
+      accCard)));
 }
 
 // ================================================================== painel do operador

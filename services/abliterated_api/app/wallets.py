@@ -29,7 +29,7 @@ import time
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from . import ethkey
@@ -54,6 +54,60 @@ TYPE_LABEL = {
     "scale": "Escalar hospedagem",
 }
 FIVERR_SEARCH = "https://www.fiverr.com/search/gigs?query="
+# Esquema de URI por moeda, pro QR de depósito (padrão BIP-21 e equivalentes).
+COIN_URI = {"BTC": "bitcoin:", "ETH": "ethereum:", "XMR": "monero:"}
+LIMIT_PERIODS = {"month", "total"}
+
+
+# ---------------------------------------------------------- limite de gasto do cartão (teto em USD)
+def _month_start() -> float:
+    import datetime as _dt
+    now = _dt.datetime.now(_dt.timezone.utc)
+    return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+def card_spent_usd(store, user_id: str, period: str) -> float:
+    """Soma dos pedidos de cartão (USD) já propostos no período (pendentes + aprovados contam contra o teto)."""
+    q = ("SELECT COALESCE(SUM(amount),0) FROM wallet_requests WHERE user_id=? AND type='card' "
+         "AND status IN ('pending','approved')")
+    params: list = [user_id]
+    if period == "month":
+        q += " AND created>=?"
+        params.append(_month_start())
+    return float(store.q(q, tuple(params))[0][0] or 0.0)
+
+
+def get_limit(store, user_id: str) -> dict:
+    row = store.q("SELECT enabled, usd_cap, period FROM wallet_limits WHERE user_id=?", (user_id,)) if user_id else []
+    if not row:
+        return {"enabled": False, "usd_cap": 0.0, "period": "month"}
+    return {"enabled": bool(row[0][0]), "usd_cap": float(row[0][1] or 0.0), "period": row[0][2] or "month"}
+
+
+def limit_state(store, user_id: str) -> dict:
+    lim = get_limit(store, user_id)
+    spent = card_spent_usd(store, user_id, lim["period"])
+    remaining = max(0.0, lim["usd_cap"] - spent) if lim["enabled"] else None
+    return {**lim, "spent_usd": spent, "remaining_usd": remaining}
+
+
+def card_block_reason(store, user_id: str, amount: float) -> str | None:
+    """Mensagem de bloqueio se a compra estourar o teto; None se liberado (ou limite desligado)."""
+    lim = get_limit(store, user_id)
+    if not lim["enabled"] or lim["usd_cap"] <= 0:
+        return None
+    spent = card_spent_usd(store, user_id, lim["period"])
+    if spent + float(amount) > lim["usd_cap"] + 1e-9:
+        p = "mês" if lim["period"] == "month" else "total"
+        return (f"estoura o limite de gasto do cartão (teto {lim['usd_cap']:.2f} USD/{p}; "
+                f"já reservado {spent:.2f}; este pedido {float(amount):.2f}).")
+    return None
+
+
+class LimitIn(BaseModel):
+    enabled: bool | None = None
+    usd_cap: float | None = Field(default=None, ge=0, le=MAX_AMOUNT)
+    period: str | None = Field(default=None, max_length=8)
 
 
 class WalletIn(BaseModel):
@@ -159,6 +213,9 @@ def account_wallet_tools(store, user_id: str, notify=None):
                 merchant = str(args.get("estabelecimento") or args.get("merchant") or "").strip()
                 if amount is None or not merchant:
                     return "Erro: informe valor e estabelecimento."
+                blk = card_block_reason(store, user_id, float(amount))
+                if blk:
+                    return f"Não foi possível propor a compra: {blk} Peça ao dono para aumentar ou desligar o limite."
                 rid, tok = _new_request(store, user_id, "card", amount=float(amount),
                                         currency=str(args.get("moeda") or args.get("currency") or "USD")[:6],
                                         merchant=merchant, note=str(args.get("nota") or args.get("note") or "")[:300],
@@ -221,6 +278,8 @@ def mount(app: FastAPI, *, store, current_user, csrf, require_key=None, owner_of
     if "extra" not in rcols:
         store.q("ALTER TABLE wallet_requests ADD COLUMN extra TEXT")
     store.q("CREATE TABLE IF NOT EXISTS card_config (user_id TEXT PRIMARY KEY, provider TEXT, note TEXT, updated REAL)")
+    store.q("CREATE TABLE IF NOT EXISTS wallet_limits (user_id TEXT PRIMARY KEY, enabled INTEGER, usd_cap REAL, "
+            "period TEXT, updated REAL)")
 
     def wrow(r: tuple) -> dict:
         return {"id": r[0], "coin": r[1], "coin_name": COIN_NAME.get(r[1], r[1]), "address": r[2],
@@ -307,6 +366,48 @@ def mount(app: FastAPI, *, store, current_user, csrf, require_key=None, owner_of
                 "ON CONFLICT(user_id) DO UPDATE SET provider=excluded.provider, note=excluded.note, updated=excluded.updated",
                 (user["id"], body.provider, body.note, time.time()))
         return {"provider": body.provider, "configured": bool(body.provider)}
+
+    # ---- limite de gasto do cartão (liga/desliga + teto em USD) — mostra quanto já foi usado
+    def _save_limit(user_id: str, body: LimitIn) -> dict:
+        cur = get_limit(store, user_id)
+        enabled = cur["enabled"] if body.enabled is None else bool(body.enabled)
+        usd_cap = cur["usd_cap"] if body.usd_cap is None else float(body.usd_cap)
+        period = cur["period"] if body.period is None else body.period
+        if period not in LIMIT_PERIODS:
+            raise HTTPException(422, {"code": "bad_period", "message": "período deve ser 'month' ou 'total'"})
+        store.q("INSERT INTO wallet_limits (user_id, enabled, usd_cap, period, updated) VALUES (?,?,?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled, usd_cap=excluded.usd_cap, "
+                "period=excluded.period, updated=excluded.updated",
+                (user_id, 1 if enabled else 0, usd_cap, period, time.time()))
+        return limit_state(store, user_id)
+
+    @app.get("/account/wallet/limit")
+    def get_wallet_limit(user: dict = Depends(current_user)):
+        return limit_state(store, user["id"])
+
+    @app.put("/account/wallet/limit", dependencies=[Depends(csrf)])
+    def put_wallet_limit(body: LimitIn, user: dict = Depends(current_user)):
+        return _save_limit(user["id"], body)
+
+    # ---- QR de depósito: SVG do endereço (padrão bitcoin:/ethereum:/monero:). Nada secreto; só recebimento.
+    def _qr_svg(payload: str) -> bytes:
+        import segno
+        import io
+        buf = io.BytesIO()
+        segno.make(payload, error="m").save(buf, kind="svg", scale=6, border=2, dark="#0b0f0c", light="#ffffff")
+        return buf.getvalue()
+
+    @app.get("/account/wallet/{wid}/qr.svg")
+    def wallet_qr(wid: str, amount: float | None = None, user: dict = Depends(current_user)):
+        got = store.q("SELECT coin, address FROM account_wallets WHERE id=? AND user_id=?", (wid, user["id"]))
+        if not got:
+            raise HTTPException(404, {"code": "wallet_not_found"})
+        coin, addr = got[0]
+        uri = COIN_URI.get(coin, "") + addr
+        if amount and amount > 0:
+            uri += f"?amount={amount:g}"
+        return Response(_qr_svg(uri), media_type="image/svg+xml",
+                        headers={"Cache-Control": "private, max-age=60"})
 
     # ---- pedidos (propostos pelo agente/API; o dono decide)
     @app.get("/account/wallet/requests")
@@ -413,9 +514,31 @@ def mount(app: FastAPI, *, store, current_user, csrf, require_key=None, owner_of
             return {"id": rid, "status": "pending",
                     "message": "Proposta registrada. Aguardando aprovação do dono — nada foi enviado."}
 
+        @app.get("/v1/wallet/limit")
+        def api_get_limit(key: dict = Depends(require_key)):
+            return limit_state(store, _owner(key))
+
+        @app.put("/v1/wallet/limit")
+        def api_put_limit(body: LimitIn, key: dict = Depends(require_key)):
+            oid = _owner(key)
+            enabled = body.enabled
+            cur = get_limit(store, oid)
+            period = body.period if body.period is not None else cur["period"]
+            if period not in LIMIT_PERIODS:
+                raise HTTPException(422, {"code": "bad_period"})
+            store.q("INSERT INTO wallet_limits (user_id, enabled, usd_cap, period, updated) VALUES (?,?,?,?,?) "
+                    "ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled, usd_cap=excluded.usd_cap, "
+                    "period=excluded.period, updated=excluded.updated",
+                    (oid, 1 if (cur["enabled"] if enabled is None else enabled) else 0,
+                     cur["usd_cap"] if body.usd_cap is None else float(body.usd_cap), period, time.time()))
+            return limit_state(store, oid)
+
         @app.post("/v1/card/charge")
         def api_card(body: CardIn, key: dict = Depends(require_key)):
             oid = _owner(key)
+            blk = card_block_reason(store, oid, body.amount)
+            if blk:
+                raise HTTPException(409, {"code": "limit_exceeded", "message": f"Proposta recusada: {blk}"})
             rid, tok = _new_request(store, oid, "card", amount=body.amount, currency=body.currency,
                                     merchant=body.merchant, note=body.note, source="api")
             notify_mod.notify_request(store, oid, {"id": rid, "token": tok, "type": "card",
