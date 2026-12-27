@@ -46,6 +46,13 @@ CATALOG = [
      "url": "", "docs": "https://modelcontextprotocol.io/",
      "description": "Qualquer servidor MCP (Streamable HTTP) por URL. O mesmo padrão aberto dos conectores "
                     "do Claude — cole a URL e, se precisar, um token."},
+    {"slug": "mcpservers", "name": "mcpservers.org", "category": "Geral", "needs_token": "none",
+     "url": "", "docs": "https://mcpservers.org/", "directory": True,
+     "description": "Diretório aberto com centenas de servidores MCP. Abra, escolha um servidor e cole a "
+                    "URL dele aqui no 'Servidor MCP remoto' — com token, se o servidor pedir."},
+    {"slug": "exa", "name": "Exa Search", "category": "IA e dados", "needs_token": "optional",
+     "url": "https://mcp.exa.ai/mcp", "docs": "https://docs.exa.ai/reference/exa-mcp",
+     "description": "Busca na web com qualidade para agentes (listado no mcpservers.org)."},
     {"slug": "deepwiki", "name": "DeepWiki", "category": "Código", "needs_token": "none",
      "url": "https://mcp.deepwiki.com/mcp", "docs": "https://deepwiki.com/",
      "description": "Pergunte sobre qualquer repositório público do GitHub (documentação gerada)."},

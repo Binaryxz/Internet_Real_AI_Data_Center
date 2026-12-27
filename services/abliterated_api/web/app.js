@@ -997,13 +997,15 @@ async function pageConnectors() {
       tokenBadge[it.needs_token] ? tag(...tokenBadge[it.needs_token]) : null),
     h("p", { class: "bx-small bx-muted" }, it.description),
     h("div", { class: "bx-hstack bx-wrap" },
-      it.slug !== "remote" ? btn("Adicionar", () => {
-        curSlug = it.slug; name.value = it.name; url.value = it.url || ""; token.value = "";
-        if (it.needs_token === "required") { token.focus(); toast("Cole o token do provedor e clique Conectar."); }
-        else { (url.value ? token : url).focus(); }
-        name.scrollIntoView({ behavior: "smooth", block: "center" });
-      }, "bx-btn--sm") : h("span", { class: "bx-small bx-muted" }, "Cole a URL abaixo"),
-      it.docs ? h("a", { class: "bx-link bx-small", href: it.docs, target: "_blank", rel: "noopener" }, "Documentação") : null));
+      it.directory
+        ? h("a", { class: "bx-btn bx-btn--sm", href: it.docs, target: "_blank", rel: "noopener" }, "Abrir diretório ↗")
+        : (it.slug !== "remote" ? btn("Adicionar", () => {
+            curSlug = it.slug; name.value = it.name; url.value = it.url || ""; token.value = "";
+            if (it.needs_token === "required") { token.focus(); toast("Cole o token do provedor e clique Conectar."); }
+            else { (url.value ? token : url).focus(); }
+            name.scrollIntoView({ behavior: "smooth", block: "center" });
+          }, "bx-btn--sm") : h("span", { class: "bx-small bx-muted" }, "Cole a URL abaixo")),
+      (it.docs && !it.directory) ? h("a", { class: "bx-link bx-small", href: it.docs, target: "_blank", rel: "noopener" }, "Documentação") : null));
   const marketBox = h("div", { class: "bx-stack-v" },
     h("h3", { class: "bx-h3" }, "Marketplace de conectores"),
     h("p", { class: "bx-small bx-muted" }, meta.note),
