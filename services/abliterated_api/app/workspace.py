@@ -580,3 +580,46 @@ def mount(app: FastAPI, ws: Workspace, *, models, run_chat, chat_model, require_
     @app.post("/account/rag/search", dependencies=w)
     def a_search(body: SearchIn, owner: str = Depends(uown)):
         return ws.search(owner, body.query, body.collection_ids, body.top_k)
+
+
+def account_doc_tools(store, user_id: str):
+    """(tools, call_tool) pro agente: consultar as bases de conhecimento (RAG) da conta.
+    Só leitura; o que o dono subiu em Prompts e RAG. Nunca levanta."""
+    ws = Workspace(store)
+    tools = [
+        {"nome": "listar_documentos", "descricao": "Lista as bases de conhecimento (documentos) da conta que o "
+         "agente pode consultar. Use antes de consultar, pra saber os ids e nomes.",
+         "schema": {"type": "object", "properties": {}}},
+        {"nome": "consultar_documentos", "descricao": "Busca trechos nos documentos/bases de conhecimento da conta "
+         "(RAG). Use pra fundamentar a resposta no material do dono. Args: consulta (texto). Opcional: bases (lista "
+         "de ids; sem isso busca em todas).",
+         "schema": {"type": "object", "properties": {"consulta": {"type": "string"},
+                    "bases": {"type": "array", "items": {"type": "string"}}}, "required": ["consulta"]}},
+    ]
+
+    def call_tool(nome: str, args: dict) -> str:
+        args = args or {}
+        try:
+            if nome == "listar_documentos":
+                cols = ws.collections(user_id)
+                if not cols:
+                    return "Nenhuma base de conhecimento. O dono sobe documentos em Console → Prompts e RAG."
+                return "\n".join(f"- {c['id']} · {c['name']} ({c['files']} arquivos, {c['chunks']} trechos)" for c in cols)
+            if nome == "consultar_documentos":
+                q = str(args.get("consulta") or args.get("query") or "").strip()
+                if not q:
+                    return "Erro: informe a consulta."
+                cids = args.get("bases") or args.get("collection_ids")
+                if not cids:
+                    cids = [c["id"] for c in ws.collections(user_id)]
+                if not cids:
+                    return "Nenhuma base de conhecimento cadastrada."
+                hits = ws.search(user_id, q, list(cids), top_k=5)
+                if not hits:
+                    return "Nada encontrado nos documentos para essa consulta."
+                return "\n\n".join(f"[{i + 1}] ({h['filename']}) {h['text'][:500]}" for i, h in enumerate(hits))
+            return f"Erro: ferramenta desconhecida '{nome}'."
+        except Exception as e:  # noqa: BLE001 — ferramenta nunca derruba o agente
+            return f"Erro nos documentos: {e}"
+
+    return tools, call_tool

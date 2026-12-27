@@ -248,6 +248,7 @@ const ROUTES = {
   precos: { area: "public", nav: "precos", page: pagePricing },
   cyber: { area: "public", nav: "cyber", page: pageCyber },
   hospedagem: { area: "public", nav: "hospedagem", page: pageHosting },
+  "self-host": { area: "public", nav: "self-host", page: pageSelfHost },
   "console/hospedagem": { area: "console", nav: "console/hospedagem", page: pageHostingConsole },
   "console/carteira": { area: "console", nav: "console/carteira", page: pageWallet },
   "admin/hospedagem": { area: "admin", nav: "admin/hospedagem", page: adminHosting },
@@ -282,7 +283,7 @@ const ROUTES = {
   "admin/uso": { area: "admin", nav: "admin/uso", page: adminUsage },
 };
 const NAV = {
-  public: [["", "Início"], ["precos", "Modelos e preços"], ["cyber", "Cyber"], ["hospedagem", "Hospedagem"], ["comunidade", "Comunidade"], ["comparativo", "Comparativo"], ["docs", "Documentação"]],
+  public: [["", "Início"], ["precos", "Modelos e preços"], ["cyber", "Cyber"], ["hospedagem", "Hospedagem"], ["self-host", "Seu servidor"], ["comunidade", "Comunidade"], ["comparativo", "Comparativo"], ["docs", "Documentação"]],
   console: [["console", "Visão geral"], ["console/chaves", "Chaves"], ["console/uso", "Uso"], ["console/politicas", "Políticas"],
     ["console/playground", "Playground"], ["console/agente", "Agente contínuo"], ["console/conectores", "Conectores"], ["console/prompts", "Prompts e RAG"], ["console/ias", "Minhas IAs"], ["console/hospedagem", "Hospedagem"], ["console/carteira", "Carteira"], ["console/creditos", "Créditos"], ["console/mcp", "Conectar no Claude"], ["docs", "Documentação"]],
   admin: [["admin", "Visão geral"], ["admin/contas", "Contas"], ["admin/pagamentos", "Pagamentos"], ["admin/creditos", "Recargas"], ["admin/chaves", "Chaves diretas"],
@@ -600,6 +601,36 @@ curl ${BASE}/v1/chat/completions -H "Authorization: Bearer bx_SUA_CHAVE" -H "Con
     ]),
   ]],
 ];
+function pageSelfHost() {
+  const repo = "https://github.com/Binaryxz/Internet_Real_AI_Data_Center";
+  const cmds = [
+    "git clone " + repo,
+    "cd Internet_Real_AI_Data_Center/services/abliterated_api",
+    "docker build -t binary-abliterated .",
+    "docker run -p 8080:8080 -e ABLIT_SIGNUP_OPEN=1 \\",
+    "  -e ABLIT_UPSTREAM_URL=http://seu-motor:11434/v1 \\",
+    "  -v $PWD/data:/srv/data binary-abliterated",
+  ].join("\n");
+  const feat = (t, d) => h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, t), h("p", { class: "bx-prose" }, d));
+  return h("section", { class: "bx-section" }, h("div", { class: "bx-wrap" },
+    pagehead("Seu servidor", "Rode nos seus próprios servidores",
+      "Além da hospedagem gerenciada na rede descentralizada (Flux), você pode rodar a API obliterada inteira na sua própria infraestrutura. Código aberto, mesmos endpoints, nada sai da sua máquina.",
+      [h("a", { class: "bx-btn", href: repo, target: "_blank", rel: "noopener" }, "Ver o código"),
+       h("a", { class: "bx-btn bx-btn--ghost", href: "#/hospedagem" }, "Ou hospedar com a gente")]),
+    h("div", { class: "st-split" },
+      feat("Soberania total", "Os pesos e os dados rodam onde você escolher — on-premise, nuvem privada ou um nó seu. Sem depender da Binary para o serviço ficar de pé."),
+      feat("Sem mudar o código", "Mesmos endpoints compatíveis com OpenAI e Anthropic (/v1/chat/completions, /v1/messages), as mesmas políticas, prompts e RAG. Troca só a URL base.")),
+    h("div", { class: "st-split bx-mt-5" },
+      feat("Privacidade por desenho", "Sem logs por pedido é o padrão. No seu servidor, o tráfego nem sai da sua rede."),
+      feat("Modelos obliterados", "Aponte ABLIT_UPSTREAM_URL para o seu motor compatível com OpenAI (colibri, Ollama, vLLM) servindo os pesos obliterados; models.yaml define o que fica exposto e o preço interno.")),
+    h("div", { class: "st-card bx-mt-5 bx-stack-v" }, h("h3", { class: "bx-h3" }, "Como subir (Docker)"),
+      h("p", { class: "bx-prose" }, "O serviço tem Dockerfile próprio em services/abliterated_api. Em resumo:"),
+      h("pre", { class: "st-secret", style: "white-space:pre-wrap;overflow-x:auto" }, cmds),
+      h("p", { class: "bx-small bx-muted" }, "Depois abra http://localhost:8080. Para os pesos obliterados você precisa de RAM suficiente (ou um upstream já pronto); o passo a passo completo, variáveis de ambiente e requisitos estão no README do repositório.")),
+    h("div", { class: "st-card bx-mt-5" }, h("div", { class: "bx-hstack" }, h("h3", { class: "bx-h3" }, "Honestidade"), tag("código aberto", "ok")),
+      h("p", { class: "bx-prose" }, "Rodar por conta própria é de verdade: o código é público e o Docker sobe sem chamar a Binary. O que é seu fica seu — suporte, atualizações e os pesos são sua responsabilidade. Precisa de ajuda para subir ou de um servidor dedicado? Fale com a gente pela ", h("a", { class: "bx-link", href: "#/hospedagem" }, "hospedagem gerenciada"), "."))));
+}
+
 function pageDocs(sub) {
   const cur = DOCS.find(([id]) => id === sub) || DOCS[0];
   return h("div", { class: "bx-wrap st-side" },

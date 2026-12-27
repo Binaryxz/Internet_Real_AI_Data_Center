@@ -92,6 +92,23 @@ def test_rag_upload_search_and_chat_with_sources(c, up):
     assert up.calls[-1]["body"]["messages"][0]["role"] == "user"
 
 
+def test_agent_doc_tools_list_and_search(c):
+    from app import workspace
+    uid = signup(c)
+    store = c.app.state.store
+    kb = c.post("/account/rag/collections", headers=CSRF, json={"name": "Loja"}).json()["id"]
+    c.post(f"/account/rag/collections/{kb}/files", headers=CSRF, json={"filename": "politica.md", "text": DOC})
+    tools, call = workspace.account_doc_tools(store, uid)
+    assert {t["nome"] for t in tools} == {"listar_documentos", "consultar_documentos"}
+    assert "Loja" in call("listar_documentos", {})
+    hit = call("consultar_documentos", {"consulta": "Como funciona o reembolso?"})
+    assert "reembolso" in hit and "politica.md" in hit
+    # conta sem documentos → mensagem amigável, nunca erro
+    outro = signup(c, email="outro@exemplo.com")
+    _, call2 = workspace.account_doc_tools(store, outro)
+    assert "Nenhuma" in call2("consultar_documentos", {"consulta": "x"})
+
+
 def test_prompt_brings_its_collections_also_in_streaming_and_anthropic(c, up):
     _, auth = new_key(c)
     kb = c.post("/v1/rag/collections", headers=auth, json={"name": "Loja"}).json()["id"]

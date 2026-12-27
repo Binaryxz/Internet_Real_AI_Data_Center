@@ -785,6 +785,12 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 pairs.append(wallets_mod.account_wallet_tools(store, owner, notify=_notify))
             except Exception:  # noqa: BLE001 — carteira quebrada não pode derrubar o agente
                 pass
+        if getattr(req, "usar_documentos", True) and owner:
+            try:
+                from . import workspace as ws_mod
+                pairs.append(ws_mod.account_doc_tools(store, owner))
+            except Exception:  # noqa: BLE001 — RAG quebrado não pode derrubar o agente
+                pass
         if req.usar_conectores and owner:
             try:
                 pairs.append(conn_mod.account_toolset(store, owner))
