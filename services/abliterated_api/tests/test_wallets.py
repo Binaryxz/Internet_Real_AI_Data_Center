@@ -171,3 +171,10 @@ def test_spend_limit_toggle_and_block(c):
     assert w.card_block_reason(store, uid, 60) is not None    # estoura
     # período inválido é recusado
     assert c.put("/account/wallet/limit", headers=CSRF, json={"period": "ano"}).status_code == 422
+
+
+def test_balance_tool_only_with_reader(c):
+    uid = signup(c)
+    tools, call = wallets.account_wallet_tools(c.app.state.store, uid, saldo=lambda: "Saldo total: US$ 7.00")
+    assert "carteira_saldo" in {t["nome"] for t in tools}
+    assert call("carteira_saldo", {}) == "Saldo total: US$ 7.00"

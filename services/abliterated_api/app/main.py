@@ -795,7 +795,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             try:
                 from . import notify as notify_mod
                 _notify = lambda rq: notify_mod.notify_request(store, owner, rq)  # noqa: E731
-                pairs.append(wallets_mod.account_wallet_tools(store, owner, notify=_notify))
+                pairs.append(wallets_mod.account_wallet_tools(store, owner, notify=_notify,
+                                                              saldo=lambda: app.state.bank.summary_text(owner)))
             except Exception:  # noqa: BLE001 — carteira quebrada não pode derrubar o agente
                 pass
         if getattr(req, "usar_documentos", True) and owner and feat.get("documentos", True):
@@ -806,8 +807,12 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 pass
         if req.usar_conectores and owner and feat.get("conectores", True):
             try:
-                pairs.append(conn_mod.account_toolset(store, owner))
+                pairs.append(conn_mod.account_toolset(store, owner, allow_local=allow_local))
             except Exception:  # noqa: BLE001 — conector quebrado não pode derrubar o agente
+                pass
+            try:
+                pairs.append(app.state.composio.toolset(owner))
+            except Exception:  # noqa: BLE001 — Composio fora do ar não pode derrubar o agente
                 pass
         tools, call_tool = conn_mod.merge_toolsets(*pairs) if pairs else ([], None)
         if not tools:
@@ -1121,9 +1126,15 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     from . import wallets
     wallets.mount(app, store=store, current_user=acc["current_user"], csrf=acc["csrf"],
                   require_key=require_key, owner_of=owner_of)
+    from . import bank
+    bank.mount(app, store=store, http=client, current_user=acc["current_user"], csrf=acc["csrf"],
+               require_key=require_key, owner_of=owner_of)
     from . import connectors
     connectors.mount(app, store=store, current_user=acc["current_user"], csrf=acc["csrf"],
                      allow_local=env.get("ABLIT_CONNECTORS_ALLOW_LOCAL") == "1")
+    from . import composio
+    composio.mount(app, store=store, http=client, require_admin=require_admin, current_user=acc["current_user"],
+                   csrf=acc["csrf"], return_url=connectors.return_url)
     from . import features as features_mod
     features_mod.mount(app, store=store, current_user=acc["current_user"], csrf=acc["csrf"],
                        require_key=require_key, owner_of=owner_of)

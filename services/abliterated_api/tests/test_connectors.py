@@ -123,7 +123,7 @@ def _toolset_from(post):
 # ------------------------------------------------------------------ rotas da conta
 def test_public_connectors_catalog(c):
     d = c.get("/public/connectors").json()
-    assert any(x["slug"] == "remote" for x in d["catalog"]) and "MCP" in d["note"]
+    assert len(d["catalog"]) >= 5 and all(x["url"].startswith("https://") for x in d["catalog"])
 
 
 def test_connector_add_list_call_delete(c, monkeypatch):
@@ -188,12 +188,10 @@ def test_agente_console_uses_connector(c, up, monkeypatch):
 # ------------------------------------------------------------------ marketplace + merge
 def test_marketplace_catalog_is_public(c):
     d = c.get("/public/connectors").json()
-    slugs = {x["slug"] for x in d["catalog"]}
-    assert "remote" in slugs and len(d["catalog"]) >= 5  # é um marketplace, não um item só
-    assert "deepwiki" in slugs and "github" in slugs
-    assert "categories" in d and d["categories"]
-    gh = next(x for x in d["catalog"] if x["slug"] == "github")
-    assert gh["needs_token"] == "required" and gh["url"].startswith("http")
+    by = {x["slug"]: x for x in d["catalog"]}
+    assert by["notion"]["auth"] == "oauth" and by["deepwiki"]["auth"] == "none"
+    assert "docs" not in by["notion"]  # nada manda o cliente para site de terceiros
+    assert d["categories"]
 
 
 def test_merge_toolsets_dedupes_and_dispatches():

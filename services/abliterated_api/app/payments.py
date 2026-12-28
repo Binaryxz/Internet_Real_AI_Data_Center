@@ -242,13 +242,13 @@ class Prices:
             return hit[0]
         price = None
         try:
-            ids = {"bitcoin": "bitcoin", "monero": "monero"}[method]
+            ids = {"bitcoin": "bitcoin", "monero": "monero", "ethereum": "ethereum"}[method]
             r = self.http.get("https://api.coingecko.com/api/v3/simple/price",
                               params={"ids": ids, "vs_currencies": "usd"}, timeout=15)
             r.raise_for_status()
             price = float(r.json()[ids]["usd"])
         except Exception:  # noqa: BLE001
-            pair = {"bitcoin": "XBTUSD", "monero": "XMRUSD"}[method]
+            pair = {"bitcoin": "XBTUSD", "monero": "XMRUSD", "ethereum": "ETHUSD"}[method]
             try:
                 r = self.http.get("https://api.kraken.com/0/public/Ticker", params={"pair": pair}, timeout=15)
                 r.raise_for_status()

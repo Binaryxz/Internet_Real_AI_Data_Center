@@ -1,0 +1,2 @@
+Inter Tight (The Inter Project Authors) e JetBrains Mono (The JetBrains Mono Project Authors).
+Licença: SIL Open Font License 1.1 (https://openfontlicense.org). Arquivos variáveis do Google Fonts, sem alteração.

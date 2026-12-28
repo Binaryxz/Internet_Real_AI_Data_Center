@@ -34,6 +34,9 @@ const ICONS = {
   database: [["ellipse", { cx: 12, cy: 6, rx: 7, ry: 3 }], "M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6", "M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"],
   sparkle: ["M12 3c.4 4.3 1.7 5.6 6 6-4.3.4-5.6 1.7-6 6-.4-4.3-1.7-5.6-6-6 4.3-.4 5.6-1.7 6-6z"],
   wallet: ["M4 9a2 2 0 0 1 2-2h9", "M4 9v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a2 2 0 0 0-2-2H6a2 2 0 0 1-2-2z", "M17.5 13.5h.01"],
+  down: ["M12 4v14", "M6 12l6 6 6-6"],
+  up: ["M12 20V6", "M6 12l6-6 6 6"],
+  card: ["M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", "M3 10h18", "M7 15h3"],
   link: ["M9.5 14.5l5-5", "M10.5 6.8l1.7-1.7a3.6 3.6 0 0 1 5.1 5.1l-2.1 2.1", "M13.5 17.2l-1.7 1.7a3.6 3.6 0 0 1-5.1-5.1l2.1-2.1"],
   book: ["M5 4h11a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z", "M9 4v12"],
   undo: ["M4 10a7 7 0 1 1-1 4", "M4 5v5h5"],
@@ -47,18 +50,27 @@ function icon(name) {
   return svgel("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" },
     (ICONS[name] || ICONS.grid).map((p) => (typeof p === "string" ? svgel("path", { d: p }) : svgel(p[0], p[1]))));
 }
-// Arte decorativa do herói: anéis de órbita em menta (puramente ornamental).
-function heroArt() {
-  const cx = 150, cy = 108, rings = [];
-  for (let i = 0; i < 7; i++) {
-    rings.push(svgel("ellipse", { class: "ha-ring", cx, cy, rx: 38 + i * 17, ry: 13 + i * 7.5,
-      transform: `rotate(${-28 + i * 8} ${cx} ${cy})`, "stroke-width": 1, opacity: (0.5 - i * 0.045).toFixed(3) }));
-  }
-  return h("div", { class: "bx-pagehead__art", "aria-hidden": "true" },
-    svgel("svg", { viewBox: "0 0 300 216" }, rings,
-      svgel("circle", { class: "ha-ring", cx, cy, r: 9, "stroke-width": 1, opacity: 0.6 }),
-      svgel("circle", { class: "ha-core", cx, cy, r: 4.5 })));
+// Coração em órbita (home do binaryxz.com). `chips` são atalhos flutuantes [href, texto].
+function heartOrbit(chips = []) {
+  const ring = (r, o) => svgel("circle", { class: "o-ring", cx: 210, cy: 188, r, opacity: o });
+  const orb = (cls, r, dot) => svgel("g", { class: `o-turn ${cls}` }, svgel("circle", { cx: 210, cy: 188 - r, r: 4, class: dot }));
+  return h("div", { class: "orbit" }, h("div", { class: "orbit__glow" }),
+    svgel("svg", { viewBox: "0 0 420 375", "aria-hidden": "true" }, ring(92, 1), ring(140, .7), ring(182, .4),
+      ["M150 132L78 74", "M270 132L346 62", "M150 244L78 318", "M270 244L346 304"].map((d) => svgel("path", { class: "o-line", d })),
+      orb("", 92, "o-dot"), orb("o-turn--b", 140, "o-dot o-dot--b")),
+    h("img", { class: "orbit__heart", src: "/static/media/heart.png", alt: "", width: 159, height: 201 }),
+    chips.map(([href, t]) => h("a", { class: "orbit__chip", href }, t)));
 }
+// Placas de vidro empilhadas (página AI OS do binaryxz.com).
+function platesArt() {
+  const plate = (y, base) => svgel("g", { class: base ? "p-base" : "p-layer" },
+    svgel("path", { class: "p-side", d: `M15 ${y} L125 ${y + 58} L235 ${y} V${y + (base ? 24 : 6)} L125 ${y + (base ? 82 : 64)} L15 ${y + (base ? 24 : 6)}Z` }),
+    svgel("path", { class: "p-top", d: `M125 ${y - 58} L235 ${y} L125 ${y + 58} L15 ${y}Z` }),
+    svgel("ellipse", { class: "p-core", cx: 125, cy: y, rx: 13, ry: 8 }));
+  return svgel("svg", { class: "plates", viewBox: "0 0 250 250", "aria-hidden": "true" }, plate(164, true), plate(130), plate(98), plate(66));
+}
+const heroArt = () => h("div", { class: "bx-pagehead__art" }, location.hash === "#/console"
+  ? heartOrbit([["#/console/agente", "Agente"], ["#/console/carteira", "Carteira"], ["#/console/conectores", "Conectores"], ["#/console/playground", "Playground"]]) : platesArt());
 const fmt = (n, d = 0) => Number(n || 0).toLocaleString("pt-BR", { maximumFractionDigits: d, minimumFractionDigits: d });
 const usd = (n, d = 2) => `US$ ${fmt(n, d)}`;
 const usdTiny = (n) => (Math.abs(n) > 0 && Math.abs(n) < 0.01 ? usd(n, 6) : usd(n));
@@ -163,9 +175,9 @@ const get = async (p, o) => (await api(p, o)).data;
 function busy(btn, fn) {
   return async (ev) => {
     if (ev) ev.preventDefault();
-    if (btn) btn.disabled = true;
+    if (btn) { btn.disabled = true; btn.setAttribute("aria-busy", "true"); }
     try { await fn(ev); } catch (e) { if (e.status === 401 && !e.code?.startsWith("bad")) handle401(e); else toast(e.message, true); }
-    finally { if (btn) btn.disabled = false; }
+    finally { if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); } }
   };
 }
 function handle401(e) {
@@ -279,13 +291,14 @@ const ROUTES = {
   "admin/chaves": { area: "admin", nav: "admin/chaves", page: adminKeys },
   "admin/politicas": { area: "admin", nav: "admin/politicas", page: adminPolicies },
   "admin/modelos": { area: "admin", nav: "admin/modelos", page: adminModels },
+  "admin/integracoes": { area: "admin", nav: "admin/integracoes", page: adminIntegrations },
   "admin/uso": { area: "admin", nav: "admin/uso", page: adminUsage },
 };
 const NAV = {
   public: [["", "Início"], ["precos", "Modelos e preços"], ["cyber", "Cyber"], ["hospedagem", "Hospedagem"], ["comunidade", "Comunidade"], ["comparativo", "Comparativo"], ["docs", "Documentação"]],
   console: [["console", "Visão geral"], ["console/chaves", "Chaves"], ["console/uso", "Uso"], ["console/politicas", "Políticas"],
     ["console/playground", "Playground"], ["console/agente", "Agente contínuo"], ["console/conectores", "Conectores"], ["console/prompts", "Prompts e RAG"], ["console/ias", "Minhas IAs"], ["console/hospedagem", "Hospedagem"], ["console/carteira", "Carteira"], ["console/creditos", "Créditos"], ["console/mcp", "Conectar no Claude"], ["docs", "Documentação"]],
-  admin: [["admin", "Visão geral"], ["admin/contas", "Contas"], ["admin/pagamentos", "Pagamentos"], ["admin/creditos", "Recargas"], ["admin/chaves", "Chaves diretas"],
+  admin: [["admin", "Visão geral"], ["admin/contas", "Contas"], ["admin/pagamentos", "Pagamentos"], ["admin/integracoes", "Integrações"], ["admin/creditos", "Recargas"], ["admin/chaves", "Chaves diretas"],
     ["admin/politicas", "Políticas globais"], ["admin/modelos", "Modelos"], ["admin/hospedagem", "Hospedagem"], ["admin/comunidade", "Comunidade"], ["admin/uso", "Uso"]],
 };
 
@@ -326,10 +339,13 @@ async function render() {
 // ---------------------------------------------------------- shell do console
 const AREA_ICON = { console: "grid", "console/chaves": "key", "console/uso": "bars", "console/politicas": "shield",
   "console/playground": "play", "console/agente": "bolt", "console/conectores": "plug", "console/prompts": "database", "console/ias": "sparkle", "console/hospedagem": "globe", "console/carteira": "coin", "console/creditos": "wallet", "console/mcp": "link", docs: "book" };
-const TABBAR = [["console", "Início", "grid"], ["console/playground", "Playground", "play"], ["console/uso", "Uso", "bars"], ["console/creditos", "Créditos", "wallet"]];
+const TABBAR = [["console", "Início", "grid"], ["console/playground", "Playground", "play"], ["console/carteira", "Carteira", "coin"], ["console/conectores", "Conectores", "plug"]];
+const RAIL = [[null, ["console", "console/playground", "console/agente", "console/conectores", "console/carteira"]],
+  ["Criar", ["console/prompts", "console/ias", "console/politicas", "console/hospedagem"]],
+  ["Integrar", ["console/chaves", "console/uso", "console/creditos", "console/mcp", "docs"]]];
 const TAB_AREAS = TABBAR.map(([p]) => p);
 const initials = (me) => (me && me.email ? (me.email.replace(/@.*/, "").replace(/[^a-zA-Z]/g, "").slice(0, 2) || "bx") : "bx").toUpperCase();
-const navlink = (p, label, ic, extra) => h("a", Object.assign({ href: `#/${p}`, "data-area": p, title: label, "aria-label": label }, extra || {}), icon(ic), h("span", { class: "bx-sr" }, label));
+const navlink = (p, label, ic, extra) => h("a", Object.assign({ href: `#/${p}`, "data-area": p }, extra || {}), icon(ic), h("span", {}, label));
 function toggleSheet(open) { $("#bx-sheet")?.classList.toggle("is-open", open); $("#bx-sheet-scrim")?.classList.toggle("is-open", open); }
 async function logoutAction() { try { await api("/account/logout", { method: "POST" }); } catch (e) { /* já sai de qualquer jeito */ } S.me = null; location.hash = "#/"; }
 
@@ -337,10 +353,11 @@ function buildConsoleShell() {
   if ($("#bx-rail")) return;
   const rail = h("aside", { id: "bx-rail", class: "bx-rail", "aria-label": "Áreas do console" },
     h("a", { class: "bx-rail__logo", href: "#/console", "aria-label": "Binary AI OS" },
-      h("img", { class: "bx-rail__heart", src: "/static/media/heart.webp", alt: "", width: 40, height: 40 })));
-  for (const [p, l] of NAV.console) rail.append(navlink(p, l, AREA_ICON[p] || "grid"));
+      h("img", { src: "/static/media/logo.webp", alt: "" })));
+  const names = Object.fromEntries(NAV.console);
+  for (const [group, areas] of RAIL) rail.append(group ? h("div", { class: "bx-rail__group" }, group) : "", ...areas.map((p) => navlink(p, names[p], AREA_ICON[p] || "grid")));
   rail.append(h("div", { class: "bx-rail__spring" }));
-  const railOut = h("button", { type: "button", class: "bx-rail__out", title: "Sair", "aria-label": "Sair" }, icon("undo"));
+  const railOut = h("button", { type: "button", class: "bx-rail__out" }, icon("undo"), "Sair");
   railOut.addEventListener("click", busy(railOut, logoutAction));
   rail.append(railOut);
 
@@ -379,11 +396,8 @@ function drawConsoleNav(current) {
   $("#nav").replaceChildren(h("a", { class: "bx-brand", href: "#/console", "aria-label": "Binary AI OS · Abliterated" },
     h("img", { class: "bx-brand__img", src: "/static/media/logo.webp", alt: "Binary AI OS · Abliterated" })));
   const cluster = [];
-  cluster.push(h("span", { class: "bx-pill" }, icon("wallet"), usd(S.me.balance_usd)));
+  cluster.push(h("a", { class: "bx-pill", href: "#/console/creditos" }, icon("wallet"), `Créditos da API ${usd(S.me.balance_usd)}`));
   cluster.push(h("span", { class: "bx-acct" }, h("span", { class: "bx-avatar" }, initials(S.me)), h("span", { class: "bx-acct__no" }, who(S.me))));
-  const out = h("button", { class: "bx-btn bx-btn--sm bx-btn--ghost bx-btn--plain", type: "button" }, "Sair");
-  out.addEventListener("click", busy(out, logoutAction));
-  cluster.push(out);
   $("#topright").replaceChildren(...cluster);
   syncConsoleActive(current);
 }
@@ -434,13 +448,14 @@ function pageHome() {
   return h("div", {},
     h("section", { class: "bx-deep st-hero" }, h("div", { class: "bx-wrap" },
       h("div", { class: "bx-hstack" }, h("span", { class: "bx-badge" }, "BINARY AI OS"), h("span", { class: "bx-badge" }, open ? "ACESSO ABERTO" : "ACESSO POR CONVITE"), h("span", { class: "bx-badge" }, "SEM LOGS")),
-      h("h1", { class: "bx-display bx-mt-5" }, "Modelos sem recusas, com as regras que você define."),
-      h("div", { class: "st-split st-hero__row" }, h("div", {},
-        h("p", { class: "bx-prose" }, "Abliterated é o módulo de modelos do Binary AI OS: uma API compatível com OpenAI e Anthropic para modelos obliterados hospedados pela Binary. Você paga pelo uso, liga as suas próprias políticas e nada do que você manda fica registrado: sem logs."),
+      h("div", { class: "st-hero__grid" }, h("div", {},
+        h("h1", { class: "bx-display bx-mt-5" }, "Modelos sem recusas, com as regras que você define."),
+        h("p", { class: "bx-prose" }, "Abliterated é o módulo de modelos do Binary AI OS: uma API compatível com OpenAI e Anthropic para modelos obliterados hospedados pela Binary. Você paga pelo uso, liga as suas próprias políticas e nada do que você manda fica registrado."),
         h("div", { class: "st-ctas" },
           h("a", { class: "bx-btn", href: S.me ? "#/console" : "#/criar-conta" }, S.me ? "Abrir o console" : open ? "Criar conta" : "Pedir acesso"),
           h("a", { class: "bx-btn bx-btn--ghost", href: "#/docs" }, "Ler a documentação"))),
-      h("div", {}, h("div", { class: "bx-eyebrow" }, "Primeira chamada"), code(CURL()))))),
+        heartOrbit([["#/precos", "Modelos"], ["#/docs/agente", "Agente"], ["#/docs/carteira", "Carteira"], ["#/docs/conectores", "Conectores"]])),
+      h("div", { class: "st-hero__code" }, h("div", { class: "bx-eyebrow" }, "Primeira chamada"), code(CURL())))),
     h("section", { class: "bx-deep bx-section" }, h("div", { class: "bx-wrap st-features" },
       [["01", "Troca de base URL", "Use o SDK da OpenAI ou da Anthropic que você já tem. Mude a base URL e a chave; o resto do código fica igual."],
         ["02", "Políticas suas", "Regras por regex ou por juiz, em modo monitorar ou bloquear, por projeto ou por pedido. Comece em rascunho e só aplique quando estiver seguro."],
@@ -578,15 +593,15 @@ curl ${BASE}/v1/chat/completions -H "Authorization: Bearer bx_SUA_CHAVE" -H "Con
     h("p", {}, "GET /v1/models lista os modelos liberados para a chave, com preço e status. GET /v1/balance devolve o saldo que a chave pode usar."),
     modelList(),
   ]],
-  ["agente", "Agente contínuo (metas e heartbeat)", () => [
-    h("p", {}, "POST /v1/agente — dê uma meta (objetivo) e o agente trabalha em passos até concluir: pensa, usa ferramentas (conectores, navegador de leitura, carteira, documentos/RAG da conta) e segue sozinho. A resposta vem em SSE (streaming), com keepalive; cada passo é uma batida do heartbeat que você acompanha ao vivo."),
+  ["agente", "Agente contínuo (metas)", () => [
+    h("p", {}, "POST /v1/agente — dê uma meta (objetivo) e o agente trabalha em passos até concluir: pensa, usa ferramentas (conectores, navegador de leitura, carteira, documentos/RAG da conta) e segue sozinho. A resposta vem em SSE (streaming), com keepalive, e você acompanha cada passo ao vivo."),
     h("p", {}, "Campos: objetivo (a meta, obrigatório), model, max_passos (1–20, padrão 6), max_tokens, e os interruptores usar_conectores, usar_navegador, usar_carteira, usar_documentos (todos padrão true; o agente só usa a capacidade se a conta tiver essa feature ligada — veja Recursos da conta)."),
     code(`curl ${BASE}/v1/agente -N -H "Authorization: Bearer bx_SUA_CHAVE" -H "Content-Type: application/json" \\
   -d '{"objetivo":"Pesquise o preço do BTC hoje e resuma em 3 linhas","max_passos":6,"usar_navegador":true}'
-# SSE: cada "data:" é uma batida (heartbeat) do agente`),
-    h("p", {}, "Cada evento SSE (um por batida/heartbeat):"),
+# SSE: cada "data:" é um passo do agente`),
+    h("p", {}, "Cada evento SSE:"),
     table([{ label: "Campo", get: (r) => h("span", { class: "bx-hash" }, r[0]) }, { label: "O que é", get: (r) => r[1] }], [
-      ["passo", "número da batida (1, 2, 3…)"],
+      ["passo", "número do passo (1, 2, 3…)"],
       ["texto", "o que o agente pensou/escreveu nesse passo"],
       ["chamada", "ferramenta que ele decidiu usar, com args (quando usa uma)"],
       ["ferramenta / args / resultado", "evento do retorno da ferramenta que ele chamou"],
@@ -596,19 +611,34 @@ curl ${BASE}/v1/chat/completions -H "Authorization: Bearer bx_SUA_CHAVE" -H "Con
     ]),
     h("p", {}, "A carteira no agente é só proposta: ele lista carteiras e PROPÕE envios/compras; quem aprova é você. No console, key_id escolhe a chave que paga o agente."),
   ]],
+  ["heartbeat", "Heartbeat (Binary AI OS)", () => [
+    h("p", {}, "O heartbeat é do Binary AI OS (Polímata), não desta API: ele deixa um agente encerrar a si mesmo ou criar uma cópia para seguir o objetivo. Usa a chave do OS (viewer para ler, operator para mudar), não a chave bx_. A cópia nasce desligada, tem teto por pipeline e nada passa por cima da aprovação humana."),
+    table([{ label: "Rota", get: (r) => h("span", { class: "bx-hash" }, r[0]) }, { label: "Para quê", get: (r) => r[1] }], [
+      ["GET /os/pipelines/{pid}/heartbeat", "ver a política, as cópias e as batidas"],
+      ["PUT /os/pipelines/{pid}/heartbeat", "ligar ou desligar a cópia: replicacao, max_replicas"],
+      ["POST /os/pipelines/{pid}/heartbeat/terminate", "encerrar a execução: reason"],
+      ["POST /os/pipelines/{pid}/heartbeat/replicate", "criar uma cópia: rodar (true já inicia)"],
+    ]),
+  ]],
   ["carteira", "Carteira e cartão", () => [
-    h("p", {}, "Carteira não-custodial: as chaves privadas são suas, nunca ficam no servidor. A API expõe os endereços de depósito, envios, o cartão e o limite de gasto."),
+    h("p", {}, "O saldo é o das suas carteiras, lido na blockchain, mais o dos seus cartões. Os créditos da API são outra coisa e ficam em Créditos. A chave privada é sua e nunca fica no servidor."),
     table([{ label: "Rota", get: (r) => h("span", { class: "bx-hash" }, r[0]) }, { label: "Para quê", get: (r) => r[1] }], [
       ["GET /v1/wallet/addresses", "endereços de depósito por moeda (BTC, ETH, XMR) — gere o QR a partir deles"],
-      ["POST /v1/wallet/send", "enviar: coin, to, amount, note (respeita o limite do cartão)"],
+      ["GET /v1/wallet/balance", "total_usd, saldo por carteira (BTC, ETH, USDC, USDT) e partial: o que não deu para ler. Monero não expõe saldo"],
+      ["GET /v1/cards", "cartões salvos e gerados: nome, bandeira, últimos 4 dígitos, validade e status"],
+      ["POST /v1/wallet/send", "PROPÕE um envio: coin, to, amount, note. Fica pendente até você aprovar; o teto do cartão não vale aqui"],
       ["GET /v1/wallet/limit", "ver o limite: enabled, usd_cap, period (month/total), usado e restante"],
       ["PUT /v1/wallet/limit", "definir o limite: enabled, usd_cap, period"],
-      ["POST /v1/card/charge", "gasto no cartão: amount, currency, merchant, note (recusa com 409 limit_exceeded acima do teto)"],
+      ["POST /v1/card/charge", "PROPÕE uma compra: amount, currency, merchant, note. Fica pendente até você aprovar; acima do teto, recusa com 409 limit_exceeded"],
     ]),
     code(`# definir teto de US$ 200 por mês
 curl -X PUT ${BASE}/v1/wallet/limit -H "Authorization: Bearer bx_SUA_CHAVE" -H "Content-Type: application/json" \\
   -d '{"enabled":true,"usd_cap":200,"period":"month"}'`),
-    h("p", {}, "O emissor do cartão é configurável na conta (nenhum emissor de cartão é embutido). Sem limite ligado, não há teto."),
+    h("p", {}, "Gerar cartão virtual usa o Stripe Issuing da sua conta e só acontece pelo seu clique no console: a API e o agente não emitem cartão. Sem limite ligado, não há teto, mas todo gasto continua esperando a sua aprovação."),
+  ]],
+  ["conectores", "Conectores", () => [
+    h("p", {}, "Conectores dão ferramentas ao agente. Você liga no console, em Conectores: escolhe o app do Composio ou o servidor MCP, autoriza numa janela e volta. O /v1/agente usa o que estiver ligado na conta; para desligar num pedido, mande usar_conectores: false."),
+    h("p", {}, "Servidor MCP próprio: use Conectar por endereço com a URL (Streamable HTTP). Se ele aceitar login por OAuth, a janela abre sozinha; se não, cole o token."),
   ]],
   ["recursos", "Recursos da conta (liga/desliga)", () => [
     h("p", {}, "Cada conta liga ou desliga as capacidades do agente. Tudo vem ligado por padrão. O agente só usa a capacidade que estiver ligada — e você ainda pode desligá-la por pedido com os interruptores usar_* no /v1/agente."),
@@ -622,7 +652,7 @@ curl -X PUT ${BASE}/v1/wallet/limit -H "Authorization: Bearer bx_SUA_CHAVE" -H "
   ["kits", "Kits (presets)", () => [
     h("p", {}, "Kits são atalhos prontos (prompt + configuração) para começar rápido. GET /v1/presets lista; POST /v1/presets/{slug}/install instala na conta."),
     code(`curl ${BASE}/v1/presets -H "Authorization: Bearer bx_SUA_CHAVE"
-curl -X POST ${BASE}/v1/presets/suporte/install -H "Authorization: Bearer bx_SUA_CHAVE"`),
+curl -X POST ${BASE}/v1/presets/pentester/install -H "Authorization: Bearer bx_SUA_CHAVE"`),
   ]],
   ["politicas", "Políticas", () => [
     h("p", {}, "Uma política é uma pergunta sobre o texto (\"isto pede dados pessoais de terceiros?\") respondida por regex ou por um juiz. Avalia o pedido, a resposta ou ambos."),
@@ -719,7 +749,7 @@ function worldMap(pins, { height = 280 } = {}) {
     svgel("rect", { class: "wm-ocean", x: 0, y: 0, width: 360, height: 180 }), land, dots);
 }
 
-const tierLegend = (tiers) => h("div", { class: "bx-hstack bx-wrap wm-legend" },
+const tierLegend = (tiers) => h("div", { class: "bx-hstack wm-legend" },
   tiers.map((t) => h("span", { class: "bx-hstack wm-leg" },
     h("i", { class: `wm-swatch wm-swatch--${TIER_ROLE[t.code] || "deep"}` }), h("span", { class: "bx-small" }, t.label))));
 
@@ -819,280 +849,482 @@ async function pageHostingConsole() {
     h("p", { class: "bx-small bx-muted bx-mt-4" }, `${d.geo_note} ${d.disclaimer}`));
 }
 
-const WKIND = { receive: ["recebimento", "deep"], metamask: ["MetaMask", "ok"], generated: ["gerada", "wait"] };
 const ethToWeiHex = (amt) => {
   const [i, f = ""] = String(amt).split(".");
   const wei = BigInt(i || "0") * (10n ** 18n) + BigInt((f + "0".repeat(18)).slice(0, 18) || "0");
   return "0x" + wei.toString(16);
 };
 
-async function pageWallet() {
-  const [meta, wallets, card, reqs, noti, me, limit] = await Promise.all([
-    get("/public/wallet-coins"), get("/account/wallets"), get("/account/card"), get("/account/wallet/requests"),
-    get("/account/notify"), get("/account/me"), get("/account/wallet/limit")]);
-  const copy = (v) => btn("Copiar", async () => { await navigator.clipboard.writeText(v); toast("Copiado."); }, "bx-btn--plain bx-btn--sm");
-  const walletsBox = h("div", { class: "bx-stack-v" });
-  const reqBox = h("div", { class: "bx-stack-v" });
-  const reloadAll = async () => { drawWallets(await get("/account/wallets")); drawReqs(await get("/account/wallet/requests")); };
+// ------------------------------------------------------------------ banco do agente
+const COIN_MARK = { BTC: "₿", ETH: "Ξ", XMR: "ɱ" };
+const coinMark = (coin) => h("span", { class: `bk-coin bk-coin--${coin}`, "aria-hidden": "true" }, COIN_MARK[coin] || "•");
+const iconMark = (name) => h("span", { class: "bk-coin bk-coin--mint", "aria-hidden": "true" }, icon(name));
+const CUR = { usd: "US$", eur: "€", gbp: "£" };
+const money = (n, cur = "usd") => `${CUR[cur] || cur.toUpperCase()} ${fmt(n, 2)}`;
+const qty = (n) => Number(n).toLocaleString("pt-BR", { maximumFractionDigits: 8 });
+const shortAddr = (a) => `${a.slice(0, 8)}…${a.slice(-6)}`;
+const BRAND_PT = { visa: "VISA", mastercard: "mastercard", elo: "elo", amex: "AMEX", hipercard: "hipercard", outro: "" };
+const CARD_COLORS = [["floresta", "Floresta"], ["menta", "Menta"], ["grafite", "Grafite"], ["lima", "Lima"], ["areia", "Areia"]];
 
-  // ---- conectar MetaMask
-  const connectMM = btn("Conectar MetaMask", async () => {
-    if (!window.ethereum) { toast("MetaMask não encontrada neste navegador.", true); return; }
-    try {
-      const accs = await window.ethereum.request({ method: "eth_requestAccounts" });
-      if (!accs || !accs[0]) { toast("Nenhuma conta selecionada.", true); return; }
-      await api("/account/wallets/metamask", { method: "POST", body: { address: accs[0], label: "MetaMask" } });
-      toast("MetaMask conectada."); reloadAll();
-    } catch (e) { toast("Conexão cancelada.", true); }
-  });
+// Janela nativa (<dialog>): foco preso, Esc fecha. Devolve a função de fechar.
+function dialog(title, ...body) {
+  const x = h("button", { type: "button", class: "dlg__x", "aria-label": "Fechar" }, "×");
+  const d = h("dialog", { class: "dlg", "aria-label": title }, h("div", { class: "dlg__head" }, h("h2", { class: "bx-h3" }, title), x), body);
+  const close = () => d.close();
+  // close.hold: pergunta antes de fechar (ex.: chave privada que só aparece uma vez).
+  const ask = () => { if (!close.hold || confirm(close.hold)) close(); };
+  x.addEventListener("click", ask);
+  d.addEventListener("click", (e) => { if (e.target === d) ask(); });
+  d.addEventListener("cancel", (e) => { e.preventDefault(); ask(); });
+  d.addEventListener("close", () => d.remove());
+  window.addEventListener("hashchange", close, { once: true });
+  document.body.append(d);
+  d.showModal();
+  return close;
+}
+const copyBtn = (v, label = "Copiar") => btn(label, async () => { await navigator.clipboard.writeText(v); toast("Copiado."); }, "bx-btn--ghost");
+const segmented = (opts, value, onpick) => {
+  const box = h("div", { class: "seg", role: "group" });
+  for (const [v, l] of opts) box.append(h("button", { type: "button", "aria-pressed": String(v === value), onclick: (e) => {
+    for (const b of box.children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
+    onpick(v);
+  } }, l));
+  return box;
+};
 
-  // ---- gerar carteira (chave privada aparece uma vez)
-  const genBox = h("div", {});
-  const genBtn = btn("Gerar carteira nova", async () => {
-    const { data } = await api("/account/wallets/generate", { method: "POST", body: {} });
-    genBox.replaceChildren(h("div", { class: "st-card bx-stack-v st-secret-wrap" },
-      h("div", { class: "bx-hstack" }, tag("Carteira gerada", "wait"), h("b", {}, "ANOTE a chave privada agora")),
-      h("p", { class: "bx-small bx-muted" }, data.warning),
-      h("label", { class: "bx-small" }, "Endereço público"), h("div", { class: "st-secret" }, data.address), copy(data.address),
-      h("label", { class: "bx-small bx-mt-4" }, "Chave privada (só agora)"), h("div", { class: "st-secret st-secret--danger" }, data.private_key), copy(data.private_key),
-      btn("Já anotei, esconder", () => genBox.replaceChildren(), "bx-btn--sm bx-btn--ghost")));
-    reloadAll();
-  });
-
-  // ---- endereço de recebimento manual
-  const coin = select(meta.coins.map((c) => [c.code, c.name]));
-  const addr = input({ placeholder: "Endereço de recebimento", maxlength: 120 });
-  const label = input({ placeholder: "Rótulo (opcional)", maxlength: 80 });
-  const addGo = h("button", { class: "bx-btn", type: "submit" }, "Adicionar");
-  const addForm = h("form", { class: "st-form" }, field("Moeda", coin), field("Endereço", addr), field("Rótulo", label), h("div", {}, addGo));
-  addForm.addEventListener("submit", busy(addGo, async () => {
-    if (!addr.value.trim()) { toast("Cole o endereço.", true); return; }
-    await api("/account/wallets", { method: "POST", body: { coin: coin.value, address: addr.value.trim(), label: label.value.trim() || null } });
-    addr.value = ""; label.value = ""; toast("Endereço adicionado."); reloadAll();
-  }));
-
-  // ---- cartão cripto (agnóstico de emissor)
-  const cardProv = input({ placeholder: "Provedor do cartão. Ex.: Holyheld, Gnosis Pay…", maxlength: 80, value: card.provider || "" });
-  const cardNote = input({ placeholder: "Observação (opcional)", maxlength: 300, value: card.note || "" });
-  const cardGo = h("button", { class: "bx-btn", type: "submit" }, "Salvar cartão");
-  const cardForm = h("form", { class: "st-form" }, field("Provedor", cardProv), field("Observação", cardNote), h("div", {}, cardGo));
-  cardForm.addEventListener("submit", busy(cardGo, async () => {
-    await api("/account/card", { method: "POST", body: { provider: cardProv.value.trim() || null, note: cardNote.value.trim() || null } });
-    toast("Cartão salvo.");
-  }));
-
-  // ---- lista de carteiras
-  const drawWallets = (rows) => walletsBox.replaceChildren(rows.length
-    ? h("div", { class: "bx-stack-v" }, rows.map((w) => {
-        const qrSlot = h("div", {});
-        const qrBtn = btn("QR de depósito", () => {
-          if (qrSlot.children.length) { qrSlot.replaceChildren(); return; }
-          qrSlot.replaceChildren(
-            h("img", { class: "wl-qr", src: `/account/wallet/${w.id}/qr.svg`, alt: `QR ${w.coin_name}`, width: 184, height: 184 }),
-            h("p", { class: "bx-small bx-muted" }, `Aponte a câmera da carteira ${w.coin_name} para depositar neste endereço.`));
-        }, "bx-btn--sm bx-btn--plain");
-        return h("div", { class: "st-card bx-stack-v" },
-          h("div", { class: "bx-hstack bx-wrap" }, tag(...(WKIND[w.kind] || [w.kind, "deep"])), tag(w.coin, "deep"),
-            w.label ? h("span", { class: "bx-small" }, w.label) : null),
-          h("div", { class: "st-secret" }, w.address),
-          h("div", { class: "bx-hstack bx-wrap" }, copy(w.address), qrBtn,
-            btn("Remover", async () => { await api(`/account/wallets/${w.id}`, { method: "DELETE" }); toast("Removido."); reloadAll(); }, "bx-btn--sm bx-btn--danger")),
-          qrSlot);
-      }))
-    : h("p", { class: "bx-small bx-muted" }, "Nenhuma carteira ainda. Conecte a MetaMask, gere uma ou adicione um endereço."));
-
-  // ---- pedidos do agente (o dono aprova)
-  const REQ_ST = { pending: ["aguardando", "wait"], approved: ["aprovado", "ok"], rejected: ["recusado", "bad"] };
-  const signSend = async (r) => {
-    const w = (await get("/account/wallets")).find((x) => x.coin === "ETH" && (x.kind === "metamask" || x.kind === "generated"));
-    if (!window.ethereum || !w) { toast("Conecte a MetaMask (ETH) para assinar.", true); return; }
-    try {
-      const [from] = await window.ethereum.request({ method: "eth_requestAccounts" });
-      const tx = await window.ethereum.request({ method: "eth_sendTransaction",
-        params: [{ from, to: r.to_addr, value: ethToWeiHex(r.amount) }] });
-      await api(`/account/wallet/requests/${r.id}/approve`, { method: "POST", body: { tx_hash: tx } });
-      toast("Enviado e aprovado."); reloadAll();
-    } catch (e) { toast("Assinatura cancelada.", true); }
-  };
-  const reqDesc = (r) => {
-    const ex = r.extra || {};
-    if (r.type === "card") return `Cartão: ${usd(r.amount)} em ${r.merchant}`;
-    if (r.type === "hire") return `Contratar humano: ${ex.tarefa || r.merchant || ""}${ex.orcamento ? ` · ${ex.orcamento}` : ""}`;
-    if (r.type === "scale") return `Escalar: ${ex.instancias || r.amount} instâncias${ex.regiao ? ` em ${ex.regiao}` : ""}`;
-    return `Enviar ${r.amount} ${r.coin} → ${r.to_addr}`;
-  };
-  const reqCard = (r) => {
-    const ex = r.extra || {};
-    const actions = [];
-    if (r.status === "pending") {
-      if (r.type === "send" && r.coin === "ETH") actions.push(btn("Assinar na MetaMask", () => signSend(r), "bx-btn--sm"));
-      actions.push(btn("Aprovar", async () => { await api(`/account/wallet/requests/${r.id}/approve`, { method: "POST", body: {} }); toast("Aprovado."); reloadAll(); }, "bx-btn--sm bx-btn--ghost"));
-      actions.push(btn("Recusar", async () => { await api(`/account/wallet/requests/${r.id}/reject`, { method: "POST", body: {} }); toast("Recusado."); reloadAll(); }, "bx-btn--sm bx-btn--danger"));
-      actions.push(btn("Enviar link", async () => {
-        const { data } = await api(`/account/wallet/requests/${r.id}/send-link`, { method: "POST", body: {} });
-        toast(data.sent ? `Link enviado por ${data.channel}.` : `Não enviou: ${data.reason || "configure os avisos abaixo"}`, !data.sent);
-      }, "bx-btn--sm bx-btn--plain"));
-    }
-    return h("div", { class: "st-card bx-stack-v" },
-      h("div", { class: "bx-hstack bx-wrap" }, tag(...(REQ_ST[r.status] || [r.status])),
-        h("span", { class: "bx-small bx-muted" }, `pedido pelo ${r.source === "agent" ? "agente" : "API"}`)),
-      h("div", {}, reqDesc(r)),
-      ex.marketplace_url ? h("a", { class: "bx-link bx-small", href: ex.marketplace_url, target: "_blank", rel: "noopener" }, "Ver candidatos no Fiverr ↗") : null,
-      r.note ? h("p", { class: "bx-small bx-muted" }, r.note) : null,
-      r.tx_hash ? h("p", { class: "bx-small bx-muted" }, `tx: ${r.tx_hash}`) : null,
-      actions.length ? h("div", { class: "bx-hstack bx-wrap" }, actions) : null);
-  };
-  const drawReqs = (rows) => reqBox.replaceChildren(rows.length
-    ? h("div", { class: "bx-stack-v" }, rows.map(reqCard))
-    : h("p", { class: "bx-small bx-muted" }, "Sem pedidos. Quando o agente propuser um envio ou uma compra, ele aparece aqui para a sua aprovação."));
-
-  // ---- avisos do dono (link de aprovação por WhatsApp/e-mail)
-  const chanSel = select([["off", "Desligado"], ["whatsapp", "WhatsApp"], ["email", "E-mail"]], { value: noti.channel || "off" });
-  const waF = {
-    wa_phone: input({ placeholder: "phone_number_id", maxlength: 60, value: noti.wa_phone || "" }),
-    wa_token: input({ placeholder: "access_token", type: "password", maxlength: 400, value: noti.wa_token || "" }),
-    wa_to: input({ placeholder: "Seu número. Ex.: 5511999999999", maxlength: 30, value: noti.wa_to || "" }) };
-  const emF = {
-    em_host: input({ placeholder: "smtp.exemplo.com", maxlength: 120, value: noti.em_host || "" }),
-    em_port: input({ placeholder: "465", maxlength: 6, value: noti.em_port || "" }),
-    em_user: input({ placeholder: "usuário", maxlength: 120, value: noti.em_user || "" }),
-    em_pass: input({ placeholder: "senha", type: "password", maxlength: 200, value: noti.em_pass || "" }),
-    em_from: input({ placeholder: "de (from)", maxlength: 120, value: noti.em_from || "" }),
-    em_to: input({ placeholder: "seu e-mail", maxlength: 120, value: noti.em_to || "" }) };
-  const waBox = h("div", { class: "bx-stack-v" }, field("phone_number_id", waF.wa_phone), field("access_token", waF.wa_token), field("Seu número", waF.wa_to));
-  const emBox = h("div", { class: "bx-stack-v" }, field("Servidor SMTP", emF.em_host), field("Porta", emF.em_port), field("Usuário", emF.em_user), field("Senha", emF.em_pass), field("De (from)", emF.em_from), field("Seu e-mail", emF.em_to));
-  const syncChan = () => { waBox.style.display = chanSel.value === "whatsapp" ? "" : "none"; emBox.style.display = chanSel.value === "email" ? "" : "none"; };
-  chanSel.addEventListener("change", syncChan); syncChan();
-  const notiSave = btn("Salvar avisos", async () => {
-    const body = { channel: chanSel.value, base_url: location.origin };
-    if (chanSel.value === "whatsapp") Object.assign(body, { wa_phone: waF.wa_phone.value.trim(), wa_token: waF.wa_token.value, wa_to: waF.wa_to.value.trim() });
-    if (chanSel.value === "email") Object.assign(body, { em_host: emF.em_host.value.trim(), em_port: emF.em_port.value.trim(), em_user: emF.em_user.value.trim(), em_pass: emF.em_pass.value, em_from: emF.em_from.value.trim(), em_to: emF.em_to.value.trim() });
-    await api("/account/notify", { method: "PUT", body }); toast("Avisos salvos.");
-  });
-  const notiTest = btn("Enviar teste", async () => {
-    try { const { data } = await api("/account/notify/test", { method: "POST", body: {} }); toast(`Teste enviado por ${data.channel}.`); }
-    catch (e) { toast("Falha no teste. Confira os dados do canal.", true); }
-  }, "bx-btn--ghost");
-  const notifyCard = h("div", { class: "st-card bx-stack-v bx-mt-5" }, h("h3", { class: "bx-h3" }, "Avisos do dono"),
-    h("p", { class: "bx-small bx-muted" }, "Quando o agente propuser uma ação, receba o link de aprovação/assinatura no WhatsApp ou e-mail e decida de onde estiver. Os segredos ficam só na sua conta, nunca no git."),
-    field("Canal", chanSel), waBox, emBox, h("div", { class: "bx-hstack bx-wrap" }, notiSave, notiTest));
-
-  // ---- saldo em destaque (visual de banco)
-  const saldoHero = h("div", { class: "st-card bx-stack-v" },
-    h("div", { class: "wl-head" },
-      h("div", { class: "bx-stack-v" },
-        h("span", { class: "bx-small bx-muted" }, "Saldo da conta"),
-        h("div", { class: "wl-balance" }, usd(me.balance_usd || 0)),
-        h("span", { class: "bx-small bx-muted" }, "Crédito que paga a API, o agente e as compras aprovadas.")),
-      h("div", { class: "bx-hstack bx-wrap" },
-        h("a", { class: "bx-btn", href: "#/console/creditos" }, "Depositar"),
-        h("a", { class: "bx-btn bx-btn--ghost", href: "#/console/creditos" }, "Extrato"))));
-
-  // ---- limite de gasto do cartão (liga/desliga + teto)
-  const limEnabled = h("input", { type: "checkbox", id: `f${++uid}` }); limEnabled.checked = !!limit.enabled;
-  const limCap = input({ type: "number", min: 0, step: 1, value: limit.usd_cap || 0 });
-  const limPeriod = select([["month", "por mês"], ["total", "total"]], { value: limit.period || "month" });
-  const limState = h("div", { class: "bx-small bx-muted" });
-  const drawLimState = (s) => { limState.textContent = s.enabled
-    ? `Teto ${usd(s.usd_cap)} / ${s.period === "month" ? "mês" : "total"} · já reservado ${usd(s.spent_usd)} · resta ${usd(s.remaining_usd || 0)}`
-    : "Sem limite: o agente pode propor qualquer valor (você ainda aprova cada pedido)."; };
-  drawLimState(limit);
-  const limSave = btn("Salvar limite", async () => {
-    const { data } = await api("/account/wallet/limit", { method: "PUT",
-      body: { enabled: limEnabled.checked, usd_cap: Number(limCap.value) || 0, period: limPeriod.value } });
-    drawLimState(data); toast("Limite salvo.");
-  });
-  const limitCard = h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Limite de gasto do cartão"),
-    h("p", { class: "bx-small bx-muted" }, "Liga/desliga um teto em dólar para as compras no cartão propostas pelo agente. Pedidos acima do teto são recusados antes de chegar a você."),
-    h("label", { class: "bx-check", for: limEnabled.id }, limEnabled, h("span", {}, "Ativar limite")),
-    field("Teto (US$)", limCap), field("Período", limPeriod),
-    h("div", { class: "bx-hstack" }, limSave), limState);
-
-  drawWallets(wallets); drawReqs(reqs);
-  return wrap(
-    pagehead("Carteira", "Carteira do agente",
-      "Seu saldo, depósito por QR, limite de gasto e o cartão — tudo num lugar. O agente pode listar e PROPOR envios e compras, mas nada sai sem a sua aprovação. A Binary não custodia nem guarda chave privada.",
-      [h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/console/agente" }, "Ir para o agente")]),
-    saldoHero,
-    h("div", { class: "st-split bx-mt-5" },
-      h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Adicionar carteira"),
-        h("div", { class: "bx-hstack bx-wrap" }, connectMM, genBtn), genBox,
-        h("p", { class: "bx-small bx-muted bx-mt-4" }, "Ou cole um endereço de recebimento:"), addForm),
-      h("div", { class: "bx-stack-v" }, h("h3", { class: "bx-h3" }, "Suas carteiras"), walletsBox)),
-    h("div", { class: "st-split bx-mt-5" },
-      h("div", { class: "bx-stack-v" },
-        h("div", { class: "st-card bx-stack-v" }, h("h3", { class: "bx-h3" }, "Cartão cripto"),
-          h("p", { class: "bx-small bx-muted" }, "Agnóstico de emissor: diga qual provedor você usa. O agente pode PROPOR compras no cartão; você aprova. Não integramos emissor por padrão (é decisão/custo seu)."),
-          cardForm),
-        limitCard),
-      h("div", { class: "bx-stack-v" }, h("h3", { class: "bx-h3" }, "Pedidos do agente"), reqBox)),
-    notifyCard,
-    h("p", { class: "bx-small bx-muted bx-mt-4" }, meta.note));
+// Moedas flutuando sobre a onda, como na página Fintech OS da Binary.
+function coinsArt() {
+  const grad = (id, a, b) => svgel("radialGradient", { id, cx: "35%", cy: "28%", r: "80%" }, svgel("stop", { offset: "0", "stop-color": a }), svgel("stop", { offset: "1", "stop-color": b }));
+  const coin = (x, y, r, id, mark) => svgel("g", { class: "c-coin" },
+    svgel("circle", { cx: x + r * 0.06, cy: y + r * 0.09, r, fill: "rgba(0,0,0,.38)" }),
+    svgel("circle", { cx: x, cy: y, r, fill: `url(#${id})`, stroke: "rgba(255,255,255,.5)", "stroke-width": 1.5 }),
+    svgel("circle", { cx: x, cy: y, r: r * 0.8, fill: "none", stroke: "rgba(255,255,255,.3)" }),
+    svgel("text", { x, y, "font-size": r }, mark));
+  return svgel("svg", { class: "bk-coins", viewBox: "0 0 600 300", "aria-hidden": "true" },
+    svgel("defs", {}, grad("cG", "#a9f0ce", "#2c8661"), grad("cO", "#ffc79f", "#d9713a"), grad("cB", "#b3cdec", "#4d74a6"), grad("cS", "#eef4f0", "#8fa39a"), grad("cY", "#f7e2ac", "#c29443"),
+      svgel("linearGradient", { id: "cBand", x1: 0, x2: 1 }, svgel("stop", { offset: "0", "stop-color": "#7fe3b8", "stop-opacity": 0 }), svgel("stop", { offset: ".5", "stop-color": "#7fe3b8", "stop-opacity": .3 }), svgel("stop", { offset: "1", "stop-color": "#7fe3b8", "stop-opacity": .05 }))),
+    svgel("path", { class: "c-band", d: "M0 238 C120 190 190 280 320 232 S500 150 600 196 V250 C500 206 440 284 320 284 S120 246 0 284Z" }),
+    svgel("path", { class: "c-wave", d: "M0 238 C120 190 190 280 320 232 S500 150 600 196" }),
+    svgel("path", { class: "c-wave", d: "M0 284 C120 246 190 284 320 284 S500 206 600 250" }),
+    coin(150, 196, 30, "cY", "R$"), coin(238, 122, 46, "cG", "$"), coin(330, 214, 36, "cS", "€"), coin(424, 150, 52, "cO", "₿"), coin(530, 92, 42, "cB", "Ξ"));
 }
 
-async function pageConnectors() {
-  const [meta, conns] = await Promise.all([get("/public/connectors"), get("/account/connectors")]);
-  const name = input({ placeholder: "Nome. Ex.: Meu servidor de ferramentas", maxlength: 80 });
-  const url = input({ placeholder: "https://servidor-mcp.exemplo.com/mcp", maxlength: 400 });
-  const token = input({ placeholder: "Token (opcional)", maxlength: 4000, autocomplete: "off" });
-  const go = h("button", { class: "bx-btn", type: "submit" }, "Conectar");
-  let curSlug = "remote";
-  const tokenBadge = { none: null, optional: ["token opcional", "wait"], required: ["precisa de token", "warn"] };
-  const marketCard = (it) => h("div", { class: "st-card bx-stack-v mkt-card" },
-    h("div", { class: "bx-hstack bx-wrap" }, h("h4", { class: "bx-h4" }, it.name), tag(it.category, "deep"),
-      tokenBadge[it.needs_token] ? tag(...tokenBadge[it.needs_token]) : null),
-    h("p", { class: "bx-small bx-muted" }, it.description),
-    h("div", { class: "bx-hstack bx-wrap" },
-      it.directory
-        ? h("a", { class: "bx-btn bx-btn--sm", href: it.docs, target: "_blank", rel: "noopener" }, "Abrir diretório ↗")
-        : (it.slug !== "remote" ? btn("Adicionar", () => {
-            curSlug = it.slug; name.value = it.name; url.value = it.url || ""; token.value = "";
-            if (it.needs_token === "required") { token.focus(); toast("Cole o token do provedor e clique Conectar."); }
-            else { (url.value ? token : url).focus(); }
-            name.scrollIntoView({ behavior: "smooth", block: "center" });
-          }, "bx-btn--sm") : h("span", { class: "bx-small bx-muted" }, "Cole a URL abaixo")),
-      (it.docs && !it.directory) ? h("a", { class: "bx-link bx-small", href: it.docs, target: "_blank", rel: "noopener" }, "Documentação") : null));
-  const marketBox = h("div", { class: "bx-stack-v" },
-    h("h3", { class: "bx-h3" }, "Marketplace de conectores"),
-    h("p", { class: "bx-small bx-muted" }, meta.note),
-    h("div", { class: "mkt-grid" }, meta.catalog.map(marketCard)));
-  const listBox = h("div", { class: "bx-stack-v" });
-  const toolTag = (t) => h("span", { class: "bx-tag", title: t.description || "" }, t.name);
-  const card = (co) => {
-    const box = h("div", { class: "st-card bx-stack-v" });
-    const redraw = async () => drawList(await get("/account/connectors"));
-    box.append(
-      h("div", { class: "bx-hstack" }, tag(co.name, co.enabled ? "ok" : "deep"),
-        co.has_token ? h("span", { class: "bx-small bx-muted" }, "com token") : null,
-        h("span", { class: "bx-small bx-muted" }, `${co.tool_count} ferramenta(s)`)),
-      h("div", { class: "st-secret" }, co.url),
-      co.tools.length ? h("div", { class: "bx-hstack bx-wrap" }, co.tools.map(toolTag)) : h("p", { class: "bx-small bx-muted" }, "Sem ferramentas listadas — tente atualizar."),
-      h("div", { class: "bx-hstack" },
-        btn("Atualizar ferramentas", async () => { await api(`/account/connectors/${co.id}/refresh`, { method: "POST" }); toast("Ferramentas atualizadas."); redraw(); }, "bx-btn--sm bx-btn--plain"),
-        btn(co.enabled ? "Desligar" : "Ligar", async () => { await api(`/account/connectors/${co.id}/enabled`, { method: "POST", body: { enabled: !co.enabled } }); redraw(); }, "bx-btn--sm bx-btn--ghost"),
-        btn("Remover", async () => { await api(`/account/connectors/${co.id}`, { method: "DELETE" }); toast("Removido."); redraw(); }, "bx-btn--sm bx-btn--danger")));
-    return box;
+async function connectMetaMask() {
+  if (!window.ethereum) throw new Error("Não achei a MetaMask neste navegador. Instale a extensão ou abra este site pelo app da MetaMask.");
+  let accs;
+  try { accs = await window.ethereum.request({ method: "eth_requestAccounts" }); } catch (e) { throw new Error("Conexão cancelada na MetaMask."); }
+  if (!accs || !accs[0]) throw new Error("Nenhuma conta selecionada na MetaMask.");
+  return accs[0];
+}
+async function metamaskSend(to, amount) {
+  const from = await connectMetaMask();
+  try {
+    await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x1" }] });
+    return await window.ethereum.request({ method: "eth_sendTransaction", params: [{ from, to, value: ethToWeiHex(amount) }] });
+  } catch (e) { throw new Error("O envio não foi assinado. Nada saiu da carteira."); }
+}
+
+function pageWallet() {
+  const root = h("div", {});
+  let hidden = localStorage.getItem("bx_hide_balance") === "1";
+  let data = null, reqs = [];
+  const mask = (s) => (hidden ? "••••" : s);
+  const load = async () => {
+    [data, reqs] = await Promise.all([get("/account/bank"), get("/account/wallet/requests")]);
+    draw();
   };
-  const drawList = (rows) => listBox.replaceChildren(rows.length
-    ? h("div", { class: "bx-stack-v" }, rows.map(card))
-    : h("p", { class: "bx-small bx-muted" }, "Nenhum conector ainda. Ligue um servidor MCP acima."));
-  drawList(conns);
-  const form = h("form", { class: "st-form" }, field("Nome", name), field("URL do servidor MCP", url), field("Token", token), h("div", {}, go));
-  form.addEventListener("submit", busy(go, async () => {
-    if (!name.value.trim() || !url.value.trim()) { toast("Dê um nome e a URL do servidor MCP.", true); return; }
-    const { data } = await api("/account/connectors", { method: "POST",
-      body: { name: name.value.trim(), url: url.value.trim(), token: token.value.trim() || null, slug: curSlug } });
-    name.value = ""; url.value = ""; token.value = ""; curSlug = "remote";
-    toast(`Conectado: ${data.tools.length} ferramenta(s).`);
-    drawList(await get("/account/connectors"));
-  }));
+  const act = (label, ic, fn, kind = "") => { const b = btn("", fn, kind); b.classList.remove("bx-btn--sm"); b.append(icon(ic), label); return b; };
+
+  // ---- janelas
+  const addWallet = () => {
+    const out = h("div", { class: "bx-stack-v" });
+    const coin = select([["BTC", "Bitcoin"], ["ETH", "Ethereum"], ["XMR", "Monero"]]);
+    const addr = input({ maxlength: 120, autocomplete: "off", required: true });
+    const label = input({ maxlength: 80, placeholder: "Ex.: Reserva" });
+    const go = h("button", { class: "bx-btn", type: "submit" }, "Adicionar endereço");
+    const form = h("form", { class: "st-form" }, h("div", { class: "row2" }, field("Moeda", coin), field("Nome (opcional)", label)), field("Endereço público", addr), go);
+    const close = dialog("Adicionar carteira", h("div", { class: "bx-stack-v" },
+      h("div", { class: "row2" },
+        act("MetaMask", "link", async () => {
+          await api("/account/wallets/metamask", { method: "POST", body: { address: await connectMetaMask(), label: "MetaMask" } });
+          close(); toast("MetaMask conectada."); load();
+        }),
+        act("Gerar nova", "sparkle", async () => {
+          const { data: w } = await api("/account/wallets/generate", { method: "POST", body: {} });
+          load();
+          close.hold = "Fechar sem guardar a chave privada? Ela não aparece de novo.";
+          form.hidden = true;
+          out.replaceChildren(h("div", { class: "note note--warn" }, w.warning),
+            h("span", { class: "bx-small" }, "Endereço"), h("div", { class: "bk-addr" }, w.address),
+            h("span", { class: "bx-small" }, "Chave privada"), h("div", { class: "bk-addr" }, w.private_key),
+            h("div", { class: "bx-hstack" }, copyBtn(w.private_key, "Copiar chave"), btn("Já guardei", () => close())));
+        }, "bx-btn--ghost"))), out,
+      h("p", { class: "bx-small bx-muted bx-mt-5" }, "Ou acompanhe uma carteira que você já tem, só com o endereço público:"), form);
+    form.addEventListener("submit", busy(go, async () => {
+      await api("/account/wallets", { method: "POST", body: { coin: coin.value, address: addr.value.trim(), label: label.value.trim() || null } });
+      close(); toast("Carteira adicionada."); load();
+    }));
+  };
+  const openWallet = (w) => {
+    const close = dialog(`Depositar ${w.coin_name}`, h("div", { class: "bx-stack-v" },
+      h("img", { class: "bk-qr", src: `/account/wallet/${w.id}/qr.svg`, alt: `QR do endereço ${w.coin_name}`, width: 220, height: 220 }),
+      h("div", { class: "bk-addr" }, w.address),
+      h("p", { class: "bx-small bx-muted" }, w.coin === "ETH" ? "Envie só pela rede Ethereum: ETH, USDC ou USDT." : `Envie só ${w.coin_name} para este endereço.`),
+      h("div", { class: "bx-hstack" }, copyBtn(w.address, "Copiar endereço"),
+        btn("Remover da conta", async () => {
+          if (!confirm("Remover esta carteira da lista? O dinheiro continua nela; só deixamos de mostrar.")) return;
+          await api(`/account/wallets/${w.id}`, { method: "DELETE" }); close(); toast("Carteira removida."); load();
+        }, "bx-btn--danger"))));
+  };
+  const deposit = () => {
+    if (!data.wallets.length) { addWallet(); return; }
+    if (data.wallets.length === 1) { openWallet(data.wallets[0]); return; }
+    const close = dialog("Depositar em qual carteira?", h("div", { class: "bk-list" }, data.wallets.map((w) => walletRow(w, () => { close(); openWallet(w); }))));
+  };
+  const send = () => {
+    const to = input({ required: true, maxlength: 42, pattern: "0x[0-9a-fA-F]{40}", placeholder: "0x…", autocomplete: "off" });
+    const amount = input({ required: true, type: "number", min: 0, step: "any", inputmode: "decimal" });
+    const go = h("button", { class: "bx-btn", type: "submit" }, "Assinar na MetaMask");
+    const form = h("form", { class: "st-form" }, field("Para (endereço Ethereum)", to), field("Valor em ETH", amount),
+      h("p", { class: "bx-small bx-muted" }, "Quem envia é a sua MetaMask: a Binary não guarda a chave e não move dinheiro. Para Bitcoin e Monero, envie pelo app da sua carteira."), go);
+    const close = dialog("Enviar", form);
+    form.addEventListener("submit", busy(go, async () => {
+      if (!(Number(amount.value) > 0)) throw new Error("Informe um valor maior que zero.");
+      await metamaskSend(to.value.trim(), amount.value);
+      close(); toast("Enviado. O saldo atualiza quando a rede confirmar.");
+    }));
+  };
+  const issuerForm = (done) => {
+    const key = input({ type: "password", autocomplete: "off", required: true, placeholder: "rk_live_…" });
+    const cur = select([["usd", "Dólar"], ["eur", "Euro"], ["gbp", "Libra"]]);
+    const go = h("button", { class: "bx-btn", type: "submit" }, "Ligar emissor");
+    const form = h("form", { class: "st-form" },
+      h("div", { class: "note" }, "Cartão de verdade precisa de um emissor. Ligue a sua conta do Stripe com o Issuing ativo e um titular cadastrado: os cartões saem no seu nome e o dinheiro fica na sua conta do Stripe."),
+      field("Chave restrita do Stripe (permissão de Issuing e leitura de saldo)", key), field("Moeda", cur),
+      h("p", { class: "bx-small bx-muted" }, "A chave fica guardada no servidor e nunca volta para a tela."), go);
+    form.addEventListener("submit", busy(go, async () => {
+      await api("/account/card-issuer", { method: "PUT", body: { secret_key: key.value.trim(), currency: cur.value } });
+      toast("Emissor ligado."); await load(); done();
+    }));
+    return form;
+  };
+  const newCard = (start) => {
+    const slot = h("div", { class: "bx-mt-5" });
+    const color = () => select(CARD_COLORS);
+    const issueForm = () => {
+      if (!data.issuer.configured) return issuerForm(() => slot.replaceChildren(issueForm()));
+      const name = input({ required: true, maxlength: 40, placeholder: "Ex.: Compras do agente" });
+      const lim = input({ required: true, type: "number", min: 1, step: "any", value: 50 });
+      const col = color(), request_id = crypto.randomUUID();
+      const go = h("button", { class: "bx-btn", type: "submit" }, "Gerar cartão");
+      const form = h("form", { class: "st-form" }, field("Nome do cartão", name),
+        h("div", { class: "row2" }, field(`Limite por mês (${CUR[data.issuer.currency]})`, lim), field("Cor", col)),
+        h("p", { class: "bx-small bx-muted" }, `Cartão virtual em nome de ${data.issuer.holder || "titular do Stripe"}. O número completo e o CVV aparecem só no painel do Stripe.${data.issuer.test ? " Emissor em modo de teste: este cartão não compra de verdade." : ""}`), go);
+      form.addEventListener("submit", busy(go, async () => {
+        await api("/account/cards/issue", { method: "POST", body: { nickname: name.value.trim(), monthly_limit: Number(lim.value), color: col.value, request_id } });
+        close(); toast("Cartão gerado."); load();
+      }));
+      return form;
+    };
+    const saveForm = () => {
+      const name = input({ required: true, maxlength: 40, placeholder: "Ex.: Nubank" });
+      const brand = select([["visa", "Visa"], ["mastercard", "Mastercard"], ["elo", "Elo"], ["amex", "Amex"], ["hipercard", "Hipercard"], ["outro", "Outra"]]);
+      const last4 = input({ required: true, maxlength: 4, pattern: "[0-9]{4}", inputmode: "numeric", placeholder: "1234", autocomplete: "off" });
+      const exp = input({ required: true, maxlength: 5, pattern: "(0[1-9]|1[0-2])/[0-9]{2}", placeholder: "MM/AA", autocomplete: "off" });
+      const bal = input({ type: "number", min: 0, step: "any", inputmode: "decimal" });
+      const col = color();
+      const go = h("button", { class: "bx-btn", type: "submit" }, "Salvar cartão");
+      const form = h("form", { class: "st-form" }, field("Nome do cartão", name),
+        h("div", { class: "row2" }, field("Bandeira", brand), field("Últimos 4 dígitos", last4)),
+        h("div", { class: "row2" }, field("Validade", exp), field("Cor", col)), field("Saldo em US$ (opcional, você atualiza)", bal),
+        h("p", { class: "bx-small bx-muted" }, "Não pedimos nem guardamos o número completo e o CVV."), go);
+      form.addEventListener("submit", busy(go, async () => {
+        await api("/account/cards", { method: "POST", body: { nickname: name.value.trim(), brand: brand.value, last4: last4.value, exp: exp.value, color: col.value, balance_usd: bal.value === "" ? null : Number(bal.value) } });
+        close(); toast("Cartão salvo."); load();
+      }));
+      return form;
+    };
+    const pick = (v) => slot.replaceChildren(v === "issue" ? issueForm() : saveForm());
+    const close = dialog("Novo cartão", segmented([["issue", "Gerar virtual"], ["save", "Salvar o meu"]], start || "issue", pick), slot);
+    pick(start || "issue");
+  };
+
+  // ---- blocos
+  const mini = (label, fn) => { const b = h("button", { type: "button", class: "bk-mini" }, label); b.addEventListener("click", busy(b, fn)); return b; };
+  const cardBox = (c) => {
+    const issued = c.kind === "issued", off = c.status !== "active";
+    const info = issued ? h("div", {}, `Limite ${mask(money(c.monthly_limit, c.currency))} por mês`)
+      : h("div", {}, c.balance_usd === null ? h("span", { class: "bx-muted" }, "Saldo não informado") : [mask(usd(c.balance_usd)), h("span", { class: "bx-muted" }, " informado por você")]);
+    return h("div", { class: "bk-cardbox" },
+      h("div", { class: `bk-card bk-card--${c.color}${off ? " is-off" : ""}` },
+        h("img", { class: "bk-card__heart", src: "/static/media/heart.png", alt: "", width: 132, height: 167 }),
+        h("div", { class: "bk-card__row" }, h("b", {}, c.nickname), h("span", {}, off ? "Bloqueado" : issued ? "Virtual" : "Salvo")),
+        h("div", { class: "bk-chip" }),
+        h("div", {}, h("div", { class: "bk-num" }, `•••• •••• •••• ${c.last4}`),
+          h("div", { class: "bk-card__row bx-mt-4" }, h("span", {}, `${c.holder ? `${c.holder} · ` : ""}${c.exp}`), h("span", { class: "bk-brand" }, BRAND_PT[c.brand] ?? c.brand)))),
+      h("div", { class: "bk-card__meta" }, info, h("div", {},
+        issued ? mini(off ? "Desbloquear" : "Bloquear", async () => { await api(`/account/cards/${c.id}/freeze`, { method: "POST", body: { frozen: !off } }); toast(off ? "Cartão desbloqueado." : "Cartão bloqueado."); load(); })
+          : mini("Atualizar saldo", async () => {
+            const bal = input({ type: "number", min: 0, step: "any", required: true, value: c.balance_usd ?? "" });
+            const go = h("button", { class: "bx-btn", type: "submit" }, "Salvar saldo");
+            const form = h("form", { class: "st-form" }, field(`Saldo de ${c.nickname} em US$`, bal), go);
+            const close = dialog("Atualizar saldo", form);
+            form.addEventListener("submit", busy(go, async () => { await api(`/account/cards/${c.id}`, { method: "PATCH", body: { balance_usd: Number(bal.value) } }); close(); load(); }));
+          }),
+        mini(issued ? "Cancelar" : "Remover", async () => {
+          if (!confirm(issued ? "Cancelar este cartão no Stripe? Não dá para desfazer." : "Remover este cartão da conta?")) return;
+          await api(`/account/cards/${c.id}`, { method: "DELETE" }); toast(issued ? "Cartão cancelado." : "Cartão removido."); load();
+        }))));
+  };
+  const walletRow = (w, onclick) => {
+    const main = w.assets.filter((a) => a.amount || a.asset === w.coin);
+    const val = w.status === "ok" ? [h("div", {}, w.usd === null ? "Sem cotação" : mask(usd(w.usd))), h("small", {}, hidden ? "••••" : main.map((a) => h("span", { class: "bk-asset" }, `${qty(a.amount)} ${a.asset}`)))]
+      : w.status === "private" ? [h("div", {}, "Privado"), h("small", {}, "Monero não expõe saldo")] : [h("div", {}, "Indisponível"), h("small", {}, "a rede não respondeu")];
+    return h("button", { type: "button", class: "bk-item", onclick }, coinMark(w.coin),
+      h("div", {}, h("div", {}, w.label || w.coin_name), h("small", {}, shortAddr(w.address))), h("div", { class: "bk-item__val" }, val));
+  };
+  const REQ_ST = { pending: ["Esperando você", "wait"], approved: ["Aprovado", "ok"], rejected: ["Recusado", "bad"] };
+  const REQ_UI = { send: "up", card: "card", hire: "sparkle", scale: "bars" };
+  const reqTitle = (r) => {
+    const ex = r.extra || {};
+    if (r.type === "card") return [`Compra em ${r.merchant}`, money(r.amount, (r.currency || "usd").toLowerCase())];
+    if (r.type === "hire") return [`Contratar: ${ex.tarefa || r.merchant || ""}`, ex.orcamento || ""];
+    if (r.type === "scale") return [`Escalar hospedagem${ex.regiao ? ` em ${ex.regiao}` : ""}`, `${ex.instancias || r.amount} instâncias`];
+    return [`Envio para ${shortAddr(r.to_addr)}`, `${qty(r.amount)} ${r.coin}`];
+  };
+  const reqRow = (r) => {
+    const [title, val] = reqTitle(r), ex = r.extra || {};
+    const decide = (label, what, kind) => btn(label, async () => { await api(`/account/wallet/requests/${r.id}/${what}`, { method: "POST", body: {} }); toast(what === "approve" ? "Aprovado." : "Recusado."); load(); }, kind);
+    const eth = r.type === "send" && r.coin === "ETH";
+    return h("div", { class: "bk-item" }, iconMark(REQ_UI[r.type] || "coin"),
+      h("div", {}, h("div", {}, title), h("small", {}, `${r.source === "agent" ? "Pelo agente" : "Pela API"} · ${when(r.created)}`)),
+      h("div", { class: "bk-item__val" }, h("div", {}, mask(val)), tag(...(REQ_ST[r.status] || [r.status]))),
+      r.note || r.tx_hash ? h("p", { class: "bk-item__note" }, [r.note, r.tx_hash ? `Transação ${shortAddr(r.tx_hash)}` : ""].filter(Boolean).join(" · ")) : null,
+      r.status === "pending" ? h("div", { class: "bk-item__acts" },
+        eth ? btn("Assinar na MetaMask", async () => {
+          const tx = await metamaskSend(r.to_addr, r.amount);
+          await api(`/account/wallet/requests/${r.id}/approve`, { method: "POST", body: { tx_hash: tx } }); toast("Enviado."); load();
+        }) : decide("Aprovar", "approve"),
+        decide("Recusar", "reject", "bx-btn--danger"),
+        ex.marketplace_url ? h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: ex.marketplace_url, target: "_blank", rel: "noopener" }, "Ver candidatos") : null,
+        btn("Mandar link", async () => {
+          const { data: d } = await api(`/account/wallet/requests/${r.id}/send-link`, { method: "POST", body: {} });
+          toast(d.sent ? `Link enviado por ${d.channel}.` : `Não enviou: ${d.reason || "configure os avisos abaixo"}`, !d.sent);
+        }, "bx-btn--ghost")) : null);
+  };
+  const limitBox = () => {
+    const lim = data.limit;
+    const on = h("input", { type: "checkbox", id: `f${++uid}` }); on.checked = lim.enabled;
+    const cap = input({ type: "number", min: 0, step: "any", value: lim.usd_cap || "" });
+    const period = select([["month", "Por mês"], ["total", "No total"]], { value: lim.period });
+    const bar = h("i", {}); requestAnimationFrame(() => { bar.style.width = `${lim.enabled && lim.usd_cap ? Math.min(100, (lim.spent_usd / lim.usd_cap) * 100) : 0}%`; });
+    return h("div", { class: "st-card bx-stack-v" }, h("h2", { class: "bx-h3" }, "Limite do agente"),
+      lim.enabled ? [h("div", { class: "bk-bar" }, bar), h("div", { class: "bx-small bx-muted" }, `${usd(lim.spent_usd)} de ${usd(lim.usd_cap)} ${lim.period === "month" ? "neste mês" : "no total"}. Restam ${usd(lim.remaining_usd)}.`)]
+        : h("p", { class: "bx-small bx-muted" }, "Sem teto: o agente pode propor compras de qualquer valor. Mesmo assim, nada sai sem a sua aprovação."),
+      h("label", { class: "bx-check", for: on.id }, on, h("span", {}, "Recusar compras acima do teto")),
+      h("div", { class: "row2" }, field("Teto em US$", cap), field("Período", period)),
+      h("div", {}, btn("Salvar limite", async () => {
+        if (on.checked && !(Number(cap.value) > 0)) throw new Error("Informe um teto maior que zero.");
+        await api("/account/wallet/limit", { method: "PUT", body: { enabled: on.checked, usd_cap: Number(cap.value) || 0, period: period.value } });
+        toast("Limite salvo."); load();
+      })));
+  };
+  const issuerBox = () => {
+    const i = data.issuer;
+    if (!i.configured) return h("div", { class: "st-card bx-stack-v" }, h("h2", { class: "bx-h3" }, "Emissor de cartões"),
+      h("p", { class: "bx-small bx-muted" }, "Para gerar cartões virtuais de verdade, ligue a sua conta do Stripe Issuing. Salvar cartões que você já tem não precisa disso."),
+      h("div", {}, btn("Ligar emissor", () => { const close = dialog("Emissor de cartões", issuerForm(() => close())); }, "bx-btn--ghost")));
+    const b = i.balance || {};
+    return h("div", { class: "st-card bx-stack-v" }, h("div", { class: "bx-hstack" }, h("h2", { class: "bx-h3" }, "Emissor de cartões"), tag(i.test ? "Modo de teste" : "Ligado", i.test ? "wait" : "ok")),
+      h("p", {}, b.status === "ok" ? `${mask(money(b.amount, b.currency))} disponíveis para os cartões gerados` : `Saldo indisponível: ${b.message || "o Stripe não respondeu"}`),
+      h("p", { class: "bx-small bx-muted" }, `Stripe Issuing, titular ${i.holder || "sem nome"}.${i.test ? " Saldo de teste não entra no total." : ""}`),
+      h("div", {}, btn("Desligar", async () => { await api("/account/card-issuer", { method: "DELETE" }); toast("Emissor desligado."); load(); }, "bx-btn--danger")));
+  };
+
+  const hero = (body, acts) => h("section", { class: "bk-hero" }, coinsArt(), h("div", { class: "bk-top" }, h("h1", {}, "Saldo do agente"),
+    data ? h("button", { type: "button", class: "bk-eye", onclick: () => { hidden = !hidden; localStorage.setItem("bx_hide_balance", hidden ? "1" : "0"); draw(); } }, hidden ? "Mostrar valores" : "Esconder valores") : null), body, acts);
+  const notify = notifyBox();
+  function draw() {
+    const pend = reqs.filter((r) => r.status === "pending"), rest = reqs.filter((r) => r.status !== "pending");
+    root.replaceChildren(
+      hero([h("div", { class: "bk-total" }, mask(usd(data.total_usd))),
+        h("div", { class: "bk-split" }, h("span", {}, "Carteiras ", h("b", {}, mask(usd(data.crypto_usd)))), h("span", {}, "Cartões ", h("b", {}, mask(usd(data.cards_usd)))),
+          data.partial.length ? h("span", {}, `Total parcial, sem ${data.partial.join(", ")}`) : null)],
+        h("div", { class: "bk-acts" }, act("Depositar", "down", deposit), act("Enviar", "up", send, "bx-btn--ghost"), act("Novo cartão", "card", () => newCard("issue"), "bx-btn--ghost"), act("Nova carteira", "wallet", addWallet, "bx-btn--ghost"))),
+      h("section", { class: "bk-sec" }, h("div", { class: "bk-sec__head" }, h("h2", { class: "bx-h3" }, "Cartões")),
+        h("div", { class: "bk-cards" }, data.cards.map(cardBox), h("button", { type: "button", class: "bk-new", onclick: () => newCard(data.issuer.configured ? "issue" : "save") },
+          svgel("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, svgel("path", { d: "M12 5v14M5 12h14" })), "Gerar ou salvar um cartão"))),
+      h("div", { class: "bk-two bk-sec" },
+        h("section", {}, h("div", { class: "bk-sec__head" }, h("h2", { class: "bx-h3" }, "Carteiras"), data.wallets.length ? btn("Adicionar", addWallet, "bx-btn--ghost") : null),
+          h("div", { class: "bk-list" }, data.wallets.length ? data.wallets.map((w) => walletRow(w, () => openWallet(w)))
+            : h("div", { class: "bk-empty" }, "Conecte a MetaMask, gere uma carteira ou acompanhe um endereço para ver o saldo aqui.", btn("Adicionar carteira", addWallet)))),
+        h("section", {}, h("div", { class: "bk-sec__head" }, h("h2", { class: "bx-h3" }, "Extrato do agente"), pend.length ? tag(`${pend.length} esperando você`, "wait") : null),
+          h("div", { class: "bk-list" }, reqs.length ? [...pend, ...rest].slice(0, 30).map(reqRow)
+            : h("div", { class: "bk-empty" }, "Quando o agente propuser um envio ou uma compra, o pedido aparece aqui para você aprovar.")))),
+      h("div", { class: "bk-two bk-sec" }, limitBox(), issuerBox()),
+      h("div", { class: "bk-sec" }, notify),
+      h("p", { class: "bx-small bx-muted bk-sec" }, "O saldo das carteiras é lido na blockchain por consultas a serviços públicos (mempool.space e nós do Ethereum), que recebem só o endereço público. A Binary não guarda chave privada nem dinheiro. Aprovar registra o seu aval: envio em ETH você assina na MetaMask, e compra você conclui com o cartão."));
+  }
+  root.append(hero(h("div", { class: "bk-total bk-total--load skel", role: "status", "aria-label": "Carregando saldo" })));
+  load().catch((e) => { if (e.status === 401) { handle401(e); return; }
+    root.replaceChildren(h("div", { class: "st-card bx-stack-v bk-sec" }, h("h1", { class: "bx-h3" }, "Não consegui abrir a carteira"), h("p", { class: "bx-muted" }, e.message), h("div", {}, btn("Tentar de novo", load)))); });
+  return wrap(root);
+}
+
+// Avisos do dono (link de aprovação por WhatsApp ou e-mail): fica recolhido e só carrega ao abrir.
+function notifyBox() {
+  const slot = h("div", {});
+  const box = h("details", { class: "bk-more" }, h("summary", {}, "Receber pedidos do agente no WhatsApp ou e-mail"), slot);
+  const fill = async () => {
+    const noti = await get("/account/notify");
+    const f = (label, name, attrs = {}) => { const el = input({ maxlength: 200, autocomplete: "off", value: noti[name] || "", ...attrs }); el.dataset.k = name; return field(label, el); };
+    const wa = h("div", { class: "st-form" }, f("Seu número, com país e DDD", "wa_to", { maxlength: 30 }), h("div", { class: "row2" }, f("ID do número (phone_number_id)", "wa_phone"), f("Token de acesso", "wa_token", { type: "password", maxlength: 400 })));
+    const em = h("div", { class: "st-form" }, h("div", { class: "row2" }, f("Seu e-mail", "em_to"), f("Remetente", "em_from")), h("div", { class: "row2" }, f("Servidor SMTP", "em_host"), f("Porta", "em_port", { maxlength: 6 })), h("div", { class: "row2" }, f("Usuário", "em_user"), f("Senha", "em_pass", { type: "password" })));
+    let ch = noti.channel || "off";
+    const sync = () => { wa.hidden = ch !== "whatsapp"; em.hidden = ch !== "email"; };
+    sync();
+    slot.replaceChildren(h("div", { class: "bx-stack-v" },
+      h("div", {}, segmented([["off", "Desligado"], ["whatsapp", "WhatsApp"], ["email", "E-mail"]], ch, (v) => { ch = v; sync(); })), wa, em,
+      h("div", { class: "bx-hstack" }, btn("Salvar avisos", async () => {
+        const body = { channel: ch, base_url: location.origin };
+        for (const el of (ch === "whatsapp" ? wa : ch === "email" ? em : slot).querySelectorAll("[data-k]")) if (ch !== "off") body[el.dataset.k] = el.type === "password" ? el.value : el.value.trim();
+        await api("/account/notify", { method: "PUT", body }); toast("Avisos salvos.");
+      }), btn("Enviar teste", async () => { const { data } = await api("/account/notify/test", { method: "POST", body: {} }); toast(`Teste enviado por ${data.channel}.`); }, "bx-btn--ghost"))));
+  };
+  box.addEventListener("toggle", busy(null, async () => { if (box.open && !slot.children.length) await fill(); }));
+  return box;
+}
+
+// ------------------------------------------------------------------ conectores
+const LOGO_ALIAS = { atlassian: "jira", "microsoft-learn": "", "cloudflare-docs": "cloudflare", huggingface: "hugging_face" };
+function appLogo(slug, name) {
+  const letter = h("span", { class: "cx-logo cx-logo--txt", "aria-hidden": "true" }, (name || "?").trim()[0].toUpperCase());
+  if (!slug) return letter;
+  const img = h("img", { src: `/public/composio/logo/${encodeURIComponent(slug)}`, alt: "", loading: "lazy", width: 28, height: 28 });
+  const box = h("span", { class: "cx-logo", "aria-hidden": "true" }, img);
+  img.addEventListener("error", () => box.replaceWith(letter));
+  return box;
+}
+// Abre a autorização numa janela e volta para o app. A janela nasce no clique (senão o navegador bloqueia).
+async function authorizeInPopup(getUrl) {
+  const pop = window.open("", "bx-connect", "popup,width=540,height=740");
+  let url;
+  try { url = await getUrl(); } catch (e) { pop?.close(); throw e; }
+  if (!url) { pop?.close(); return; }
+  if (!pop) { location.href = url; return; }
+  pop.location.href = url;
+  toast("Autorize na janela que abriu. Depois ela fecha sozinha.");
+}
+let connectCh = null;
+
+async function pageConnectors() {
+  const [meta, first] = await Promise.all([get("/public/connectors"), get("/public/composio/toolkits")]);
+  const mineBox = h("div", {}), listBox = h("div", {});
+  let conns = [], apps = [], tab = first.configured ? "apps" : "mcp", seq = 0;
+  const loadMine = async () => {
+    const [a, b] = await Promise.all([get("/account/connectors"), get("/account/composio").catch((e) => { toast(e.message, true); return { connected: [] }; })]);
+    conns = a; apps = b.connected; drawMine();
+  };
+  const refresh = async () => { await loadMine(); await drawList(); };
+  connectCh?.close();
+  connectCh = new BroadcastChannel("bx-connect");
+  connectCh.onmessage = (ev) => { toast(ev.data.msg, !ev.data.ok); if (ev.data.ok) refresh(); };
+
+  const tile = (logo, name, desc, foot, on) => h("article", { class: `cx-app${on ? " is-on" : ""}` }, logo, h("h4", { title: name }, name), h("p", {}, desc), h("div", { class: "cx-app__foot" }, foot));
+  const toolsDialog = (co) => dialog(`Ferramentas de ${co.name}`, h("div", { class: "bk-list" }, co.tools.length ? co.tools.map((t) => h("div", { class: "bk-item" }, iconMark("bolt"), h("div", {}, h("div", {}, t.name), h("small", { title: t.description || "" }, t.description || "")), h("span", {}))) : h("div", { class: "bk-empty" }, "O servidor não listou ferramentas.")),
+    h("div", { class: "bx-hstack bx-mt-5" }, btn("Atualizar lista", async () => { await api(`/account/connectors/${co.id}/refresh`, { method: "POST" }); toast("Lista atualizada."); loadMine(); }, "bx-btn--ghost")));
+  const drawMine = () => mineBox.replaceChildren(...(conns.length + apps.length ? [
+    h("h2", { class: "bx-h3" }, "Ligados ao seu agente"),
+    h("div", { class: "cx-grid bx-mt-4" },
+      apps.map((a) => tile(appLogo(a.slug, a.name), a.name, a.status === "active" ? "Conta conectada" : "Autorização pendente ou vencida", [btn("Desconectar", async () => {
+        if (!confirm(`Desconectar ${a.name}?`)) return;
+        await api(`/account/composio/${a.slug}`, { method: "DELETE" }); toast("Desconectado."); refresh();
+      }, "bx-btn--danger")], a.status === "active")),
+      conns.map((co) => tile(appLogo(slugLogo(co.slug), co.name), co.name, `${co.tool_count} ferramenta(s)${co.enabled ? "" : ", desligado"}`, [
+        btn("Ferramentas", () => { toolsDialog(co); }, "bx-btn--ghost"),
+        btn(co.enabled ? "Desligar" : "Ligar", async () => { await api(`/account/connectors/${co.id}/enabled`, { method: "POST", body: { enabled: !co.enabled } }); loadMine(); }, "bx-btn--ghost"),
+        btn("Remover", async () => { if (!confirm(`Remover ${co.name}?`)) return; await api(`/account/connectors/${co.id}`, { method: "DELETE" }); toast("Removido."); refresh(); }, "bx-btn--danger")], co.enabled)))] : []));
+  const slugLogo = (s) => (["remote", "registry"].includes(s) ? "" : s in LOGO_ALIAS ? LOGO_ALIAS[s] : s);
+
+  const connectMcp = async (it) => {
+    let done = null;
+    await authorizeInPopup(async () => {
+      const { data } = await api("/account/connectors", { method: "POST", body: { name: it.name, url: it.url, slug: it.slug || "registry", token: it.token || null } });
+      if (data.authorize_url) return data.authorize_url;
+      done = data; return null;
+    });
+    if (done) { toast(`${done.name}: ${done.tools.length} ferramenta(s) para o agente.`); refresh(); }
+    return done;
+  };
+  const byUrl = (preset = {}, why) => {
+    const name = input({ required: true, maxlength: 80, value: preset.name || "" });
+    const url = input({ required: true, type: "url", maxlength: 400, placeholder: "https://…/mcp", value: preset.url || "" });
+    const token = input({ type: "password", maxlength: 4000, autocomplete: "off", placeholder: "Só se o servidor pedir" });
+    const go = h("button", { class: "bx-btn", type: "submit" }, "Conectar");
+    const form = h("form", { class: "st-form" }, why ? h("div", { class: "note note--warn" }, why) : null, field("Nome", name), field("Endereço do servidor MCP", url), field("Token", token), go);
+    const close = dialog(preset.name ? `Conectar ${preset.name}` : "Conectar por endereço", form);
+    form.addEventListener("submit", busy(go, async () => { await connectMcp({ slug: preset.slug || "remote", name: name.value.trim(), url: url.value.trim(), token: token.value.trim() }); close(); }));
+  };
+  const mcpTile = (it) => {
+    const on = conns.some((x) => x.url === it.url);
+    return tile(appLogo(it.slug ? slugLogo(it.slug) : "", it.name), it.name, it.description || it.host || "", [on ? tag("Ligado", "ok") : btn("Conectar", async () => {
+      if (it.auth === "token") { byUrl(it, "Este servidor pede uma chave própria."); return; }
+      try { await connectMcp(it); } catch (e) { if (e.code === "token_required") byUrl(it, e.message); else throw e; }
+    }, "bx-btn--ghost")], on);
+  };
+  const appTile = (t, configured) => {
+    const on = apps.some((a) => a.slug === t.slug && a.status === "active");
+    return tile(appLogo(t.slug, t.name), t.name, `${t.tools} ferramentas`, [on ? tag("Ligado", "ok") : btn("Conectar", async () => {
+      await authorizeInPopup(async () => (await api("/account/composio/connect", { method: "POST", body: { toolkit: t.slug } })).data.authorize_url);
+    }, "bx-btn--ghost", { disabled: !configured })], on);
+  };
+  const moreBtn = (grid, fn) => { const box = h("div", { class: "cx-more" }); box.append(btn("Mostrar mais", async () => { const next = await fn(grid); if (!next) box.remove(); }, "bx-btn--ghost")); return box; };
+
+  const q = input({ type: "search", class: "bx-input cx-search", maxlength: 80 });
+  const drawList = async () => {
+    const mySeq = ++seq, term = q.value.trim();
+    q.placeholder = tab === "apps" ? `Buscar em ${fmt(first.total)} apps` : "Buscar servidores MCP";
+    q.setAttribute("aria-label", q.placeholder);
+    if (tab === "apps") {
+      let d = term ? await get(`/public/composio/toolkits?q=${encodeURIComponent(term)}`) : first;
+      if (mySeq !== seq) return;
+      const grid = h("div", { class: "cx-grid" }, d.items.length ? d.items.map((t) => appTile(t, d.configured)) : h("p", { class: "cx-empty" }, `Nenhum app com “${term}”.`));
+      listBox.replaceChildren(h("div", { class: "bx-stack-v" },
+        d.configured ? null : h("div", { class: "note note--warn" }, "Esta é a lista do Composio. A conexão ainda precisa ser ativada pelo operador do site; enquanto isso, use a aba Servidores MCP."), grid,
+        d.next_offset ? moreBtn(grid, async (g) => {
+          d = await get(`/public/composio/toolkits?q=${encodeURIComponent(term)}&offset=${d.next_offset}`);
+          g.append(...d.items.map((t) => appTile(t, d.configured))); return d.next_offset;
+        }) : null));
+      return;
+    }
+    const low = term.toLowerCase();
+    const feat = meta.catalog.filter((c) => !low || `${c.name} ${c.description} ${c.category}`.toLowerCase().includes(low));
+    const urls = new Set(meta.catalog.map((c) => c.url));
+    const grid = h("div", { class: "cx-grid" }), more = h("div", {});
+    listBox.replaceChildren(h("div", { class: "bx-stack-v" },
+      feat.length ? [h("h3", { class: "bx-h4" }, "Mais usados"), h("div", { class: "cx-grid" }, feat.map(mcpTile))] : null,
+      h("h3", { class: "bx-h4 bx-mt-5" }, term ? `Outros servidores com “${term}”` : "Lista pública de servidores MCP"), grid, more));
+    grid.append(...Array.from({ length: 3 }, () => h("div", { class: "cx-app skel" }, h("span", { class: "cx-logo" }), h("h4", {}, " "), h("p", {}, " "))));
+    const page = async (cur) => get(`/public/mcp-servers?q=${encodeURIComponent(term)}${cur ? `&cursor=${encodeURIComponent(cur)}` : ""}`);
+    try {
+      let d = await page();
+      if (mySeq !== seq) return;
+      const add = () => d.items.filter((x) => !urls.has(x.url)).map(mcpTile);
+      const tiles = add();
+      grid.replaceChildren(...(tiles.length ? tiles : [h("p", { class: "cx-empty" }, "Nenhum servidor remoto encontrado.")]));
+      if (d.next_cursor) more.append(moreBtn(grid, async (g) => { d = await page(d.next_cursor); g.append(...add()); return d.next_cursor; }));
+    } catch (e) { if (mySeq === seq) grid.replaceChildren(h("p", { class: "cx-empty" }, e.message)); }
+  };
+  let t;
+  q.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => drawList().catch((e) => toast(e.message, true)), 300); });
+  await loadMine();
+  drawList().catch((e) => toast(e.message, true));
   return wrap(
-    pagehead("Ferramentas", "Conectores",
-      "Marketplace aberto de conectores (MCP) — o mesmo padrão dos conectores do Claude. Ligue um da lista ou aponte qualquer servidor MCP, e o seu agente contínuo passa a usar as ferramentas dele. Nada da conversa é salvo; o token fica guardado e nunca é devolvido.",
-      [h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/console/agente" }, "Ir para o agente")]),
-    h("div", { class: "st-card" }, marketBox),
-    h("h3", { class: "bx-h3 bx-mt-6" }, "Ligar um servidor MCP"),
-    h("div", { class: "st-split bx-mt-4" }, h("div", { class: "st-card st-form" }, form), listBox));
+    pagehead("Ferramentas", "Conectores", "Ligue os seus apps e o agente passa a usar as ferramentas deles. Você autoriza numa janela e volta para cá, sem copiar token.",
+      [btn("Conectar por endereço", () => byUrl(), "bx-btn--ghost"), h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/console/agente" }, "Ir para o agente")]),
+    mineBox,
+    h("div", { class: "cx-bar bx-mt-6" }, segmented([["apps", "Apps do Composio"], ["mcp", "Servidores MCP"]], tab, (v) => { tab = v; drawList().catch((e) => toast(e.message, true)); }), q),
+    listBox);
 }
 
 async function pageTerms() {
@@ -1191,7 +1423,7 @@ async function pageConsole() {
     pagehead("Inteligência operacional", "Visão geral", hist ? "Saldo, gasto e atalhos. O histórico de uso está ligado (só metadados, nunca o texto)." : "Saldo, gasto e atalhos. Sem logs: não guardamos registro dos seus pedidos, só o saldo e o total gasto."),
     lowBalance ? h("div", { class: "st-banner" }, "Saldo baixo. ", h("a", { class: "bx-link", href: "#/console/creditos" }, "Pedir recarga")) : null,
     h("div", { class: "st-kpis bx-mt-5" },
-      kpi("Saldo", usd(S.me.balance_usd)), hist ? kpi("Gasto · 30 dias", usdTiny(spent)) : kpi("Gasto total", usdTiny(u.spent_usd)),
+      kpi("Créditos da API", usd(S.me.balance_usd)), hist ? kpi("Gasto · 30 dias", usdTiny(spent)) : kpi("Gasto total", usdTiny(u.spent_usd)),
       hist ? kpi("Pedidos · 30 dias", fmt(reqs)) : kpi("Registro de pedidos", "nenhum", "sem logs"), kpi("Chaves ativas", fmt(keys.filter((k) => k.active).length))),
     hist ? h("div", { class: "st-card bx-mt-5" }, h("div", { class: "bx-eyebrow" }, "Gasto por dia (US$)"), chart(d, (p) => p.cost, (p) => day(p.day))) : null,
     h("div", { class: "st-split bx-mt-5" },
@@ -2104,6 +2336,25 @@ async function adminHosting() {
     rows.some((r) => r.notes) ? h("div", { class: "st-card bx-mt-4" }, h("h3", { class: "bx-h3" }, "Observações dos clientes"),
       rows.filter((r) => r.notes).map((r) => h("p", { class: "bx-small" }, h("span", { class: "bx-hash" }, r.id), ` · ${r.notes}`))) : null,
     tbl);
+}
+
+async function adminIntegrations() {
+  const cfg = await A("/admin/composio");
+  const key = input({ type: "password", autocomplete: "off", placeholder: cfg.configured ? "configurada: cole outra para trocar" : "ak_…" });
+  const go = h("button", { class: "bx-btn", type: "submit" }, "Salvar e testar");
+  const form = h("form", { class: "st-form" }, field("Chave de API do projeto", key), h("div", {}, go));
+  form.addEventListener("submit", busy(go, async () => {
+    if (!key.value.trim()) throw new Error("Cole a chave do projeto.");
+    await A("/admin/composio", { method: "POST", body: { api_key: key.value.trim() } });
+    toast("Composio ativado."); render();
+  }));
+  return awrap("Integrações", "Chaves que valem para o site inteiro. Ficam só no banco do servidor e não voltam para a tela.",
+    h("div", { class: "st-card bx-stack-v" }, h("div", { class: "bx-hstack" }, h("h3", { class: "bx-h3" }, "Composio"), tag(cfg.configured ? "ligado" : "desligado", cfg.configured ? "ok" : "wait")),
+      h("p", { class: "bx-prose" }, `Liga a conexão com os apps da lista na tela Conectores. Uma chave atende todas as contas, cada uma isolada na sua sessão. O uso entra na fatura do Composio do dono da chave. Contas com sessão: ${cfg.accounts}.`),
+      form, cfg.configured ? h("div", {}, btn("Desligar", async () => {
+        if (!confirm("Desligar o Composio? As contas perdem o acesso aos apps ligados.")) return;
+        await A("/admin/composio", { method: "POST", body: { api_key: "" } }); toast("Composio desligado."); render();
+      }, "bx-btn--danger")) : null));
 }
 
 async function adminPayments() {

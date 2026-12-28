@@ -150,7 +150,7 @@ class DecideIn(BaseModel):
 
 
 # --------------------------------------------------------------------- ferramentas do agente
-def account_wallet_tools(store, user_id: str, notify=None):
+def account_wallet_tools(store, user_id: str, notify=None, saldo=None):
     """(tools, call_tool) pro agente: ações no mundo real. Ler endereços, PROPOR envio de cripto,
     compra no cartão, contratação de humano e escala de hospedagem. Propor NUNCA executa: cria um pedido
     pendente que o dono aprova (e, no cripto, assina). `notify(req)` avisa o dono (link). Nunca levanta."""
@@ -186,9 +186,15 @@ def account_wallet_tools(store, user_id: str, notify=None):
                     "nota": {"type": "string"}}, "required": ["instancias"]}},
     ]
 
+    if saldo is not None:
+        tools.insert(1, {"nome": "carteira_saldo", "descricao": "Mostra o saldo das carteiras cripto e dos cartões "
+                         "da conta, em dólar. Só leitura.", "schema": {"type": "object", "properties": {}}})
+
     def call_tool(nome: str, args: dict) -> str:
         args = args or {}
         try:
+            if nome == "carteira_saldo" and saldo is not None:
+                return saldo()
             if nome == "carteira_listar":
                 rows = store.q("SELECT coin, address, label, kind FROM account_wallets WHERE user_id=? ORDER BY created",
                                (user_id,))
