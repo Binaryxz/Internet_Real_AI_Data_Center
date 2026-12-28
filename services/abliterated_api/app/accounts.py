@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -86,6 +86,7 @@ class PlaygroundIn(BaseModel):
     variables: dict[str, str] | None = None
     collection_ids: list[str] | None = Field(default=None, max_length=20)
     rag_top_k: int | None = Field(default=None, ge=1, le=12)
+    stream: bool = False
 
 
 class HistoryIn(BaseModel):
@@ -444,6 +445,18 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
         extra = {"temperature": body.temperature} if body.temperature is not None else {}
         extra.update({k: v for k in ("prompt_id", "variables", "collection_ids", "rag_top_k")
                       if (v := getattr(body, k)) is not None})
+        # Streaming: tokens escorrem um a um. Mantém a conexão viva (o proxy da borda corta o não-stream
+        # longo com 504 por volta de 100s) e o usuário vê a resposta surgindo — resposta completa, sem corte.
+        if body.stream:
+            req = chat_model(model=body.model, messages=body.messages, max_tokens=body.max_tokens, stream=True, **extra)
+            gen = run_chat(key, req, "playground", stream=True)
+
+            def sse():
+                for ev in gen:
+                    yield ": keepalive\n\n" if ev is None else f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                yield "data: [DONE]\n\n"
+            return StreamingResponse(sse(), media_type="text/event-stream",
+                                     headers={"cache-control": "no-cache", "x-accel-buffering": "no"})
         req = chat_model(model=body.model, messages=body.messages, max_tokens=body.max_tokens, **extra)
         data, headers = run_chat(key, req, "playground")
         return JSONResponse(data, headers=headers)

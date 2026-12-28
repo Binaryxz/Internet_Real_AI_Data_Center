@@ -1560,19 +1560,52 @@ async function pagePlayground() {
     draw();
     const messages = [...(system.value.trim() ? [{ role: "system", content: system.value.trim() }] : []),
       ...PG.history.filter((m) => m.role !== "note")];
-    meta.textContent = "gerando…";
+    meta.textContent = "gerando… em CPU os modelos pesados levam de 30 s a 2 min";
+    // Streaming (SSE): os tokens escorrem um a um e a conexão fica viva — o proxy da borda corta o
+    // não-stream longo com 504 por volta de 100 s. O usuário vê a resposta surgindo e ela vem completa.
+    const asst = { role: "assistant", content: "" };
     try {
       const t0 = performance.now();
-      const { data, headers } = await api("/account/playground", { method: "POST",
-        body: { key_id: key.value, model: model.value, messages, max_tokens: +maxTok.value, temperature: +temp.value,
-          prompt_id: prompt.value || null, variables: prompt.value ? variables() : null,
-          collection_ids: checkedIn(kbBox).length ? checkedIn(kbBox) : null } });
-      PG.history.push({ role: "assistant", content: data.choices[0].message.content || "" });
-      if (data.rag_sources?.length) PG.history.push({ role: "note", content: `Fontes: ${data.rag_sources.map((s) => `[${s.n}] ${s.filename}`).join(" · ")}` });
-      const flags = headers.get("x-binary-policy-flags");
-      meta.textContent = `${fmt(data.usage.prompt_tokens)} → ${fmt(data.usage.completion_tokens)} tokens · ${usdTiny(data.usage.cost_usd)} · ${fmt((performance.now() - t0) / 1000, 1)} s${flags ? ` · marcado por ${flags}` : ""}`;
+      const r = await fetch("/account/playground", { method: "POST", credentials: "same-origin",
+        headers: { "content-type": "application/json", "x-bx-csrf": "1" },
+        body: JSON.stringify({ key_id: key.value, model: model.value, messages, max_tokens: +maxTok.value,
+          temperature: +temp.value, prompt_id: prompt.value || null, variables: prompt.value ? variables() : null,
+          collection_ids: checkedIn(kbBox).length ? checkedIn(kbBox) : null, stream: true }) });
+      if (!r.ok) { // erro antes de começar: mesmo tratamento do api()
+        const det = (await r.json().catch(() => ({}))).detail;
+        const e = new Error((det && det.code && ERR[det.code]) || (det && det.message) || r.statusText);
+        e.status = r.status; e.code = det && det.code;
+        throw e;
+      }
+      PG.history.push(asst);
+      draw(); chat.scrollTop = chat.scrollHeight;
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "", fin = null;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n\n")) >= 0) {
+          const line = buf.slice(0, i).trim();
+          buf = buf.slice(i + 2);
+          if (!line.startsWith("data:")) continue; // keepalive vem como comentário ": ..."
+          const raw = line.slice(5).trim();
+          if (raw === "[DONE]") continue;
+          let ev; try { ev = JSON.parse(raw); } catch { continue; }
+          const d = ev.choices?.[0]?.delta;
+          if (d?.content) { asst.content += d.content; draw(); chat.scrollTop = chat.scrollHeight; }
+          if (ev.usage || ev.error) fin = ev;
+        }
+      }
+      if (fin?.error) PG.history.push({ role: "note", content: ERR[fin.error.code] || fin.error.message || "Falha na geração." });
+      if (fin?.rag_sources?.length) PG.history.push({ role: "note", content: `Fontes: ${fin.rag_sources.map((s) => `[${s.n}] ${s.filename}`).join(" · ")}` });
+      if (fin?.usage) meta.textContent = `${fmt(fin.usage.prompt_tokens)} → ${fmt(fin.usage.completion_tokens)} tokens · ${usdTiny(fin.usage.cost_usd)} · ${fmt((performance.now() - t0) / 1000, 1)} s`;
+      else { meta.textContent = ""; if (!asst.content) PG.history.push({ role: "note", content: "A geração foi interrompida. Tente de novo." }); }
       S.me = null; loadMe().then(() => drawNav("console", "console/playground"));
     } catch (e) {
+      if (!asst.content) { const k = PG.history.indexOf(asst); if (k >= 0) PG.history.splice(k, 1); }
       PG.history.push({ role: "note", content: e.message });
       meta.textContent = "";
       if (e.status === 401) throw e;

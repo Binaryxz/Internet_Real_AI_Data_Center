@@ -180,6 +180,21 @@ def test_playground_runs_with_own_key_only(c, up):
     assert c.post("/account/playground", json=body, headers=CSRF).status_code == 404
 
 
+def test_playground_streams_sse(c, up):
+    signup(c)
+    k = make_key(c)
+    body = {"key_id": k["id"], "model": "qwen3.6-binary-35b-a3b", "stream": True,
+            "messages": [{"role": "user", "content": SECRET_PROMPT}]}
+    with c.stream("POST", "/account/playground", json=body, headers=CSRF) as r:
+        assert r.status_code == 200, r.read()
+        assert "text/event-stream" in r.headers["content-type"]
+        text = "".join(r.iter_text())
+    assert "data: [DONE]" in text
+    # o conteúdo chega em pedaços (delta) e o último pedaço traz usage com cost_usd
+    assert any("delta" in ln for ln in text.splitlines() if ln.startswith("data:"))
+    assert "cost_usd" in text
+
+
 def test_wallet_receive_addresses(c):
     assert {x["code"] for x in c.get("/public/wallet-coins").json()["coins"]} == {"BTC", "XMR", "ETH"}
     signup(c)
