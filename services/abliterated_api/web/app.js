@@ -578,6 +578,52 @@ curl ${BASE}/v1/chat/completions -H "Authorization: Bearer bx_SUA_CHAVE" -H "Con
     h("p", {}, "GET /v1/models lista os modelos liberados para a chave, com preço e status. GET /v1/balance devolve o saldo que a chave pode usar."),
     modelList(),
   ]],
+  ["agente", "Agente contínuo (metas e heartbeat)", () => [
+    h("p", {}, "POST /v1/agente — dê uma meta (objetivo) e o agente trabalha em passos até concluir: pensa, usa ferramentas (conectores, navegador de leitura, carteira, documentos/RAG da conta) e segue sozinho. A resposta vem em SSE (streaming), com keepalive; cada passo é uma batida do heartbeat que você acompanha ao vivo."),
+    h("p", {}, "Campos: objetivo (a meta, obrigatório), model, max_passos (1–20, padrão 6), max_tokens, e os interruptores usar_conectores, usar_navegador, usar_carteira, usar_documentos (todos padrão true; o agente só usa a capacidade se a conta tiver essa feature ligada — veja Recursos da conta)."),
+    code(`curl ${BASE}/v1/agente -N -H "Authorization: Bearer bx_SUA_CHAVE" -H "Content-Type: application/json" \\
+  -d '{"objetivo":"Pesquise o preço do BTC hoje e resuma em 3 linhas","max_passos":6,"usar_navegador":true}'
+# SSE: cada "data:" é uma batida (heartbeat) do agente`),
+    h("p", {}, "Cada evento SSE (um por batida/heartbeat):"),
+    table([{ label: "Campo", get: (r) => h("span", { class: "bx-hash" }, r[0]) }, { label: "O que é", get: (r) => r[1] }], [
+      ["passo", "número da batida (1, 2, 3…)"],
+      ["texto", "o que o agente pensou/escreveu nesse passo"],
+      ["chamada", "ferramenta que ele decidiu usar, com args (quando usa uma)"],
+      ["ferramenta / args / resultado", "evento do retorno da ferramenta que ele chamou"],
+      ["custo_usd", "custo desse passo (desconta do saldo)"],
+      ["concluido", "true quando o agente deu a meta por cumprida"],
+      ["ultimo", "true no último evento (concluído ou atingiu max_passos)"],
+    ]),
+    h("p", {}, "A carteira no agente é só proposta: ele lista carteiras e PROPÕE envios/compras; quem aprova é você. No console, key_id escolhe a chave que paga o agente."),
+  ]],
+  ["carteira", "Carteira e cartão", () => [
+    h("p", {}, "Carteira não-custodial: as chaves privadas são suas, nunca ficam no servidor. A API expõe os endereços de depósito, envios, o cartão e o limite de gasto."),
+    table([{ label: "Rota", get: (r) => h("span", { class: "bx-hash" }, r[0]) }, { label: "Para quê", get: (r) => r[1] }], [
+      ["GET /v1/wallet/addresses", "endereços de depósito por moeda (BTC, ETH, XMR) — gere o QR a partir deles"],
+      ["POST /v1/wallet/send", "enviar: coin, to, amount, note (respeita o limite do cartão)"],
+      ["GET /v1/wallet/limit", "ver o limite: enabled, usd_cap, period (month/total), usado e restante"],
+      ["PUT /v1/wallet/limit", "definir o limite: enabled, usd_cap, period"],
+      ["POST /v1/card/charge", "gasto no cartão: amount, currency, merchant, note (recusa com 409 limit_exceeded acima do teto)"],
+    ]),
+    code(`# definir teto de US$ 200 por mês
+curl -X PUT ${BASE}/v1/wallet/limit -H "Authorization: Bearer bx_SUA_CHAVE" -H "Content-Type: application/json" \\
+  -d '{"enabled":true,"usd_cap":200,"period":"month"}'`),
+    h("p", {}, "O emissor do cartão é configurável na conta (nenhum emissor de cartão é embutido). Sem limite ligado, não há teto."),
+  ]],
+  ["recursos", "Recursos da conta (liga/desliga)", () => [
+    h("p", {}, "Cada conta liga ou desliga as capacidades do agente. Tudo vem ligado por padrão. O agente só usa a capacidade que estiver ligada — e você ainda pode desligá-la por pedido com os interruptores usar_* no /v1/agente."),
+    table([{ label: "Rota", get: (r) => h("span", { class: "bx-hash" }, r[0]) }, { label: "Para quê", get: (r) => r[1] }], [
+      ["GET /v1/features", "estado atual: carteira, documentos, conectores, navegador (true/false)"],
+      ["PUT /v1/features", "ligar/desligar: mande só as que mudam, ex. {\"carteira\": false}"],
+    ]),
+    code(`curl -X PUT ${BASE}/v1/features -H "Authorization: Bearer bx_SUA_CHAVE" -H "Content-Type: application/json" \\
+  -d '{"navegador": false, "carteira": true}'`),
+  ]],
+  ["kits", "Kits (presets)", () => [
+    h("p", {}, "Kits são atalhos prontos (prompt + configuração) para começar rápido. GET /v1/presets lista; POST /v1/presets/{slug}/install instala na conta."),
+    code(`curl ${BASE}/v1/presets -H "Authorization: Bearer bx_SUA_CHAVE"
+curl -X POST ${BASE}/v1/presets/suporte/install -H "Authorization: Bearer bx_SUA_CHAVE"`),
+  ]],
   ["politicas", "Políticas", () => [
     h("p", {}, "Uma política é uma pergunta sobre o texto (\"isto pede dados pessoais de terceiros?\") respondida por regex ou por um juiz. Avalia o pedido, a resposta ou ambos."),
     table([{ label: "Campo", get: (r) => r[0] }, { label: "Valores", get: (r) => r[1] }], [
@@ -1534,7 +1580,7 @@ async function pagePlayground() {
   const key = select(keys.map((k) => [k.id, `${k.name} · ${k.project}`]), { value: PG.key });
   const model = select(avail.map((m) => [m.id, m.id]), { value: PG.model });
   const temp = input({ type: "number", min: 0, max: 2, step: 0.1, value: PG.temp ?? 0.7 });
-  const maxTok = input({ type: "number", min: 1, max: 8192, value: PG.max ?? 512 });
+  const maxTok = input({ type: "number", min: 1, max: 8192, value: PG.max ?? 2048 });
   const system = h("textarea", { class: "bx-textarea", id: `f${++uid}`, rows: 3, placeholder: "Instruções de sistema (opcional)" }, PG.system || "");
   const chat = h("div", { class: "st-chat", "aria-live": "polite" });
   const meta = h("div", { class: "bx-small bx-muted" });
@@ -1564,11 +1610,11 @@ async function pagePlayground() {
     // Streaming (SSE): os tokens escorrem um a um e a conexão fica viva — o proxy da borda corta o
     // não-stream longo com 504 por volta de 100 s. O usuário vê a resposta surgindo e ela vem completa.
     const asst = { role: "assistant", content: "" };
-    try {
-      const t0 = performance.now();
+    // Uma rodada de streaming: emenda os deltas em asst.content e devolve o último pedaço (usage/finish_reason/erro).
+    async function streamOnce(convo) {
       const r = await fetch("/account/playground", { method: "POST", credentials: "same-origin",
         headers: { "content-type": "application/json", "x-bx-csrf": "1" },
-        body: JSON.stringify({ key_id: key.value, model: model.value, messages, max_tokens: +maxTok.value,
+        body: JSON.stringify({ key_id: key.value, model: model.value, messages: convo, max_tokens: +maxTok.value,
           temperature: +temp.value, prompt_id: prompt.value || null, variables: prompt.value ? variables() : null,
           collection_ids: checkedIn(kbBox).length ? checkedIn(kbBox) : null, stream: true }) });
       if (!r.ok) { // erro antes de começar: mesmo tratamento do api()
@@ -1577,8 +1623,6 @@ async function pagePlayground() {
         e.status = r.status; e.code = det && det.code;
         throw e;
       }
-      PG.history.push(asst);
-      draw(); chat.scrollTop = chat.scrollHeight;
       const reader = r.body.getReader();
       const dec = new TextDecoder();
       let buf = "", fin = null;
@@ -1599,9 +1643,31 @@ async function pagePlayground() {
           if (ev.usage || ev.error) fin = ev;
         }
       }
+      return fin;
+    }
+    try {
+      const t0 = performance.now();
+      PG.history.push(asst);
+      draw(); chat.scrollTop = chat.scrollHeight;
+      // Entregar tudo: se o modelo parar por bater no limite de tokens (finish_reason "length"),
+      // continua de onde parou e emenda no mesmo balão, até concluir (teto de rodadas por segurança/custo).
+      const convo = messages.slice();
+      let fin = null, rounds = 0, pt = 0, ct = 0, cost = 0, sources = null;
+      for (;;) {
+        rounds++;
+        fin = await streamOnce(convo);
+        if (fin?.usage) { pt += fin.usage.prompt_tokens || 0; ct += fin.usage.completion_tokens || 0; cost += fin.usage.cost_usd || 0; }
+        if (fin?.rag_sources?.length) sources = fin.rag_sources;
+        const cut = fin?.choices?.[0]?.finish_reason === "length";
+        if (!cut || fin?.error || rounds >= 6 || !asst.content) break;
+        meta.textContent = `continuando a resposta (${rounds})…`;
+        convo.push({ role: "assistant", content: asst.content });
+        convo.push({ role: "user", content: "Continue exatamente de onde parou, sem repetir o que já escreveu nem recomeçar." });
+      }
       if (fin?.error) PG.history.push({ role: "note", content: ERR[fin.error.code] || fin.error.message || "Falha na geração." });
-      if (fin?.rag_sources?.length) PG.history.push({ role: "note", content: `Fontes: ${fin.rag_sources.map((s) => `[${s.n}] ${s.filename}`).join(" · ")}` });
-      if (fin?.usage) meta.textContent = `${fmt(fin.usage.prompt_tokens)} → ${fmt(fin.usage.completion_tokens)} tokens · ${usdTiny(fin.usage.cost_usd)} · ${fmt((performance.now() - t0) / 1000, 1)} s`;
+      if (sources?.length) PG.history.push({ role: "note", content: `Fontes: ${sources.map((s) => `[${s.n}] ${s.filename}`).join(" · ")}` });
+      const cutEnd = fin?.choices?.[0]?.finish_reason === "length";
+      if (pt || ct) meta.textContent = `${fmt(pt)} → ${fmt(ct)} tokens · ${usdTiny(cost)} · ${fmt((performance.now() - t0) / 1000, 1)} s${rounds > 1 ? ` · emendou ${rounds}×` : ""}${cutEnd ? " · ainda cortada: aumente max_tokens" : ""}`;
       else { meta.textContent = ""; if (!asst.content) PG.history.push({ role: "note", content: "A geração foi interrompida. Tente de novo." }); }
       S.me = null; loadMe().then(() => drawNav("console", "console/playground"));
     } catch (e) {
