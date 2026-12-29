@@ -16,10 +16,12 @@ from __future__ import annotations
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "binary-abliterated", "title": "Binary AI OS · Abliterated", "version": "1.0.0"}
 
+MCP_WAIT = 45.0  # os clientes MCP costumam desistir em 60 s; antes disso a conversa vira tarefa
+
 TOOLS = [
     {
         "name": "conversar",
-        "description": "Conversa com um modelo obliterado da Binary (sem recusas). Desconta do saldo da sua chave, como a API. Nada da conversa é guardado.",
+        "description": "Conversa com um modelo obliterado da Binary (sem recusas). Desconta do saldo da sua chave, como a API. Se a resposta passar de 45 s, devolve o id de uma tarefa que continua no servidor: pegue o resultado com ver_tarefa. Só nesse caso o texto fica guardado, por até 24 h.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -31,6 +33,33 @@ TOOLS = [
             },
             "required": ["modelo", "mensagem"],
         },
+    },
+    {
+        "name": "criar_tarefa",
+        "description": "Cria uma tarefa longa (até 72 h) que roda no servidor mesmo com a conversa fechada: resposta muito longa, documento grande ou agente com ferramentas. Devolve o id; acompanhe com ver_tarefa. O texto fica no servidor até expirar (24 h depois de terminar).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "mensagem": {"type": "string", "description": "O pedido completo (pode incluir documentos longos) ou o objetivo do agente."},
+                "tipo": {"type": "string", "enum": ["resposta", "agente"], "description": "resposta = texto; agente = trabalha em passos usando ferramentas."},
+                "modelo": {"type": "string", "description": "ID do modelo. Sem isto, usa o primeiro disponível."},
+                "sistema": {"type": "string", "description": "Instrução de sistema opcional."},
+                "max_tokens": {"type": "integer", "description": "Tamanho máximo da resposta inteira (padrão 32000).", "minimum": 1, "maximum": 1000000},
+                "max_horas": {"type": "number", "description": "Prazo em horas (padrão 24, máximo 72).", "maximum": 72},
+                "max_usd": {"type": "number", "description": "Limite de gasto em dólar (padrão 5)."},
+            },
+            "required": ["mensagem"],
+        },
+    },
+    {
+        "name": "ver_tarefa",
+        "description": "Mostra o andamento e o texto já pronto de uma tarefa. Espera até 40 s se ela ainda estiver rodando.",
+        "inputSchema": {"type": "object", "properties": {"id": {"type": "string", "description": "O id tar_…"}}, "required": ["id"]},
+    },
+    {
+        "name": "cancelar_tarefa",
+        "description": "Cancela uma tarefa. O que já foi escrito continua disponível até expirar.",
+        "inputSchema": {"type": "object", "properties": {"id": {"type": "string", "description": "O id tar_…"}}, "required": ["id"]},
     },
     {
         "name": "listar_modelos",
@@ -75,6 +104,27 @@ def _fmt_models(models: list[dict]) -> str:
     return "Modelos disponíveis:\n" + "\n".join(linhas)
 
 
+def ainda_rodando(tid: str) -> str:
+    return (f"A resposta ainda está sendo gerada e continua no servidor como tarefa {tid}. "
+            f"Chame ver_tarefa com esse id para acompanhar e pegar o texto.")
+
+
+def _fmt_tarefa(t: dict) -> str:
+    p = t.get("progresso") or {}
+    linhas = [f"Tarefa {t['id']}: {t['status']} · US$ {t['custo_usd']:.4f}"]
+    if p.get("partes"):
+        linhas.append(f"Lendo: parte {p['partes_lidas']} de {p['partes']}.")
+    if p.get("passos"):
+        linhas.append(f"Passos do agente: {p['passos']}.")
+    if t.get("mensagem"):
+        linhas.append(t["mensagem"])
+    if t["status"] in ("fila", "rodando"):
+        linhas.append("Ainda rodando: chame ver_tarefa de novo mais tarde.")
+    if t.get("resultado"):
+        linhas.append("\n" + t["resultado"])
+    return "\n".join(linhas)
+
+
 def _call_tool(name: str, args: dict, executor) -> dict:
     if name == "conversar":
         modelo = (args or {}).get("modelo")
@@ -86,6 +136,16 @@ def _call_tool(name: str, args: dict, executor) -> dict:
             max_tokens=(args or {}).get("max_tokens"), temperatura=(args or {}).get("temperatura"),
         )
         return _text(texto or "")
+    args = args or {}
+    if name == "criar_tarefa":
+        if not args.get("mensagem"):
+            raise ToolError("Informe 'mensagem'.")
+        campos = {k: args.get(k) for k in ("mensagem", "tipo", "sistema", "max_tokens", "max_horas", "max_usd")}
+        return _text(_fmt_tarefa(executor.criar_tarefa(model=args.get("modelo"), **campos)))
+    if name in ("ver_tarefa", "cancelar_tarefa"):
+        if not args.get("id"):
+            raise ToolError("Informe 'id'.")
+        return _text(_fmt_tarefa(executor.ver_tarefa(args["id"], 40) if name == "ver_tarefa" else executor.cancelar_tarefa(args["id"])))
     if name == "listar_modelos":
         return _text(_fmt_models(executor.models()))
     if name == "saldo":

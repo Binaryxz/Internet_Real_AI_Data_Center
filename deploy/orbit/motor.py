@@ -491,7 +491,20 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse  # noqa:
 
 def create_app(motor: Motor):
     app = FastAPI(title="Binary motor")
-    client = httpx.AsyncClient(timeout=httpx.Timeout(30, read=1800))
+    # Prompt longo em CPU fica muito tempo sem mandar nada; processo morto derruba a conexão na hora, então esperar é seguro.
+    client = httpx.AsyncClient(timeout=httpx.Timeout(30, read=float(os.environ.get("BX_MOTOR_READ_TIMEOUT", "3600")), pool=None),
+                               limits=httpx.Limits(max_connections=None))
+    na_fila: dict[str, float] = {}  # modelo que espera RAM -> desde quando
+
+    def busy_elsewhere(m: Model) -> bool:
+        return any(x is not m and (x.inflight > 0 or x.state in ("ligando", "importando")) for x in motor.models)
+
+    async def give_way(m: Model) -> None:
+        """Vários pedidos seguidos no mesmo modelo não podem impedir para sempre que outro suba: se alguém espera RAM há
+        mais de 20 s, o próximo pedido deste aguarda a vez (o que já está sendo gerado termina normalmente)."""
+        limit = time.monotonic() + 900
+        while time.monotonic() < limit and any(k != m.id and time.monotonic() - t > 20 for k, t in list(na_fila.items())):
+            await asyncio.sleep(0.2)
 
     async def forward(request: Request, url: str, body: bytes):
         req = client.build_request(request.method, url, content=body,
@@ -534,6 +547,9 @@ def create_app(motor: Motor):
             except httpx.HTTPError as e:
                 m.inflight -= 1
                 return JSONResponse({"error": {"message": f"motor indisponível: {type(e).__name__}: {e}"}}, status_code=502)
+            except BaseException:  # cancelado: sem isto o modelo ficaria "ocupado" para sempre e nunca sairia da RAM
+                m.inflight -= 1
+                raise
         if r is None:
             m.inflight -= 1
             return JSONResponse({"error": {"message": "motor indisponível: ConnectError"}}, status_code=502)
@@ -543,15 +559,22 @@ def create_app(motor: Motor):
                 async for chunk in r.aiter_raw():
                     yield chunk
             finally:
+                m.inflight -= 1  # antes do aclose: se quem pediu desligou, o await abaixo é cancelado
                 await r.aclose()
-                m.inflight -= 1
 
         return StreamingResponse(body_iter(), status_code=r.status_code,
                                  media_type=r.headers.get("content-type", "application/json"))
 
-    async def _wait_ready(m: Model, timeout: float = 300.0) -> bool:
-        """Espera o modelo chegar a 'no ar' com porta (cold-load/religar). False se estourar o tempo ou falhar de vez."""
+    async def _wait_ready(m: Model, timeout: float = 900.0) -> bool:
+        """Espera o modelo chegar a 'no ar' com porta (cold-load/religar). False se estourar o tempo ou falhar de vez.
+        Se falta RAM porque outro modelo está respondendo, entra na fila e tenta de novo quando ele terminar."""
         deadline = time.monotonic() + timeout
+        try:
+            return await _wait_loop(m, deadline)
+        finally:
+            na_fila.pop(m.id, None)
+
+    async def _wait_loop(m: Model, deadline: float) -> bool:
         while time.monotonic() < deadline:
             # Pronto só com processo VIVO: evita a janela em que o religar zera proc/porta (porta velha).
             if m.state == "no ar" and m.port and m.proc is not None and m.proc.poll() is None:
@@ -560,6 +583,12 @@ def create_app(motor: Motor):
                 return False
             if m.state == "falta RAM" and not motor.can_load(m):
                 return False
+            if m.state in ("falta RAM", "em espera") and m.id not in motor.loading:
+                na_fila.setdefault(m.id, time.monotonic())
+                idle = any(x is not m and x.state == "no ar" and x.inflight == 0 for x in motor.models)
+                if idle or not busy_elsewhere(m):
+                    threading.Thread(target=motor.load_on_demand, args=(m,), daemon=True).start()
+                    await asyncio.sleep(1)
             await asyncio.sleep(0.2)
         return False
 
@@ -622,6 +651,7 @@ def create_app(motor: Motor):
         m = motor.find(str(payload.get("model", "")))
         if m is None:
             return await forward(request, f"{motor.ollama_url}/v1/{path}", body)
+        await give_way(m)
         motor.touch(m)  # LRU: este foi o último modelo pedido
         # Modelo fora da RAM (cold-load) ou caído: em vez de devolver 503 na hora e deixar o cliente repetir,
         # dispara o carregamento e SEGURA o pedido até o modelo subir (os pesados 30B/35B demoram). Só devolve

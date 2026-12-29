@@ -36,6 +36,7 @@ from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any, Literal
 
+import anyio.to_thread
 import httpx
 import yaml
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Response
@@ -46,6 +47,8 @@ ROOT = Path(__file__).resolve().parent.parent
 MICRO = 1_000_000
 STREAM_WAIT = 5.0  # segundos esperando o modelo começar antes de abrir o stream com keepalive
 KEEPALIVE_EVERY = 10.0
+JSON_WAIT = 20.0  # sem stream: depois disto o corpo começa a sair com espaços em branco até o JSON ficar pronto
+DEFAULT_MAX_OUT = 4096  # quem não manda max_tokens
 PASSTHROUGH = ("temperature", "top_p", "stop", "seed", "response_format", "tools", "tool_choice",
                "presence_penalty", "frequency_penalty")
 WORKSPACE_FIELDS = ("prompt_id", "variables", "collection_ids", "rag_top_k")  # prompt salvo e RAG (workspace.py)
@@ -60,6 +63,7 @@ TERMS = """Binary AI OS · Abliterated: termos de uso (rascunho, revisar com jur
    com várias contas, revender o acesso sem acordo.
 5. Sem logs: o conteúdo de prompts e respostas não é gravado, nem registro por pedido. Guardamos saldo,
    gasto acumulado e totais diários anônimos por modelo. Histórico por pedido só se o cliente ligar.
+   Exceção: tarefas longas criadas pelo cliente guardam o texto até concluir, expirar ou ser apagadas.
 6. Créditos pré-pagos não são reembolsáveis, salvo exigência legal.
 """
 
@@ -80,6 +84,21 @@ def _sha(s: str) -> str:
 
 def estimate_tokens(text: str) -> int:
     return max(1, len(text) // 4 + 4)
+
+
+class MoreThreads:
+    """Cada resposta em fluxo segura uma thread enquanto espera o modelo; com as 40 do padrão, poucas respostas longas
+    travavam o site inteiro. ASGI puro: não mexe no corpo nem no aviso de desconexão."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            limiter = anyio.to_thread.current_default_thread_limiter()
+            if limiter.total_tokens < 400:
+                limiter.total_tokens = 400
+        await self.app(scope, receive, send)
 
 
 # --------------------------------------------------------------------- modelos de entrada
@@ -115,7 +134,7 @@ class AgentRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
     objetivo: str = Field(min_length=1, max_length=8000)
     model: str | None = None
-    max_passos: int = Field(default=6, ge=1, le=20)
+    max_passos: int = Field(default=6, ge=1, le=5000)  # ao vivo vai até 20; acima disso, só com background
     max_tokens: int | None = Field(default=None, ge=1, le=131_072)
     key_id: str | None = None  # só no console: a chave que paga o agente
     usar_conectores: bool = True  # o agente usa as ferramentas dos conectores ligados da conta
@@ -310,12 +329,16 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             ids.add(mid)
         forja_seen.update(mtime=mtime, ids=ids)
 
-    client = httpx.Client(timeout=600, transport=transport)
+    client = httpx.Client(timeout=600, transport=transport, limits=httpx.Limits(max_connections=None))
+    # Prompt longo em CPU fica muito tempo sem mandar nada. Servidor que caiu derruba a conexão na hora: esperar é seguro.
+    model_timeout = httpx.Timeout(30, read=float(env.get("ABLIT_UPSTREAM_READ_TIMEOUT") or 3600))
     windows: dict[str, deque] = defaultdict(deque)
     win_lock = threading.Lock()
 
     app = FastAPI(title="Binary AI OS · Abliterated", version="0.1.0", docs_url=None, redoc_url=None)
     app.state.store = store
+
+    app.add_middleware(MoreThreads)
 
     # ------------------------------------------------------------- auth
     def require_admin(x_admin_key: str | None = Header(default=None)):
@@ -477,8 +500,9 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     app.state.purge_usage = purge_logs
 
     # ------------------------------------------------------------- núcleo
-    def run_chat(key: dict, req: ChatRequest, api: str, stream: bool = False):
-        """Valida, cobra e chama o modelo. stream=True devolve um gerador de pedaços (dict no formato OpenAI)."""
+    def run_chat(key: dict, req: ChatRequest, api: str, stream: bool = False, on_cost=None):
+        """Valida, cobra e chama o modelo. stream=True devolve um gerador de pedaços (dict no formato OpenAI).
+        on_cost(micro, tokens) é avisado a cada cobrança, inclusive a de resposta interrompida."""
         t0 = time.perf_counter()
         hits: list[dict] = []
 
@@ -512,8 +536,11 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         rate_limit(key)
         sources = ws.augment(owner_of(key), req)  # prompt salvo e trechos dos documentos (RAG) entram como sistema
         text = "\n".join(message_text(msg.content) for msg in req.messages)
-        max_out = req.max_completion_tokens or req.max_tokens or 1024
         est_in = estimate_tokens(text)
+        max_out = req.max_completion_tokens or req.max_tokens
+        if not max_out:  # sem pedido explícito: o padrão, ou o que o saldo paga
+            left = key["credits"] - est_in * m["price"]["input"]
+            max_out = max(1, min(DEFAULT_MAX_OUT, int(left / m["price"]["output"]))) if m["price"]["output"] else DEFAULT_MAX_OUT
         worst = int(est_in * m["price"]["input"] + max_out * m["price"]["output"])  # micro-USD (preço por 1M)
         if worst > key["credits"]:
             raise fail(402, "insufficient_credits", needed_usd=worst / MICRO, balance_usd=key["credits"] / MICRO)
@@ -552,6 +579,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 if owner and owner != key.get("owner") and (share := int(cost * revenue_share())) > 0:
                     store.q("UPDATE users SET credits_micro = credits_micro + ? WHERE id=?", (share, owner))
                     add_revenue(owner, share, req.model)
+            if on_cost:
+                on_cost(cost, ct)
             pid = blocked(hits)
             log(403 if pid else 200, pt, ct, cost, "policy_blocked_response" if pid else "")
             return cost, pid
@@ -566,7 +595,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             def call() -> None:
                 try:
                     box["r"] = client.send(client.build_request("POST", f"{upstream_url}/chat/completions",
-                                                                json=payload, headers=headers), stream=True)
+                                                                json=payload, headers=headers, timeout=model_timeout), stream=True)
                 except httpx.HTTPError as e:
                     box["e"] = e
             caller = threading.Thread(target=call, daemon=True)
@@ -595,17 +624,55 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 usage: dict = {}
                 finish = "stop"
                 cid = f"chatcmpl-{secrets.token_hex(8)}"
+                # Uma thread lê o modelo e este gerador só espera na fila: assim o keepalive sai também quando o modelo
+                # abriu a resposta mas ainda está lendo um prompt longo, ou parou entre dois pedaços.
+                lines: queue.Queue = queue.Queue()
+                gone = threading.Event()
+
+                def pump() -> None:
+                    try:
+                        for ln in upstream.iter_lines():
+                            if gone.is_set():
+                                return
+                            lines.put(ln)
+                        lines.put(None)
+                    except Exception as e:  # noqa: BLE001 — queda no meio vira erro com o texto parcial cobrado
+                        lines.put(e)
+                    finally:
+                        upstream.close()
+                threading.Thread(target=pump, daemon=True).start()
+                broke, done = False, False
+
+                def close_bill() -> tuple[int, int, int, str | None]:
+                    text_out = "".join(parts)
+                    pt = int(usage.get("prompt_tokens") or est_in)
+                    ct = int(usage.get("completion_tokens") or estimate_tokens(text_out))
+                    return pt, ct, *settle(pt, ct, text_out)
                 try:
-                    for line in upstream.iter_lines():
+                    while True:
+                        try:
+                            line = lines.get(timeout=KEEPALIVE_EVERY)
+                        except queue.Empty:
+                            yield None
+                            continue
+                        if line is None:
+                            break
+                        if isinstance(line, Exception):
+                            broke = True
+                            break
                         if not line.startswith("data:"):
                             continue
                         raw = line[5:].strip()
                         if raw == "[DONE]":
+                            done = True
                             break
                         try:
                             ev = json.loads(raw)
                         except ValueError:
                             continue
+                        if ev.get("error"):
+                            broke = True
+                            break
                         usage = ev.get("usage") or usage
                         for c in ev.get("choices") or []:
                             d = c.get("delta") or {}
@@ -614,16 +681,27 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                                     d.pop(k, None)
                             if d.get("content"):
                                 parts.append(d["content"])
-                            finish = c.get("finish_reason") or finish
+                            if c.get("finish_reason"):
+                                finish, done = c["finish_reason"], True
                             if d:
                                 yield {"id": cid, "object": "chat.completion.chunk", "created": int(time.time()),
                                        "model": req.model, "choices": [{"index": 0, "delta": d, "finish_reason": None}]}
+                except GeneratorExit:  # quem pediu desligou: cobra só o que já saiu
+                    if parts:
+                        close_bill()
+                    raise
                 finally:
-                    upstream.close()
-                text_out = "".join(parts)
-                pt = int(usage.get("prompt_tokens") or est_in)
-                ct = int(usage.get("completion_tokens") or estimate_tokens(text_out))
-                cost, pid = settle(pt, ct, text_out)
+                    gone.set()
+                if not done:  # acabou sem fim declarado: o texto está cortado
+                    broke = True
+                pt, ct, cost, pid = close_bill() if parts or not broke else (0, 0, 0, None)
+                if broke and not pid:
+                    if not parts:
+                        log(502, error="upstream_interrupted")
+                    yield {"error": {"code": "upstream_interrupted", "message": "a resposta foi interrompida no servidor de inferência; "
+                                     "o que já saiu vale, peça para continuar"},
+                           "usage": {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct, "cost_usd": cost / MICRO}}
+                    return
                 end = {"id": cid, "object": "chat.completion.chunk", "created": int(time.time()), "model": req.model,
                        "choices": [{"index": 0, "delta": {}, "finish_reason": "content_filter" if pid else finish}],
                        "usage": {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct, "cost_usd": cost / MICRO}}
@@ -639,7 +717,9 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         r = None
         for attempt in range(3):
             try:
-                r = client.post(f"{upstream_url}/chat/completions", json=payload, headers=headers)
+                r = client.post(f"{upstream_url}/chat/completions", json=payload, headers=headers, timeout=model_timeout)
+            except httpx.ReadTimeout:  # já esperou o máximo: repetir só faria o modelo trabalhar em dobro
+                raise fail(504, "upstream_timeout") from None
             except httpx.HTTPError:
                 if attempt == 2:
                     raise fail(502, "upstream_unreachable") from None
@@ -671,6 +751,41 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         flags = [h for h in hits if h["decision"] == "flag"]
         return data, {"x-binary-policy-flags": ",".join(h["policy"] for h in flags)} if flags else {}
 
+    def patient_json(work):
+        """Resposta sem stream que pode demorar. `work()` devolve (dict, headers). Se ficar pronta logo, resposta normal.
+        Se passar de JSON_WAIT, o corpo abre com espaços em branco (JSON válido) a cada KEEPALIVE_EVERY s, para o gateway
+        não cortar a conexão em ~100 s; aí o status já foi 200 e um erro vem no corpo, em "error"."""
+        box: queue.Queue = queue.Queue()
+
+        def runner() -> None:
+            try:
+                box.put(("ok", work()))
+            except BaseException as e:  # noqa: BLE001 — repassado a quem espera
+                box.put(("err", e))
+        threading.Thread(target=runner, daemon=True).start()
+        try:
+            kind, val = box.get(timeout=JSON_WAIT)
+        except queue.Empty:
+            def body():
+                while True:
+                    try:
+                        kind, val = box.get(timeout=KEEPALIVE_EVERY)
+                        break
+                    except queue.Empty:
+                        yield " "
+                if kind == "err":
+                    d = val.detail if isinstance(val, HTTPException) and isinstance(val.detail, dict) else {"code": "internal_error"}
+                    val = ({"error": {"status": getattr(val, "status_code", 500), **d}, "detail": d}, {})
+                yield json.dumps(val[0], ensure_ascii=False)
+
+            def opened():
+                yield " "
+                yield from body()
+            return StreamingResponse(opened(), media_type="application/json", headers={"cache-control": "no-cache"})
+        if kind == "err":
+            raise val
+        return JSONResponse(val[0], headers=val[1])
+
     # ------------------------------------------------------------- rotas públicas
     @app.get("/health")
     def health():
@@ -690,8 +805,25 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
              "description": m.get("description", ""), "pricing_usd_per_mtok": m["price"]}
             for mid, m in models.items() if allowed(key, mid) and m.get("status") == "available"]}  # só o que responde
 
+    def background(key: dict, extras: dict, idem: str | None, **campos):
+        """`"background": true` nas rotas de sempre: o mesmo pedido vira tarefa longa (app/tarefas.py) e volta um id (202)."""
+        from . import tarefas as tarefas_mod
+        nomes = set(tarefas_mod.TarefaIn.model_fields) - {"key_id", "tipo", "messages", "mensagem", "sistema"}
+        campos = {**{k: v for k, v in extras.items() if k in nomes}, **campos}
+        try:
+            body = tarefas_mod.TarefaIn(**{k: v for k, v in campos.items() if v is not None})
+        except ValueError as e:
+            raise HTTPException(422, {"code": "tarefa_invalida", "message": "confira max_horas (até 72), max_usd, max_tokens e guardar_horas"}) from e
+        t = app.state.tarefas.nova(key, body, idem)
+        return JSONResponse({**app.state.tarefas.publico(t, False), "url": f"/v1/tarefas/{t['id']}"}, 202)
+
     @app.post("/v1/chat/completions")
-    def chat(req: ChatRequest, key: dict = Depends(require_key)):
+    def chat(req: ChatRequest, idempotency_key: str | None = Header(default=None, max_length=200), key: dict = Depends(require_key)):
+        extras = req.model_extra or {}
+        if extras.get("background") is True:
+            return background(key, extras, idempotency_key, model=req.model, policy_ids=req.policy_ids,
+                              messages=[m.model_dump(exclude_none=True) for m in req.messages],
+                              max_tokens=req.max_completion_tokens or req.max_tokens)
         if req.stream:
             gen = run_chat(key, req, "openai", stream=True)
 
@@ -700,16 +832,18 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                     yield ": keepalive\n\n" if ev is None else f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
                 yield "data: [DONE]\n\n"
             return StreamingResponse(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
-        data, headers = run_chat(key, req, "openai")
-        return JSONResponse(data, headers=headers)
+        return patient_json(lambda: run_chat(key, req, "openai"))
 
     @app.post("/v1/messages")
-    def messages(req: AnthropicRequest, key: dict = Depends(require_key)):
+    def messages(req: AnthropicRequest, idempotency_key: str | None = Header(default=None, max_length=200), key: dict = Depends(require_key)):
         msgs = []
         if req.system:
             msgs.append({"role": "system", "content": message_text(req.system)})
         for mm in req.messages:
             msgs.append({"role": mm.get("role"), "content": message_text(mm.get("content"))})
+        if (req.model_extra or {}).get("background") is True:
+            return background(key, req.model_extra, idempotency_key, model=req.model, messages=msgs, max_tokens=req.max_tokens,
+                              temperature=req.temperature)
         extra = {"temperature": req.temperature} if req.temperature is not None else {}
         if req.stop_sequences:
             extra["stop"] = req.stop_sequences
@@ -748,17 +882,19 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                                            "usage": {"input_tokens": u.get("prompt_tokens", 0), "output_tokens": u.get("completion_tokens", 0)}})
                 yield ev("message_stop", {})
             return StreamingResponse(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
-        data, _ = run_chat(key, creq, "anthropic")
-        ch = data["choices"][0]
-        out = {"id": data.get("id") or f"msg_{secrets.token_hex(8)}", "type": "message", "role": "assistant",
-                "model": req.model, "content": [{"type": "text", "text": ch["message"].get("content") or ""}],
-                "stop_reason": "max_tokens" if ch.get("finish_reason") == "length" else "end_turn",
-                "stop_sequence": None,
-                "usage": {"input_tokens": data["usage"]["prompt_tokens"],
-                          "output_tokens": data["usage"]["completion_tokens"]}}
-        if data.get("rag_sources"):
-            out["rag_sources"] = data["rag_sources"]
-        return out
+        def work():
+            data, _ = run_chat(key, creq, "anthropic")
+            ch = data["choices"][0]
+            out = {"id": data.get("id") or f"msg_{secrets.token_hex(8)}", "type": "message", "role": "assistant",
+                    "model": req.model, "content": [{"type": "text", "text": ch["message"].get("content") or ""}],
+                    "stop_reason": "max_tokens" if ch.get("finish_reason") == "length" else "end_turn",
+                    "stop_sequence": None,
+                    "usage": {"input_tokens": data["usage"]["prompt_tokens"],
+                              "output_tokens": data["usage"]["completion_tokens"]}}
+            if data.get("rag_sources"):
+                out["rag_sources"] = data["rag_sources"]
+            return out, {}
+        return patient_json(work)
 
     @app.get("/v1/balance")
     def balance(key: dict = Depends(require_key)):
@@ -773,25 +909,23 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             return pedido
         return next((mid for mid, m in models.items() if m.get("status") == "available" and allowed(key, mid)), None)
 
-    def _agente_response(key: dict, req: AgentRequest):
-        from . import agent as agent_mod
+    def agent_tools(key: dict, usar: dict):
+        """(tools, call_tool) que a conta ligou E o pedido quis usar. Serve ao agente ao vivo e às tarefas longas."""
         from . import browser as browser_mod
         from . import connectors as conn_mod
         from . import wallets as wallets_mod
-        modelo = _agent_model(key, req.model)
-
         allow_local = env.get("ABLIT_CONNECTORS_ALLOW_LOCAL") == "1"
         owner = key.get("owner") or (owner_of(key) if owner_of else None)
         from . import features as features_mod
         # Efetivo = conta ligou a feature (liga/desliga por API) E o pedido pediu usá-la.
         feat = features_mod.get(store, owner) if owner else {f: True for f in features_mod.FEATURES}
         pairs = []
-        if getattr(req, "usar_navegador", True) and feat.get("navegador", True):
+        if usar.get("usar_navegador", True) and feat.get("navegador", True):
             try:
                 pairs.append(browser_mod.builtin_tools(allow_local=allow_local))
             except Exception:  # noqa: BLE001 — navegador quebrado não pode derrubar o agente
                 pass
-        if getattr(req, "usar_carteira", True) and owner and feat.get("carteira", True):
+        if usar.get("usar_carteira", True) and owner and feat.get("carteira", True):
             try:
                 from . import notify as notify_mod
                 _notify = lambda rq: notify_mod.notify_request(store, owner, rq)  # noqa: E731
@@ -799,13 +933,13 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                                                               saldo=lambda: app.state.bank.summary_text(owner)))
             except Exception:  # noqa: BLE001 — carteira quebrada não pode derrubar o agente
                 pass
-        if getattr(req, "usar_documentos", True) and owner and feat.get("documentos", True):
+        if usar.get("usar_documentos", True) and owner and feat.get("documentos", True):
             try:
                 from . import workspace as ws_mod
                 pairs.append(ws_mod.account_doc_tools(store, owner))
             except Exception:  # noqa: BLE001 — RAG quebrado não pode derrubar o agente
                 pass
-        if req.usar_conectores and owner and feat.get("conectores", True):
+        if usar.get("usar_conectores", True) and owner and feat.get("conectores", True):
             try:
                 pairs.append(conn_mod.account_toolset(store, owner, allow_local=allow_local))
             except Exception:  # noqa: BLE001 — conector quebrado não pode derrubar o agente
@@ -817,9 +951,18 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         tools, call_tool = conn_mod.merge_toolsets(*pairs) if pairs else ([], None)
         if not tools:
             call_tool = None
+        return tools, call_tool
+
+    def _agente_response(key: dict, req: AgentRequest):
+        if req.max_passos > 20:
+            raise HTTPException(422, {"code": "passos_demais", "message": "ao vivo o limite é 20 passos; para mais, mande background: true"})
+        from . import agent as agent_mod
+        modelo = _agent_model(key, req.model)
+        tools, call_tool = agent_tools(key, {f"usar_{f}": getattr(req, f"usar_{f}", True)
+                                             for f in ("navegador", "carteira", "documentos", "conectores")})
 
         def chat_step(msgs: list[dict]):
-            creq = ChatRequest(model=modelo, messages=msgs, max_tokens=req.max_tokens or 1024)
+            creq = ChatRequest(model=modelo, messages=msgs, max_tokens=req.max_tokens or 2048)
             data, _ = run_chat(key, creq, "openai")
             return (data["choices"][0]["message"].get("content") or "", (data.get("usage") or {}).get("cost_usd", 0.0))
 
@@ -861,7 +1004,12 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         return StreamingResponse(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
 
     @app.post("/v1/agente")
-    def agente(req: AgentRequest, key: dict = Depends(require_key)):
+    def agente(req: AgentRequest, idempotency_key: str | None = Header(default=None, max_length=200), key: dict = Depends(require_key)):
+        extras = req.model_extra or {}
+        if extras.get("background") is True:
+            return background(key, extras, idempotency_key, tipo="agente", mensagem=req.objetivo, model=req.model, max_tokens=req.max_tokens,
+                              max_passos=req.max_passos if "max_passos" in req.model_fields_set else None,
+                              **{f"usar_{f}": getattr(req, f"usar_{f}", True) for f in ("navegador", "carteira", "documentos", "conectores")})
         return _agente_response(key, req)
 
     # ------------------------------------------------------------- MCP (conector do Claude)
@@ -881,18 +1029,54 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             return balance(self.key)
 
         def chat(self, modelo, mensagem, sistema=None, max_tokens=None, temperatura=None) -> str:
-            msgs = []
-            if sistema:
-                msgs.append({"role": "system", "content": sistema})
-            msgs.append({"role": "user", "content": mensagem})
-            extra = {} if temperatura is None else {"temperature": temperatura}
-            req = ChatRequest(model=modelo, messages=msgs, max_tokens=max_tokens or 1024, **extra)
+            """Espera até MCP_WAIT s (os clientes MCP desistem em ~60 s); se não deu, a resposta segue como tarefa."""
+            t = self._nova(efemera=True, model=modelo, mensagem=mensagem, sistema=sistema, temperature=temperatura,
+                           max_tokens=max_tokens or DEFAULT_MAX_OUT)
+            tar, limite = app.state.tarefas, time.monotonic() + mcp_server.MCP_WAIT
+            while time.monotonic() < limite:
+                time.sleep(0.1)
+                t = tar.pegar(t["id"])
+                if t is None:
+                    raise mcp_server.ToolError("a tarefa foi apagada")
+                if t["status"] in ("concluida", "falhou", "pausada"):
+                    tar.apagar(t["id"])  # respondeu na hora: não fica nada guardado
+                    if t["status"] == "concluida":
+                        return t["saida"]
+                    raise mcp_server.ToolError(tar.publico(t, False)["mensagem"] or t["motivo"] or "falha na chamada")
+            tar.por(t["id"], efemera=0)
+            return mcp_server.ainda_rodando(t["id"])
+
+        def _nova(self, efemera: bool = False, **campos) -> dict:
+            from . import tarefas as tarefas_mod
             try:
-                data, _ = run_chat(self.key, req, "openai")
+                body = tarefas_mod.TarefaIn(**{k: v for k, v in campos.items() if v is not None})
+                return app.state.tarefas.nova(self.key, body, None, efemera)
+            except ValueError as e:
+                raise mcp_server.ToolError("parâmetros inválidos") from e
             except HTTPException as e:
                 d = e.detail if isinstance(e.detail, dict) else {"message": str(e.detail)}
                 raise mcp_server.ToolError(d.get("message") or d.get("code") or "falha na chamada") from e
-            return (data["choices"][0]["message"].get("content") or "")
+
+        def criar_tarefa(self, **campos) -> dict:
+            return app.state.tarefas.publico(self._nova(**campos), False)
+
+        def _minha(self, tid: str) -> dict:
+            t = app.state.tarefas.pegar(tid)
+            if not t or t["owner"] != owner_of(self.key):
+                raise mcp_server.ToolError("tarefa não encontrada (ou já apagada)")
+            return t
+
+        def ver_tarefa(self, tid: str, esperar: float = 0) -> dict:
+            limite = time.monotonic() + esperar
+            t = self._minha(tid)
+            while t["status"] in ("fila", "rodando") and time.monotonic() < limite:
+                time.sleep(0.5)
+                t = self._minha(tid)
+            return app.state.tarefas.publico(t)
+
+        def cancelar_tarefa(self, tid: str) -> dict:
+            app.state.tarefas.cancelar_tarefa(self._minha(tid))
+            return app.state.tarefas.publico(self._minha(tid))
 
     _MCP_CLIENT = (Path(__file__).resolve().parent.parent / "connector" / "bx_mcp.py")
 
@@ -911,7 +1095,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         # keepalive: a resposta JSON-RPC vai como um evento quando fica pronta. Métodos rápidos
         # (initialize, tools/list, ping) continuam JSON direto.
         slow = any(isinstance(m, dict) and m.get("method") == "tools/call"
-                   and (m.get("params") or {}).get("name") == "conversar" for m in msgs)
+                   and (m.get("params") or {}).get("name") in ("conversar", "ver_tarefa") for m in msgs)
         if not slow:
             if isinstance(body, list):  # lote JSON-RPC
                 out = [r for r in (mcp_server.handle(m, ex) for m in body) if r is not None]
@@ -1138,6 +1322,20 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     from . import features as features_mod
     features_mod.mount(app, store=store, current_user=acc["current_user"], csrf=acc["csrf"],
                        require_key=require_key, owner_of=owner_of)
+
+    def modelo_padrao(key: dict, pedido: str | None) -> str:
+        sync_forja()
+        mid = _agent_model(key, models.canon(pedido) if pedido else None)
+        if mid is None or models.get(mid) is None or not allowed(key, mid):
+            raise HTTPException(404, {"code": "model_not_found"})
+        if models.get(mid).get("status") != "available":
+            raise HTTPException(503, {"code": "model_unavailable", "message": "modelo ainda sem servidor"})
+        return mid
+    from . import tarefas
+    tarefas.mount(app, store=store, run_chat=run_chat, chat_model=ChatRequest, load_key=load_key, owner_of=owner_of,
+                  estimate=estimate_tokens, ferramentas=agent_tools, modelo_padrao=modelo_padrao, texto_de=message_text,
+                  bloqueio=lambda texto, key, ids: blocked(check(texto, "request", key, ids)), ws=ws,
+                  require_key=require_key, current_user=acc["current_user"], csrf=acc["csrf"], own_key=acc["own_key"], env=env)
     purge_logs()
     return app
 

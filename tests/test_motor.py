@@ -6,6 +6,7 @@ import importlib.util
 import json
 import sys
 import textwrap
+import threading
 import time
 from pathlib import Path
 
@@ -244,3 +245,29 @@ def test_dense_model_still_refused_when_short(tmp_path):
     m = make(tmp_path, ram=20, ram_gb=20)
     m.prepare(m.models[0])
     assert m.models[0].state == "falta RAM"
+
+
+def test_model_waits_its_turn_while_another_is_busy(tmp_path):
+    """Só cabe um modelo: quem chega enquanto o outro responde espera a vez em vez de levar 503."""
+    cfg = {"colibri": {"repo": "nope", "commit": "nope"}, "models": [
+        {"id": i, "aliases": [f"hf.co/x/{i}:Q4"], "repo": f"x/{i}", "revision": "r", "file": f"{i}.gguf",
+         "sha256": SHA, "size": len(BLOB), "ram_gb": 12} for i in ("a", "b")]}
+    m = motor_mod.Motor(tmp_path, cfg, ollama_url="http://ollama.invalid", ram_gb=24, http=hf_transport())
+    c = tmp_path / "colibri/src/c"
+    c.mkdir(parents=True)
+    (c / "qwen36").write_text("")
+    (c / "coli").write_text(FAKE_COLI)
+    (c / "coli").chmod(0o755)
+    cl = TestClient(motor_mod.create_app(m))
+    try:
+        m.prepare(m.models[0])
+        m.prepare(m.models[1])
+        assert [x.state for x in m.models] == ["no ar", "falta RAM"]
+        m.models[0].inflight = 1  # "a" está no meio de uma resposta longa
+        threading.Timer(1.5, lambda: setattr(m.models[0], "inflight", 0)).start()
+        t0 = time.time()
+        r = cl.post("/v1/chat/completions", json={"model": "b", "messages": []})
+        assert r.status_code == 200 and time.time() - t0 > 1.4
+        assert m.models[0].state == "em espera" and m.models[1].inflight == 0
+    finally:
+        m.stop()

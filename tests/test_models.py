@@ -107,7 +107,7 @@ def test_router_turns_thinking_off_for_own_models():
     RouterBrain(cat({"BAIOS_OLLAMA_URL": "http://o:11434"}), "polimata", post=post).complete("s", "p")
     body, timeout = seen[0]
     assert body["enable_thinking"] is False and body["chat_template_kwargs"] == {"enable_thinking": False}
-    assert timeout == 600
+    assert timeout == 3600
 
 
 def test_routing_uses_only_own_models():

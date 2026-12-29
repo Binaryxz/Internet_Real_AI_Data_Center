@@ -298,3 +298,24 @@ body:not(.bx--console) .bx-pagehead > :first-child { margin-bottom: 0; }
 .cx-bar.bx-mt-6 { margin-top: 28px; }
 .dlg .bk-addr + .bx-small { margin-top: 4px; }
 body:not(.bx--console) .bx-nav { gap: 16px; }
+
+/* tarefas longas */
+.tk-list { display: grid; gap: 8px; }
+.tk-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 14px; align-items: center; padding: 12px 16px; border: 1px solid var(--bx-line); border-radius: 12px; color: inherit; text-decoration: none; }
+.tk-row:hover, .tk-row:focus-visible { border-color: var(--bx-mint); }
+.tk-row .bx-tag { justify-self: start; white-space: nowrap; }
+.tk-row__what { display: grid; min-width: 0; }
+.tk-row__what small { color: var(--bx-ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk-row__usd { white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+.tk-head { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.tk-head > div { display: grid; gap: 4px; align-content: start; }
+.tk-head b { font-weight: 500; }
+.tk-out { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; max-height: 65vh; overflow-y: auto; padding: 20px; border: 1px solid var(--bx-line); border-radius: 14px; }
+.tk-step summary { display: flex; gap: 12px; align-items: center; cursor: pointer; }
+.tk-step summary .bx-tag { flex: none; white-space: nowrap; }
+.tk-step summary .bx-small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk-step__txt { margin-top: 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+@media (max-width: 900px) {
+  .tk-row { grid-template-columns: auto minmax(0, 1fr); }
+  .tk-head { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

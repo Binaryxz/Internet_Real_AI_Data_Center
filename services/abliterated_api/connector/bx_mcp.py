@@ -31,7 +31,7 @@ import urllib.request
 BASE = os.environ.get("BINARY_API_BASE", "https://binaryplat.app.runonflux.io").rstrip("/")
 KEY = os.environ.get("BINARY_API_KEY", "")
 URL = BASE + "/mcp"
-TIMEOUT = 300  # modelos em CPU podem demorar
+TIMEOUT = 300  # sem nenhum byte; o que passa de 45 s vira tarefa no servidor (ver_tarefa)
 
 
 def _rid(line: str):
@@ -53,6 +53,9 @@ def forward(line: str) -> str | None:
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             body = r.read().decode("utf-8")
+            if "text/event-stream" in (r.headers.get("Content-Type") or ""):
+                # chamada demorada: vêm comentários ": keepalive" e, no fim, a resposta num "data:"; o Claude espera só o JSON
+                body = "\n".join(x[5:].strip() for x in body.splitlines() if x.startswith("data:"))
             return body if body.strip() else None  # 202 (notificação) não tem corpo
     except urllib.error.HTTPError as e:
         return _error(line, "chave inválida: confira BINARY_API_KEY" if e.code == 401 else f"HTTP {e.code}")

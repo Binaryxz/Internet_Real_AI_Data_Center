@@ -163,7 +163,7 @@ class RouterBrain:
                 else:
                     local = m.endpoint == "ollama"
                     out = chat(ep.url(self.env), m.model, system, prompt, max_tokens, ep.key(self.env),
-                               float(self.env.get("BAIOS_LOCAL_TIMEOUT", "600")) if local else self.timeout,
+                               float(self.env.get("BAIOS_LOCAL_TIMEOUT", "3600")) if local else self.timeout,
                                post=self.post, no_think=local)
             except (httpx.HTTPError, KeyError, IndexError, ValueError, subprocess.SubprocessError, OSError) as e:
                 self.attempts.append({"model": m.id, "ok": False, "error": type(e).__name__})
@@ -193,7 +193,7 @@ class RouterBrain:
                     yield text
                 return
             local = m.endpoint == "ollama"
-            timeout = float(self.env.get("BAIOS_LOCAL_TIMEOUT", "600")) if local else self.timeout
+            timeout = float(self.env.get("BAIOS_LOCAL_TIMEOUT", "3600")) if local else self.timeout
             gen = stream_chat(ep.url(self.env), m.model, system, prompt, max_tokens, ep.key(self.env),
                               timeout, no_think=local)
             try:

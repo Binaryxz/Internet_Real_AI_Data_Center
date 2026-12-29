@@ -25,6 +25,7 @@ function svgel(tag, attrs, ...kids) {
   return n;
 }
 const ICONS = {
+  clock: [["circle", { cx: 12, cy: 12, r: 8.5 }], "M12 7v5l3.5 2"],
   heart: ["M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"],
   grid: ["M4 4h7v7H4z", "M13 4h7v7h-7z", "M4 13h7v7H4z", "M13 13h7v7h-7z"],
   key: [["circle", { cx: 7.5, cy: 7.5, r: 4.5 }], "M11 11l8.5 8.5", "M16 16.5l2.6-2.6"],
@@ -88,6 +89,10 @@ function toast(msg, err = false) {
 }
 
 const ERR = {
+  tarefas_demais: "Você já tem 20 tarefas ativas. Espere uma terminar ou cancele alguma.",
+  tarefa_nao_encontrada: "Esta tarefa não existe mais. Ela pode ter sido apagada ou expirado.",
+  texto_grande_demais: "O texto passa do limite de 4 milhões de caracteres.",
+  upstream_interrupted: "A resposta foi interrompida no servidor do modelo. O que já saiu continua valendo.",
   claim_not_found: "Código de posse não encontrado. Confira se copiou inteiro.",
   already_claimed: "Esta IA já tem dono.",
   not_owner: "Só o dono da IA pode fazer isso.",
@@ -283,6 +288,7 @@ const ROUTES = {
   "console/creditos": { area: "console", nav: "console/creditos", page: pageCredits },
   "console/mcp": { area: "console", nav: "console/mcp", page: pageMcp },
   "console/agente": { area: "console", nav: "console/agente", page: pageAgent },
+  "console/tarefas": { area: "console", nav: "console/tarefas", page: pageTasks },
   "console/conectores": { area: "console", nav: "console/conectores", page: pageConnectors },
   admin: { area: "admin", nav: "admin", page: adminHome },
   "admin/contas": { area: "admin", nav: "admin/contas", page: adminAccounts },
@@ -297,7 +303,7 @@ const ROUTES = {
 const NAV = {
   public: [["", "Início"], ["precos", "Modelos e preços"], ["cyber", "Cyber"], ["hospedagem", "Hospedagem"], ["comunidade", "Comunidade"], ["comparativo", "Comparativo"], ["docs", "Documentação"]],
   console: [["console", "Visão geral"], ["console/chaves", "Chaves"], ["console/uso", "Uso"], ["console/politicas", "Políticas"],
-    ["console/playground", "Playground"], ["console/agente", "Agente contínuo"], ["console/conectores", "Conectores"], ["console/prompts", "Prompts e RAG"], ["console/ias", "Minhas IAs"], ["console/hospedagem", "Hospedagem"], ["console/carteira", "Carteira"], ["console/creditos", "Créditos"], ["console/mcp", "Conectar no Claude"], ["docs", "Documentação"]],
+    ["console/playground", "Playground"], ["console/agente", "Agente contínuo"], ["console/tarefas", "Tarefas longas"], ["console/conectores", "Conectores"], ["console/prompts", "Prompts e RAG"], ["console/ias", "Minhas IAs"], ["console/hospedagem", "Hospedagem"], ["console/carteira", "Carteira"], ["console/creditos", "Créditos"], ["console/mcp", "Conectar no Claude"], ["docs", "Documentação"]],
   admin: [["admin", "Visão geral"], ["admin/contas", "Contas"], ["admin/pagamentos", "Pagamentos"], ["admin/integracoes", "Integrações"], ["admin/creditos", "Recargas"], ["admin/chaves", "Chaves diretas"],
     ["admin/politicas", "Políticas globais"], ["admin/modelos", "Modelos"], ["admin/hospedagem", "Hospedagem"], ["admin/comunidade", "Comunidade"], ["admin/uso", "Uso"]],
 };
@@ -306,6 +312,7 @@ function parseHash() {
   const raw = location.hash.replace(/^#\/?/, "");
   const [path, sub] = raw.startsWith("docs/") ? ["docs", raw.slice(5)]
     : raw.startsWith("comparativo/") ? ["comparativo", raw.slice(12)]
+    : raw.startsWith("console/tarefas/") ? ["console/tarefas", raw.slice(16)]
     : raw.startsWith("comunidade/") ? ["comunidade/ia", raw.slice(11)] : [raw, ""];
   return { path: ROUTES[path] ? path : "", sub };
 }
@@ -338,9 +345,9 @@ async function render() {
 
 // ---------------------------------------------------------- shell do console
 const AREA_ICON = { console: "grid", "console/chaves": "key", "console/uso": "bars", "console/politicas": "shield",
-  "console/playground": "play", "console/agente": "bolt", "console/conectores": "plug", "console/prompts": "database", "console/ias": "sparkle", "console/hospedagem": "globe", "console/carteira": "coin", "console/creditos": "wallet", "console/mcp": "link", docs: "book" };
+  "console/playground": "play", "console/agente": "bolt", "console/tarefas": "clock", "console/conectores": "plug", "console/prompts": "database", "console/ias": "sparkle", "console/hospedagem": "globe", "console/carteira": "coin", "console/creditos": "wallet", "console/mcp": "link", docs: "book" };
 const TABBAR = [["console", "Início", "grid"], ["console/playground", "Playground", "play"], ["console/carteira", "Carteira", "coin"], ["console/conectores", "Conectores", "plug"]];
-const RAIL = [[null, ["console", "console/playground", "console/agente", "console/conectores", "console/carteira"]],
+const RAIL = [[null, ["console", "console/playground", "console/agente", "console/tarefas", "console/conectores", "console/carteira"]],
   ["Criar", ["console/prompts", "console/ias", "console/politicas", "console/hospedagem"]],
   ["Integrar", ["console/chaves", "console/uso", "console/creditos", "console/mcp", "docs"]]];
 const TAB_AREAS = TABBAR.map(([p]) => p);
@@ -543,6 +550,7 @@ const DOCS = [
     h("p", {}, "1. Crie uma chave em Console → Chaves. Ela aparece uma única vez."),
     h("p", {}, "2. Aponte seu SDK para a base URL abaixo e chame um modelo."),
     code(`Base URL (OpenAI):    ${BASE}/v1\nBase URL (Anthropic): ${BASE}`),
+    h("p", {}, "3. O pedido vai demorar (texto enorme, documento grande, horas de trabalho)? Mande \"background\": true no mesmo endpoint: ele devolve um id e roda no servidor por até 72 horas. Veja ", h("a", { class: "bx-link", href: "#/docs/tarefas" }, "Tarefas longas"), "."),
     h("h3", { class: "bx-h3" }, "curl"), code(CURL()),
     h("h3", { class: "bx-h3" }, "Python (SDK da OpenAI)"),
     code(`from openai import OpenAI\n\nclient = OpenAI(base_url="${BASE}/v1", api_key="bx_SUA_CHAVE")\nr = client.chat.completions.create(\n    model="qwen3.8-binary-27b",\n    messages=[{"role": "user", "content": "Olá"}],\n    max_tokens=300,\n)\nprint(r.choices[0].message.content)`),
@@ -557,6 +565,7 @@ const DOCS = [
     h("p", {}, "POST /v1/chat/completions — formato OpenAI. Campos aceitos: model, messages, max_tokens ou max_completion_tokens, temperature, top_p, stop, seed, include_reasoning (padrão true) e policy_ids."),
     code(`{\n  "model": "qwen3.8-binary-27b",\n  "messages": [\n    {"role": "system", "content": "Responda em português."},\n    {"role": "user", "content": "..."}\n  ],\n  "max_tokens": 800,\n  "policy_ids": ["pol_abc123"]\n}`),
     h("p", {}, "A resposta inclui usage.cost_usd com o custo exato do pedido. Com stream: true a resposta vem em SSE (formato OpenAI) e o último pedaço traz usage com cost_usd."),
+    h("p", {}, "Resposta demorada: com stream: true mandamos um sinal de vida (comentário SSE) a cada 10 s, inclusive enquanto o modelo lê um prompt longo. Sem stream, se passar de 20 s o corpo começa com espaços em branco até o JSON ficar pronto; o status já saiu como 200, então confira se veio o campo error. Sem max_tokens, o limite é 4.096. Para minutos ou horas de trabalho, prefira Tarefas longas."),
     h("p", {}, "Campos extras: prompt_id e variables (prompt salvo), collection_ids e rag_top_k (RAG). Veja Prompts e RAG."),
   ]],
   ["messages", "Messages (Anthropic)", () => [
@@ -595,7 +604,7 @@ curl ${BASE}/v1/chat/completions -H "Authorization: Bearer bx_SUA_CHAVE" -H "Con
   ]],
   ["agente", "Agente contínuo (metas)", () => [
     h("p", {}, "POST /v1/agente — dê uma meta (objetivo) e o agente trabalha em passos até concluir: pensa, usa ferramentas (conectores, navegador de leitura, carteira, documentos/RAG da conta) e segue sozinho. A resposta vem em SSE (streaming), com keepalive, e você acompanha cada passo ao vivo."),
-    h("p", {}, "Campos: objetivo (a meta, obrigatório), model, max_passos (1–20, padrão 6), max_tokens, e os interruptores usar_conectores, usar_navegador, usar_carteira, usar_documentos (todos padrão true; o agente só usa a capacidade se a conta tiver essa feature ligada — veja Recursos da conta)."),
+    h("p", {}, "Campos: objetivo (a meta, obrigatório), model, max_passos (1–20, padrão 6), max_tokens por passo (padrão 2048), e os interruptores usar_conectores, usar_navegador, usar_carteira, usar_documentos (todos padrão true; o agente só usa a capacidade se a conta tiver essa feature ligada — veja Recursos da conta)."),
     code(`curl ${BASE}/v1/agente -N -H "Authorization: Bearer bx_SUA_CHAVE" -H "Content-Type: application/json" \\
   -d '{"objetivo":"Pesquise o preço do BTC hoje e resuma em 3 linhas","max_passos":6,"usar_navegador":true}'
 # SSE: cada "data:" é um passo do agente`),
@@ -609,7 +618,52 @@ curl ${BASE}/v1/chat/completions -H "Authorization: Bearer bx_SUA_CHAVE" -H "Con
       ["concluido", "true quando o agente deu a meta por cumprida"],
       ["ultimo", "true no último evento (concluído ou atingiu max_passos)"],
     ]),
+    h("p", {}, "Precisa de mais de 20 passos ou não quer manter a conexão aberta? Mande \"background\": true (até 5.000 passos, 72 horas). Veja Tarefas longas."),
     h("p", {}, "A carteira no agente é só proposta: ele lista carteiras e PROPÕE envios/compras; quem aprova é você. No console, key_id escolhe a chave que paga o agente."),
+  ]],
+  ["tarefas", "Tarefas longas (até 72 h)", () => [
+    h("p", {}, "Use para resposta muito longa, documento grande ou agente que trabalha por horas. POST /v1/tarefas devolve um id na hora (202) e o trabalho segue no servidor: conexão que cai, limite de tempo do seu cliente e reinício do servidor não perdem nada."),
+    code(`# 1. criar
+curl ${BASE}/v1/tarefas -H "Authorization: Bearer bx_SUA_CHAVE" -H "Content-Type: application/json" -H "Idempotency-Key: livro-1" \\
+  -d '{"model":"qwen3.6-binary-35b-a3b","mensagem":"Escreva um manual completo sobre hortas urbanas","max_tokens":60000,"max_horas":72,"max_usd":3}'
+# 2. consultar quando quiser (ou uma vez por minuto)
+curl ${BASE}/v1/tarefas/tar_… -H "Authorization: Bearer bx_SUA_CHAVE"
+# 3. ou acompanhar ao vivo (se cair, mande Last-Event-ID com o último id recebido)
+curl -N ${BASE}/v1/tarefas/tar_…/eventos -H "Authorization: Bearer bx_SUA_CHAVE"`),
+    h("h3", { class: "bx-h3" }, "Nos endpoints que você já usa"),
+    h("p", {}, "Mande \"background\": true em /v1/chat/completions, /v1/messages ou /v1/agente. O formato do pedido não muda e a resposta é a tarefa (202), com id e url. Aceitam também max_horas, max_usd, guardar_horas, avisar e Idempotency-Key."),
+    code(`# SDK da OpenAI
+r = client.chat.completions.with_raw_response.create(
+    model="qwen3.6-binary-35b-a3b",
+    messages=[{"role": "user", "content": "Escreva um livro sobre hortas"}],
+    max_tokens=60000,
+    extra_body={"background": True, "max_horas": 72, "max_usd": 3},
+)
+tarefa = r.http_response.json()   # {"id": "tar_…", "status": "fila", "url": "/v1/tarefas/tar_…"}`),
+    h("h3", { class: "bx-h3" }, "Campos"),
+    table([{ label: "Campo", get: (r) => h("span", { class: "bx-hash" }, r[0]) }, { label: "O que é", get: (r) => r[1] }], [
+      ["tipo", "resposta (padrão) ou agente (trabalha em passos com as ferramentas da conta)"],
+      ["mensagem / sistema / messages", "o pedido: um texto simples ou a lista no formato OpenAI. Até 4 milhões de caracteres"],
+      ["max_horas", "prazo, de poucos minutos a 72 (padrão 24)"],
+      ["max_usd", "limite de gasto (padrão 5). Ao chegar nele a tarefa pausa e você decide se retoma"],
+      ["max_tokens", "tamanho da resposta inteira, até 1.000.000 (padrão 32.000)"],
+      ["max_passos", "só no agente, até 5.000 (padrão 200)"],
+      ["guardar_horas", "por quanto tempo o resultado fica depois de terminar, de 1 a 168 (padrão 24)"],
+      ["avisar", "true manda aviso no WhatsApp ou e-mail configurado na conta"],
+      ["prompt_id, collection_ids, policy_ids, temperature, usar_*", "iguais aos das outras rotas"],
+    ]),
+    table([{ label: "Rota", get: (r) => h("span", { class: "bx-hash" }, r[0]) }, { label: "Para quê", get: (r) => r[1] }], [
+      ["POST /v1/tarefas", "criar. Com Idempotency-Key, repetir o envio não cria outra"],
+      ["GET /v1/tarefas", "listar as 100 últimas"],
+      ["GET /v1/tarefas/{id}", "status, progresso, custo_usd e resultado (o que já foi escrito)"],
+      ["GET /v1/tarefas/{id}/eventos", "acompanhar em SSE, com retomada"],
+      ["POST /v1/tarefas/{id}/cancelar", "parar e ficar com o que já saiu"],
+      ["POST /v1/tarefas/{id}/retomar", "continuar uma tarefa pausada ou que falhou; aceita max_usd novo"],
+      ["DELETE /v1/tarefas/{id}", "apagar tudo do servidor"],
+    ]),
+    h("p", {}, "status: fila, rodando, pausada, concluida, falhou, cancelada ou prazo_esgotado. Se o modelo cair ou estiver ocupado, a tarefa espera e tenta de novo sozinha até o prazo."),
+    h("p", {}, "Texto maior que a memória do modelo é lido em partes, com anotações, e a resposta sai dessas anotações: ótimo para resumir e procurar, menos fiel para copiar trechos inteiros. Respostas longas são escritas em trechos emendados, e cada trecho relê parte do anterior, o que conta como tokens de entrada."),
+    h("p", {}, "Privacidade: esta é a única rota que guarda texto, porque precisa dele para continuar. O pedido é apagado quando a tarefa conclui, é cancelada ou vence; o resultado, em guardar_horas ou no DELETE. Tarefa pausada expira em 7 dias."),
   ]],
   ["heartbeat", "Heartbeat (Binary AI OS)", () => [
     h("p", {}, "O heartbeat é do Binary AI OS (Polímata), não desta API: ele deixa um agente encerrar a si mesmo ou criar uma cópia para seguir o objetivo. Usa a chave do OS (viewer para ler, operator para mudar), não a chave bx_. A cópia nasce desligada, tem teto por pipeline e nada passa por cima da aprovação humana."),
@@ -672,6 +726,8 @@ curl -X POST ${BASE}/v1/presets/pentester/install -H "Authorization: Bearer bx_S
       ["404", "model_not_found", "Modelo inexistente ou não liberado para a chave."],
       ["429", "rate_limited", "Passou do rpm da chave. Espere alguns segundos."],
       ["502", "upstream_error", "O servidor de inferência falhou. Pode tentar de novo."],
+      ["no fluxo", "upstream_interrupted", "A resposta caiu no meio. O que já saiu vale e foi cobrado; peça para continuar ou use uma tarefa."],
+      ["504", "upstream_timeout", "O modelo passou 1 hora sem responder. Use uma tarefa longa."],
       ["503", "model_unavailable", "O modelo ainda não tem servidor."],
     ]),
   ]],
@@ -689,9 +745,9 @@ function pagePrivacy() {
     pagehead("Dados", "O que guardamos e o que não guardamos"),
     h("div", { class: "st-split" },
       h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Guardamos"), h("p", { class: "bx-prose" },
-        "Da conta: email (ou só o número da conta), hash da senha (scrypt), saldo, total gasto e versão dos termos aceita. Do serviço: totais do dia por modelo somados de todos os clientes (pedidos, tokens, custo), sem chave, conta, hora ou IP. Recargas e pagamentos. O que você mesmo salva: prompts de sistema e arquivos das bases de conhecimento (RAG), até você apagar. Se você ligar o histórico de uso no console, guardamos o seu registro por pedido (sem texto) até você desligar.")),
+        "Da conta: email (ou só o número da conta), hash da senha (scrypt), saldo, total gasto e versão dos termos aceita. Do serviço: totais do dia por modelo somados de todos os clientes (pedidos, tokens, custo), sem chave, conta, hora ou IP. Recargas e pagamentos. O que você mesmo salva: prompts de sistema e arquivos das bases de conhecimento (RAG), até você apagar. Se você ligar o histórico de uso no console, guardamos o seu registro por pedido (sem texto) até você desligar. Tarefas longas: para poder continuar por horas, o texto fica no servidor enquanto a tarefa existe. O pedido some quando ela conclui; o resultado, no prazo que você escolher ou quando apagar.")),
       h("div", { class: "st-card" }, h("h3", { class: "bx-h3" }, "Não guardamos"), h("p", { class: "bx-prose" },
-        "Logs. O texto dos pedidos e das respostas, nem um hash dele. Registro por pedido (horário, IP, chave, modelo, tokens, status). Nada do playground: a conversa vive só na aba do navegador. Chaves de API ficam só como SHA-256."))),
+        "Logs. O texto dos pedidos e das respostas, nem um hash dele (a exceção são as tarefas longas que você criar). Registro por pedido (horário, IP, chave, modelo, tokens, status). Nada do playground: a conversa vive só na aba do navegador. Chaves de API ficam só como SHA-256."))),
     h("p", { class: "bx-small bx-muted bx-mt-6" }, "Os logs de acesso do servidor web são desligados e as linhas por pedido dos motores dos modelos são filtradas antes de chegar ao disco. O banco apaga zerando o que foi apagado. Os pesos rodam em servidores da Binary; o texto não é enviado a terceiros. O provedor de rede vê que houve uma conexão, como em qualquer site.")));
 }
 
@@ -1821,8 +1877,18 @@ async function pagePlayground() {
     .map((m) => h("div", { class: `st-msg st-msg--${m.role}` }, m.content)));
   draw();
   const send = h("button", { class: "bx-btn", type: "submit" }, "Enviar");
+  const asTask = btn("Rodar como tarefa longa", async () => {
+    const text = msg.value.trim();
+    if (!text) { toast("Escreva a mensagem primeiro.", true); return; }
+    save();
+    await startTask({ tipo: "resposta", key_id: key.value, model: model.value, temperature: +temp.value,
+      messages: [...(system.value.trim() ? [{ role: "system", content: system.value.trim() }] : []),
+        ...PG.history.filter((m) => m.role !== "note" && m.content), { role: "user", content: text }],
+      prompt_id: prompt.value || null, variables: prompt.value ? variables() : null,
+      collection_ids: checkedIn(kbBox).length ? checkedIn(kbBox) : null });
+  }, "bx-btn--ghost bx-btn--sm", { type: "button" });
   const form = h("form", { class: "bx-stack-v" }, field("Mensagem", msg), h("div", { class: "bx-hstack" }, send,
-    h("button", { class: "bx-btn bx-btn--ghost bx-btn--plain bx-btn--sm", type: "button", onclick: () => { PG.history = []; meta.textContent = ""; draw(); } }, "Limpar conversa"), meta));
+    h("button", { class: "bx-btn bx-btn--ghost bx-btn--plain bx-btn--sm", type: "button", onclick: () => { PG.history = []; meta.textContent = ""; draw(); } }, "Limpar conversa"), asTask, meta));
   const save = () => Object.assign(PG, { key: key.value, model: model.value, temp: temp.value, max: maxTok.value, system: system.value,
     prompt: prompt.value, vars: vars.value, kbs: checkedIn(kbBox) });
   [key, model, temp, maxTok, system, prompt, vars, kbBox].forEach((i) => i.addEventListener("change", save));
@@ -1891,8 +1957,10 @@ async function pagePlayground() {
         if (fin?.usage) { pt += fin.usage.prompt_tokens || 0; ct += fin.usage.completion_tokens || 0; cost += fin.usage.cost_usd || 0; }
         if (fin?.rag_sources?.length) sources = fin.rag_sources;
         const cut = fin?.choices?.[0]?.finish_reason === "length";
-        if (!cut || fin?.error || rounds >= 6 || !asst.content) break;
+        const fell = !fin || fin.error?.code === "upstream_interrupted"; // caiu no meio: segue de onde parou
+        if (!(cut || fell) || (fin?.error && !fell) || rounds >= 20 || !asst.content) break;
         meta.textContent = `continuando a resposta (${rounds})…`;
+        convo.splice(messages.length); // o balão inteiro entra uma vez só, não a cada rodada
         convo.push({ role: "assistant", content: asst.content });
         convo.push({ role: "user", content: "Continue exatamente de onde parou, sem repetir o que já escreveu nem recomeçar." });
       }
@@ -2062,7 +2130,10 @@ async function pageMcp() {
 }`;
   const copyBtn = (text) => btn("Copiar", async () => { await navigator.clipboard.writeText(text); toast("Copiado."); }, "bx-btn--plain");
   const tools = [
-    ["conversar", "fala com um modelo obliterado — desconta do saldo, sem logs"],
+    ["conversar", "fala com um modelo obliterado e desconta do saldo; se passar de 45 s, vira tarefa"],
+    ["criar_tarefa", "cria uma tarefa longa, de até 72 horas, que segue no servidor com a conversa fechada"],
+    ["ver_tarefa", "mostra o andamento e o texto já pronto de uma tarefa"],
+    ["cancelar_tarefa", "para uma tarefa e guarda o que já saiu"],
     ["listar_modelos", "lista os modelos disponíveis agora e os preços"],
     ["saldo", "mostra o saldo da conta ligada à chave"],
   ];
@@ -2094,6 +2165,153 @@ async function pageMcp() {
         h("div", { class: "bx-hstack" }, tag(n, "deep"), h("span", { class: "bx-small bx-muted" }, d))))));
 }
 
+// ------------------------------------------------------------------ tarefas longas
+const TASK_ST = { fila: ["na fila", "wait"], rodando: ["rodando", "deep"], pausada: ["pausada", "wait"], concluida: ["concluída", "ok"],
+  falhou: ["falhou", "bad"], cancelada: ["cancelada", ""], prazo_esgotado: ["prazo esgotado", "wait"] };
+const taskTag = (t) => tag(...(TASK_ST[t.status] || [t.status]));
+const taskLive = (t) => t.status === "fila" || t.status === "rodando";
+async function startTask(body) {
+  const { data } = await api("/account/tarefas", { method: "POST", body: Object.fromEntries(Object.entries(body).filter(([, v]) => v !== null && v !== undefined && v !== "")) });
+  toast("Tarefa criada. Pode fechar a aba: ela segue no servidor.");
+  location.hash = `#/console/tarefas/${data.id}`;
+}
+const taskProgress = (t) => {
+  const p = t.progresso || {};
+  if (p.fase === "lendo") return `lendo o material: ${fmt(p.partes_lidas)} de ${fmt(p.partes)} partes`;
+  if (t.tipo === "agente") return `${fmt(p.passos)} passo(s)`;
+  return `${fmt(t.caracteres)} caracteres`;
+};
+
+async function pageTasks(id) {
+  if (id) return pageTask(id);
+  const keys = (await get("/account/keys")).filter((k) => k.active);
+  if (!keys.length) {
+    return wrap(pagehead("Trabalho em segundo plano", "Tarefas longas", "Uma tarefa usa uma das suas chaves e o saldo da conta. Crie uma chave primeiro."),
+      h("div", { class: "st-card" }, h("a", { class: "bx-btn", href: "#/console/chaves" }, "Criar chave")));
+  }
+  let tipo = "resposta";
+  const key = select(keys.map((k) => [k.id, `${k.name} · ${k.project}`]));
+  const model = select([["", "Automático"], ...S.models.filter((m) => m.status === "available").map((m) => [m.id, m.id])]);
+  const text = h("textarea", { class: "bx-textarea", id: `f${++uid}`, rows: 9 });
+  const horas = select([["1", "1 hora"], ["6", "6 horas"], ["24", "24 horas"], ["48", "48 horas"], ["72", "72 horas"]], { value: "24" });
+  const teto = input({ type: "number", min: 0.01, step: 0.01, value: 5 });
+  const tam = input({ type: "number", min: 1, max: 1000000, value: 32000 });
+  const passos = input({ type: "number", min: 1, max: 5000, value: 200 });
+  const guarda = select([["1", "1 hora"], ["24", "24 horas"], ["72", "3 dias"], ["168", "7 dias"]], { value: "24" });
+  const aviso = h("input", { type: "checkbox", id: `f${++uid}` });
+  const tamF = field("Tamanho máximo da resposta (tokens)", tam), pasF = field("Máximo de passos", passos);
+  const hint = () => {
+    tamF.hidden = tipo !== "resposta"; pasF.hidden = tipo !== "agente";
+    text.placeholder = tipo === "agente" ? "O objetivo do agente. Ex.: pesquise dez fornecedores, compare preços e escreva um relatório."
+      : "O pedido completo. Pode colar um documento inteiro: texto maior que a memória do modelo é lido em partes.";
+  };
+  hint();
+  const file = h("input", { type: "file", id: `f${++uid}`, accept: ".txt,.md,.csv,.json,.log,.html,.xml", hidden: true });
+  file.addEventListener("change", async () => {
+    const f = file.files[0];
+    if (!f) return;
+    if (f.size > 8 * 1048576) { toast("Arquivo maior que 8 MB.", true); return; }
+    text.value = `${text.value.trim()}\n\n${await f.text()}`.trim();
+    file.value = "";
+    toast(`${f.name} entrou no pedido.`);
+  });
+  const go = h("button", { class: "bx-btn", type: "submit" }, "Criar tarefa");
+  const form = h("form", { class: "st-card st-form" },
+    segmented([["resposta", "Resposta longa"], ["agente", "Agente com ferramentas"]], tipo, (v) => { tipo = v; hint(); }),
+    field("Pedido", text), h("div", { class: "bx-hstack" }, go, btn("Anexar texto", () => file.click(), "bx-btn--ghost", { type: "button" }), file));
+  form.addEventListener("submit", busy(go, async () => {
+    if (!text.value.trim()) { toast("Escreva o pedido.", true); return; }
+    await startTask({ tipo, mensagem: text.value.trim(), key_id: key.value, model: model.value, max_horas: +horas.value, max_usd: +teto.value,
+      max_tokens: +tam.value, max_passos: +passos.value, guardar_horas: +guarda.value, avisar: aviso.checked });
+  }));
+  const list = h("div", { class: "tk-list" });
+  const draw = async () => {
+    const ts = (await get("/account/tarefas")).data;
+    list.replaceChildren(...(ts.length ? ts.map((t) => h("a", { class: "tk-row", href: `#/console/tarefas/${t.id}` },
+      taskTag(t), h("span", { class: "tk-row__what" }, t.tipo === "agente" ? "Agente" : "Resposta", h("small", {}, `${when(t.criada)} · ${t.model}`)),
+      h("span", { class: "bx-small bx-muted" }, taskProgress(t)), h("span", { class: "tk-row__usd" }, usdTiny(t.custo_usd))))
+      : [h("p", { class: "bx-small bx-muted" }, "Nenhuma tarefa ainda.")]));
+  };
+  await draw();
+  const tick = setInterval(() => { // para sozinho ao sair da página
+    if (!list.isConnected) { clearInterval(tick); return; }
+    if (!document.hidden) draw().catch(() => {});
+  }, 5000);
+  return wrap(
+    pagehead("Trabalho em segundo plano", "Tarefas longas",
+      "Para respostas enormes, documentos grandes e agentes que trabalham por horas. A tarefa roda no servidor por até 72 horas, mesmo com a aba fechada, e volta de onde parou se algo cair.",
+      [h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/docs/tarefas" }, "Usar pela API")]),
+    h("div", { class: "st-split" },
+      h("div", { class: "bx-stack-v" }, form, h("h2", { class: "bx-h3" }, "Suas tarefas"), list),
+      h("div", { class: "st-card st-form" }, field("Chave", key), field("Modelo", model), field("Prazo", horas), field("Limite de gasto (US$)", teto), tamF, pasF,
+        field("Guardar o resultado por", guarda),
+        h("label", { class: "bx-check", for: aviso.id }, aviso, h("span", {}, "Avisar no WhatsApp ou e-mail quando terminar")),
+        h("p", { class: "bx-small bx-muted" }, "O aviso usa o canal configurado em ", h("a", { class: "bx-link", href: "#/console/carteira" }, "Carteira"), "."),
+        h("p", { class: "bx-small bx-muted" }, "Para poder continuar, o texto fica no servidor enquanto a tarefa roda. O pedido é apagado quando ela conclui, e o resultado no prazo acima ou quando você apagar."))));
+}
+
+async function pageTask(id) {
+  const url = `/account/tarefas/${id}`;
+  let t = await get(url), body = "", seen = false;
+  const out = h("div", { class: "tk-out", "aria-live": "off" });
+  const steps = h("div", { class: "bx-stack-v" });
+  const head = h("div", { class: "st-card tk-head" });
+  const note = h("p", { class: "bx-prose", role: "status" });
+  const acts = h("div", { class: "bx-hstack" });
+  const kv = (k, v) => h("div", {}, h("span", { class: "bx-small bx-muted" }, k), h("b", {}, v));
+  const act = (path, b) => async () => { t = { ...t, ...(await api(url + path, { method: "POST", body: b || {} })).data }; draw(); if (taskLive(t)) listen(); };
+  const draw = () => {
+    head.replaceChildren(kv("Situação", taskTag(t)), kv("Andamento", taskProgress({ ...t, caracteres: body.length })), kv("Gasto", `${usdTiny(t.custo_usd)} de ${usd(t.max_usd)}`),
+      kv(taskLive(t) ? "Prazo" : "Apaga sozinha", when(taskLive(t) ? t.prazo : t.apaga_em)));
+    note.textContent = t.mensagem || (t.status === "fila" ? "Esperando a vez. Os modelos atendem um pedido por vez." : t.status === "rodando" ? "Trabalhando. Pode fechar esta página." : "");
+    note.hidden = !note.textContent;
+    acts.replaceChildren(...[
+      body ? btn("Copiar", async () => { await navigator.clipboard.writeText(body); toast("Copiado."); }, "bx-btn--sm") : null,
+      body ? btn("Baixar .md", () => {
+        const a = h("a", { href: URL.createObjectURL(new Blob([body], { type: "text/markdown" })), download: `${id}.md` });
+        a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      }, "bx-btn--ghost bx-btn--sm") : null,
+      t.status === "pausada" || (t.status === "falhou" && t.motivo !== "policy_blocked")
+        ? btn("Retomar", t.motivo === "limite_de_gasto" ? act("/retomar", { max_usd: t.max_usd * 2 }) : act("/retomar"), "bx-btn--sm") : null,
+      taskLive(t) || t.status === "pausada" ? btn("Cancelar", act("/cancelar"), "bx-btn--ghost bx-btn--sm") : null,
+      btn("Apagar", async () => {
+        if (!confirm("Apagar a tarefa e o resultado do servidor?")) return;
+        await api(url, { method: "DELETE" }); location.hash = "#/console/tarefas";
+      }, "bx-btn--ghost bx-btn--sm"),
+    ].filter(Boolean));
+    out.hidden = !body && t.tipo === "agente";
+    if (!body) out.textContent = taskLive(t) ? "O texto aparece aqui conforme é escrito." : "Sem texto.";
+    if (t.motivo === "limite_de_gasto") note.textContent = `A tarefa chegou ao limite de ${usd(t.max_usd)}. Retomar dobra o limite para ${usd(t.max_usd * 2)}.`;
+  };
+  let es = null;
+  const listen = () => { // o navegador reconecta sozinho e diz de onde parou (Last-Event-ID)
+    es?.close();
+    es = new EventSource(`${url}/eventos?desde=${body.length}-${steps.children.length}`);
+    es.onmessage = (m) => {
+      if (seen && !out.isConnected) { es.close(); return; }
+      seen = seen || out.isConnected;
+      if (m.data === "[DONE]") { es.close(); return; }
+      const ev = JSON.parse(m.data);
+      if (ev.texto !== undefined && ev.ate !== undefined) {
+        const end = out.scrollHeight - out.scrollTop - out.clientHeight < 60;
+        if (!body) out.textContent = "";
+        body += ev.texto; out.append(ev.texto);
+        if (end) out.scrollTop = out.scrollHeight;
+      } else if (ev.object === "tarefa") { t = { ...t, ...ev }; } else if (ev.passo) { steps.append(taskStep(ev)); }
+      draw();
+    };
+  };
+  draw(); listen();
+  return wrap(
+    pagehead(t.tipo === "agente" ? "Agente em segundo plano" : "Resposta longa", "Tarefa", `Criada em ${when(t.criada)} · ${t.model}`,
+      [h("a", { class: "bx-btn bx-btn--sm bx-btn--ghost", href: "#/console/tarefas" }, "Todas as tarefas")]),
+    h("div", { class: "bx-stack-v" }, head, note, acts, out, steps));
+}
+const taskStep = (ev) => h("details", { class: "st-card tk-step" },
+  h("summary", {}, ev.ferramenta ? tag("Ferramenta", "wait") : tag(`Passo ${ev.passo}`, ev.concluido ? "ok" : "deep"),
+    h("span", { class: "bx-small" }, ev.ferramenta || (ev.chamada ? `chamou ${ev.chamada.ferramenta}` : (ev.texto || "").replace(/\s+/g, " ").slice(0, 110)))),
+  h("div", { class: "tk-step__txt" }, ev.ferramenta ? ev.resultado : ev.texto));
+
 async function pageAgent() {
   const keys = (await get("/account/keys")).filter((k) => k.active);
   if (!keys.length) {
@@ -2105,7 +2323,7 @@ async function pageAgent() {
   const key = select(keys.map((k) => [k.id, `${k.name} · ${k.project}`]));
   const model = select([["", "Automático"], ...avail.map((m) => [m.id, m.id])]);
   const steps = input({ type: "number", min: 1, max: 20, value: 6 });
-  const maxTok = input({ type: "number", min: 1, max: 8192, value: 1024 });
+  const maxTok = input({ type: "number", min: 1, max: 8192, value: 2048 });
   const fd = await get("/account/features").catch(() => ({ features: {} }));
   const feats = fd.features || {};
   const on = (k) => feats[k] !== false;
@@ -2147,7 +2365,14 @@ async function pageAgent() {
     h("div", { class: "bx-hstack" }, tag("Ferramenta", "wait"), h("span", { class: "bx-small" }, ev.ferramenta)),
     h("div", { class: "st-msg st-msg--note" }, ev.resultado || ""));
   const run = h("button", { class: "bx-btn", type: "submit" }, "Rodar agente");
-  const form = h("form", { class: "st-form" }, field("Objetivo", objetivo), h("div", { class: "bx-hstack" }, run, meta));
+  const form = h("form", { class: "st-form" }, field("Objetivo", objetivo), h("div", { class: "bx-hstack" }, run,
+    btn("Rodar em segundo plano", async () => {
+      const obj = objetivo.value.trim();
+      if (!obj) { toast("Descreva a tarefa.", true); return; }
+      await startTask({ tipo: "agente", mensagem: obj, key_id: key.value, model: model.value || null,
+        usar_navegador: navToggle.checked, usar_carteira: walToggle.checked, usar_conectores: connToggle.checked });
+    }, "bx-btn--ghost", { type: "button" }), meta),
+    h("p", { class: "bx-small bx-muted" }, "Rodar agente mostra os passos aqui e para se você fechar a aba (até 20 passos). Em segundo plano ele segue no servidor por horas; acompanhe em Tarefas longas."));
   form.addEventListener("submit", busy(run, async () => {
     const obj = objetivo.value.trim();
     if (!obj) { toast("Descreva a tarefa.", true); return; }

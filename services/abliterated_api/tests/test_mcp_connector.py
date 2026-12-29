@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from pathlib import Path
 
 import httpx
@@ -47,10 +48,10 @@ def test_initialized_notification_has_no_response():
     assert mcp_server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, FakeExec()) is None
 
 
-def test_tools_list_has_the_three_tools():
+def test_tools_list_has_all_tools():
     r = mcp_server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, FakeExec())
     names = {t["name"] for t in r["result"]["tools"]}
-    assert names == {"conversar", "listar_modelos", "saldo"}
+    assert names == {"conversar", "listar_modelos", "saldo", "criar_tarefa", "ver_tarefa", "cancelar_tarefa"}
     conv = next(t for t in r["result"]["tools"] if t["name"] == "conversar")
     assert conv["inputSchema"]["required"] == ["modelo", "mensagem"]
 
@@ -94,7 +95,14 @@ def test_missing_required_arg_is_tool_error():
 # ------------------------------------------------------------------ endpoint remoto /mcp
 
 class Upstream:
+    delay = 0
+
     def __call__(self, request):
+        time.sleep(self.delay)
+        if json.loads(request.content).get("stream"):
+            evs = [{"choices": [{"index": 0, "delta": {"content": "resposta do modelo"}, "finish_reason": "stop"}]},
+                   {"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 200}}]
+            return httpx.Response(200, content="".join(f"data: {json.dumps(e)}\n\n" for e in evs) + "data: [DONE]\n\n")
         return httpx.Response(200, json={
             "id": "x", "object": "chat.completion", "model": "m",
             "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "resposta do modelo"}}],
@@ -124,7 +132,7 @@ def test_mcp_initialize_and_list(client):
     r = client.post("/mcp", headers=auth, json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
     assert r.status_code == 200 and r.json()["result"]["serverInfo"]["name"] == "binary-abliterated"
     r = client.post("/mcp", headers=auth, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-    assert {t["name"] for t in r.json()["result"]["tools"]} == {"conversar", "listar_modelos", "saldo"}
+    assert {t["name"] for t in r.json()["result"]["tools"]} == {"conversar", "listar_modelos", "saldo", "criar_tarefa", "ver_tarefa", "cancelar_tarefa"}
 
 
 def test_mcp_listar_modelos_lists_real_catalog(client):
@@ -161,3 +169,43 @@ def test_mcp_notification_returns_202(client):
 def test_mcp_client_script_is_served(client):
     r = client.get("/mcp/client.py")
     assert r.status_code == 200 and "BINARY_API_KEY" in r.text and "def forward" in r.text
+
+
+def test_mcp_conversar_longa_vira_tarefa(client, monkeypatch):
+    """O cliente MCP desiste em ~60 s: antes disso devolvemos o id e a resposta continua no servidor."""
+    auth = _key(client)
+    call = lambda name, **a: _sse_or_json(client.post("/mcp", headers=auth, json={  # noqa: E731
+        "jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": name, "arguments": a}}))
+    monkeypatch.setattr(mcp_server, "MCP_WAIT", 0.3)
+    monkeypatch.setattr(Upstream, "delay", 1.0)
+    txt = call("conversar", modelo=MODEL, mensagem="oi")
+    tid = txt.split("tarefa ")[1].split(".")[0]
+    assert tid.startswith("tar_")
+    assert "resposta do modelo" in call("ver_tarefa", id=tid)
+    outra = _key(client)
+    r = client.post("/mcp", headers=outra, json={"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                                                "params": {"name": "ver_tarefa", "arguments": {"id": tid}}})
+    assert _sse_json(r.text)["result"]["isError"] is True  # tarefa de outra chave não aparece
+
+
+def test_mcp_conversar_rapida_nao_guarda_nada(client):
+    client.post("/mcp", headers=_key(client), json={"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                "params": {"name": "conversar", "arguments": {"modelo": MODEL, "mensagem": "olá"}}})
+    assert client.app.state.store.q("SELECT COUNT(*) FROM tarefas")[0][0] == 0
+
+
+def _sse_or_json(r):
+    d = _sse_json(r.text) if r.headers["content-type"].startswith("text/event-stream") else r.json()
+    return d["result"]["content"][0]["text"]
+
+
+def test_conector_stdio_entrega_so_o_json_quando_a_resposta_vem_em_sse(monkeypatch):
+    import importlib.util
+    import io
+    spec = importlib.util.spec_from_file_location("bx_mcp", ROOT / "connector" / "bx_mcp.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    resp = io.BytesIO(b': keepalive\n\n: keepalive\n\ndata: {"jsonrpc": "2.0", "id": 1, "result": {}}\n\n')
+    resp.headers = {"Content-Type": "text/event-stream; charset=utf-8"}
+    monkeypatch.setattr(mod.urllib.request, "urlopen", lambda *a, **k: resp)
+    assert json.loads(mod.forward('{"jsonrpc":"2.0","id":1,"method":"tools/call"}')) == {"jsonrpc": "2.0", "id": 1, "result": {}}

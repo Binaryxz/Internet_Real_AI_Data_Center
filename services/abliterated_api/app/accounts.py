@@ -228,9 +228,11 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
                 "Totais anônimos por dia e por modelo (usage_daily: sem chave, conta, hora ou IP).",
                 "Só se a conta PEDIR: prompts salvos, bases de RAG e histórico por pedido (desligar apaga).",
                 "Recargas e pagamentos (são registros financeiros).",
+                "Tarefas longas que a conta criar: o texto fica enquanto a tarefa existe, para ela poder continuar. O pedido "
+                "some quando conclui; o resultado, no prazo escolhido (padrão 24 h) ou quando a conta apaga.",
             ],
             "not_retained": [
-                "O conteúdo dos pedidos e das respostas (padrão: nada é guardado).",
+                "O conteúdo dos pedidos e das respostas (padrão: nada é guardado; a exceção são as tarefas longas).",
                 "IP, hora exata e user-agent por pedido.",
                 "Qualquer ligação entre um pedido e uma pessoa.",
             ],
