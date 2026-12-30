@@ -43,6 +43,9 @@ for pair in ${OS_STATIC_KEYS//,/ }; do
 done
 export BAIOS_API_KEYS
 
+# Chave fixa do dono na API do Abliterated (só o hash): volta sozinha, com US$ 100 de crédito, se o volume vier vazio.
+export ABLIT_STATIC_KEYS="${ABLIT_STATIC_KEYS:-dono-api:100:sha256:c30b142a13b7a904ea8a34263e263c11c631e457e287c7e5ac5ea2a135a53b9b}"
+
 BAIOS_DATA_DIR="$DATA/os" BAIOS_WORKSPACE_VENV=1 BAIOS_SANDBOX_MEM_MB="${BAIOS_SANDBOX_MEM_MB:-16384}" BAIOS_OLLAMA_URL=http://127.0.0.1:11434 BAIOS_FORJA="${BAIOS_FORJA:-cpu}" BX_MODELS_LOG="$DATA/models.log" BX_OLLAMA_LOG="$DATA/ollama.log" \
 ABLIT_DATA_DIR="$DATA/api" ABLIT_FORJA_REGISTRY="$DATA/os/forja/registry.json" ABLIT_UPSTREAM_URL=http://127.0.0.1:11434/v1 \
   python -m uvicorn --factory combined:create_app --app-dir "$ROOT/deploy/orbit" \

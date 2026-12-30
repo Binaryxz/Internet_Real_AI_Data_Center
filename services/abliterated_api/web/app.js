@@ -2653,12 +2653,16 @@ async function adminKeys() {
   const credits = input({ type: "number", min: 0, step: 1, value: 10 });
   const rpm = input({ type: "number", min: 1, max: 10000, value: 60 });
   const go = h("button", { class: "bx-btn", type: "submit" }, "Criar chave direta");
+  const old = input({ type: "password", autocomplete: "off", placeholder: "bx_… (vazio = gera uma nova)", pattern: "bx_[A-Za-z0-9_\\-]{30,80}" });
   const form = h("form", { class: "st-form" }, h("div", { class: "st-form st-form--row" },
     field("Nome", name), field("Projeto", project), field("Saldo próprio (US$)", credits), field("rpm", rpm)),
+    field("Reativar chave antiga do cliente (opcional)", old),
+    h("p", { class: "bx-small bx-muted" }, "Se o servidor perdeu os dados, cole aqui a chave que o cliente já usa: ela volta a valer com o saldo acima e ele não muda nada do lado dele."),
     h("div", { class: "bx-stack-v" }, h("span", { class: "bx-eyebrow" }, "Modelos (nenhum = todos)"), modelChecks("adminkeymodels")), h("div", {}, go));
   form.addEventListener("submit", busy(go, async () => {
     const sel = checked("adminkeymodels");
-    const r = await A("/admin/keys", { method: "POST", body: { name: name.value, project: project.value, credits_usd: +credits.value, rpm: +rpm.value, models: sel.length ? sel : null } });
+    const r = await A("/admin/keys", { method: "POST", body: { name: name.value, project: project.value, credits_usd: +credits.value, rpm: +rpm.value, models: sel.length ? sel : null, chave_antiga: old.value.trim() || null } });
+    if (r.reativada) { toast("Chave reativada. O cliente já pode usar."); render(); return; }
     slot.replaceChildren(secretCard(`Chave ${r.id}`, r.key));
     toast("Chave criada.");
   }));

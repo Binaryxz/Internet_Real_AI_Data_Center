@@ -147,6 +147,7 @@ class NewKey(BaseModel):
     project: str = Field(default="default", max_length=80)
     credits_usd: float = Field(ge=0, le=1_000_000)
     rpm: int = Field(default=60, ge=1, le=10_000)
+    chave_antiga: str | None = Field(default=None, pattern=r"^bx_[A-Za-z0-9_-]{30,80}$")  # reativa uma chave que o cliente já usa
     models: list[str] | None = None  # None = todos os disponíveis
 
 
@@ -292,6 +293,15 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     if judge is None and env.get("ABLIT_JUDGE_URL") and env.get("ABLIT_JUDGE_MODEL"):
         judge = Judge(env["ABLIT_JUDGE_URL"], env["ABLIT_JUDGE_MODEL"], env.get("ABLIT_JUDGE_KEY"))
     store = Store(data_dir / "ablit.db")
+    # Chaves fixas (nome:usd:sha256:hash, separadas por vírgula): renascem com o crédito inicial se o banco vier vazio.
+    # Chave que já existe não é tocada (saldo e revogação do painel valem).
+    for item in filter(None, (x.strip() for x in env.get("ABLIT_STATIC_KEYS", "").split(","))):
+        nome, usd, _, digest = item.split(":")
+        kid, micro = "key_" + digest[:12], int(round(float(usd) * MICRO))
+        if not store.q("SELECT 1 FROM keys WHERE key_sha256=?", (digest,)):
+            store.q("INSERT INTO keys (id, name, project, key_sha256, credits_micro, rpm, models, created) VALUES (?,?,?,?,?,?,?,?)",
+                    (kid, nome, "default", digest, micro, 60, None, time.time()))
+            store.q("INSERT INTO ledger VALUES (?,?,?,?,?)", (time.time(), kid, "topup", micro, "chave fixa"))
     from .workspace import Workspace
     ws = Workspace(store)  # prompts salvos e RAG
 
@@ -1134,7 +1144,9 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         sync_forja()
         if body.models is not None and (unknown := {x for x in body.models if x not in models}):
             raise HTTPException(422, {"code": "unknown_model", "models": sorted(unknown)})
-        plain = "bx_" + secrets.token_urlsafe(32)
+        plain = body.chave_antiga or "bx_" + secrets.token_urlsafe(32)
+        if store.q("SELECT 1 FROM keys WHERE key_sha256=?", (_sha(plain),)):
+            raise HTTPException(409, {"code": "key_exists", "message": "Essa chave já existe no servidor."})
         kid = "key_" + secrets.token_hex(6)
         credits = int(round(body.credits_usd * MICRO))
         store.q("INSERT INTO keys (id, name, project, key_sha256, credits_micro, rpm, models, created) "
@@ -1142,6 +1154,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 (kid, body.name, body.project, _sha(plain), credits, body.rpm,
                  json.dumps(body.models) if body.models is not None else None, time.time()))
         store.q("INSERT INTO ledger VALUES (?,?,?,?,?)", (time.time(), kid, "topup", credits, "criação"))
+        if body.chave_antiga:
+            return {"id": kid, "reativada": True}
         return {"id": kid, "key": plain, "note": "guarde agora: a chave não será mostrada de novo"}
 
     @app.post("/admin/keys/{kid}/credits", dependencies=[Depends(require_admin)])
