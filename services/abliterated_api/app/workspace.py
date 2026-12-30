@@ -25,7 +25,7 @@ from html import unescape
 from pathlib import PurePath
 
 from fastapi import Depends, FastAPI, HTTPException
-from fastapi.responses import StreamingResponse
+from .fluxo import Fluxo
 from pydantic import BaseModel, Field
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -446,7 +446,7 @@ def mount(app: FastAPI, ws: Workspace, *, models, run_chat, chat_model, require_
                 except HTTPException as e:
                     out = {"error": e.detail}
                 yield f"data: {json.dumps({'done': True, **out}, ensure_ascii=False)}\n\n"
-            return StreamingResponse(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
+            return Fluxo(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
         data, _ = run_chat(key, req, "prompt_gen")
         return finish(owner, body, base, writer, data["choices"][0]["message"].get("content") or "", data["usage"])
 

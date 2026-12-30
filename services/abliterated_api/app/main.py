@@ -40,7 +40,9 @@ import anyio.to_thread
 import httpx
 import yaml
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Response
-from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
+
+from .fluxo import Fluxo
 from pydantic import BaseModel, ConfigDict, Field
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -532,7 +534,21 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
     app.state.purge_usage = purge_logs
 
     # ------------------------------------------------------------- núcleo
-    def run_chat(key: dict, req: ChatRequest, api: str, stream: bool = False, on_cost=None):
+    def desistir(pedido: dict) -> None:
+        """Quem pediu fechou a conexão: tira o pedido da fila do modelo. Sem isto ele roda à toa, atrasa os outros e é cobrado."""
+        pedido["saiu"] = True
+
+        def avisar() -> None:
+            try:
+                client.post(f"{ollama_base()}/motor/cancelar/{pedido['id']}", timeout=5)
+            except (httpx.HTTPError, HTTPException):
+                pass  # outro servidor de inferência não tem esta rota
+        threading.Thread(target=avisar, daemon=True).start()
+
+    def novo_pedido() -> dict:
+        return {"id": secrets.token_hex(12), "saiu": False}
+
+    def run_chat(key: dict, req: ChatRequest, api: str, stream: bool = False, on_cost=None, pedido: dict | None = None):
         """Valida, cobra e chama o modelo. stream=True devolve um gerador de pedaços (dict no formato OpenAI).
         on_cost(micro, tokens) é avisado a cada cobrança, inclusive a de resposta interrompida."""
         t0 = time.perf_counter()
@@ -593,6 +609,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         payload["enable_thinking"] = think
         payload["chat_template_kwargs"] = {**(extras.get("chat_template_kwargs") or {}), "enable_thinking": think}
         headers = {"authorization": f"Bearer {upstream_key}"} if upstream_key else {}
+        pedido = pedido or novo_pedido()
+        headers["x-bx-pedido"] = pedido["id"]
 
         def carregando(r) -> str | None:
             """O motor avisou que o modelo ainda não está pronto: o cliente recebe o motivo (e a porcentagem do download)."""
@@ -759,11 +777,21 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                     end["error"] = {"code": "policy_blocked", "policy": pid, "stage": "response"}
                 yield end
 
-            return chunks()
+            def vigiado():
+                inteiro = False
+                try:
+                    yield from chunks()
+                    inteiro = True
+                finally:
+                    if not inteiro:
+                        desistir(pedido)
+            return vigiado()
 
         # Retry curto em erro de carga do modelo (cold-load/LRU devolve 502/503/504): quase sempre vai na 2ª.
         r = None
         for attempt in range(3):
+            if pedido["saiu"]:
+                raise fail(499, "client_closed")
             try:
                 r = client.post(f"{upstream_url}/chat/completions", json=payload, headers=headers, timeout=model_timeout)
             except httpx.ReadTimeout:  # já esperou o máximo: repetir só faria o modelo trabalhar em dobro
@@ -779,6 +807,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 time.sleep(1.5 * (attempt + 1))
                 continue
             break
+        if pedido["saiu"]:  # ninguém recebeu a resposta: não cobra
+            raise fail(499, "client_closed")
         if r.status_code >= 400:
             raise fail(502, "upstream_error", upstream_status=r.status_code)
         data = r.json()
@@ -801,7 +831,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         flags = [h for h in hits if h["decision"] == "flag"]
         return data, {"x-binary-policy-flags": ",".join(h["policy"] for h in flags)} if flags else {}
 
-    def patient_json(work):
+    def patient_json(work, pedido: dict):
         """Resposta sem stream que pode demorar. `work()` devolve (dict, headers). Se ficar pronta logo, resposta normal.
         Se passar de JSON_WAIT, o corpo abre com espaços em branco (JSON válido) a cada KEEPALIVE_EVERY s, para o gateway
         não cortar a conexão em ~100 s; aí o status já foi 200 e um erro vem no corpo, em "error"."""
@@ -829,9 +859,15 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 yield json.dumps(val[0], ensure_ascii=False)
 
             def opened():
-                yield " "
-                yield from body()
-            return StreamingResponse(opened(), media_type="application/json", headers={"cache-control": "no-cache"})
+                inteiro = False
+                try:
+                    yield " "
+                    yield from body()
+                    inteiro = True
+                finally:
+                    if not inteiro:
+                        desistir(pedido)
+            return Fluxo(opened(), media_type="application/json", headers={"cache-control": "no-cache"})
         if kind == "err":
             raise val
         return JSONResponse(val[0], headers=val[1])
@@ -881,8 +917,9 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 for ev in gen:
                     yield ": keepalive\n\n" if ev is None else f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
                 yield "data: [DONE]\n\n"
-            return StreamingResponse(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
-        return patient_json(lambda: run_chat(key, req, "openai"))
+            return Fluxo(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
+        pedido = novo_pedido()
+        return patient_json(lambda: run_chat(key, req, "openai", pedido=pedido), pedido)
 
     @app.post("/v1/messages")
     def messages(req: AnthropicRequest, idempotency_key: str | None = Header(default=None, max_length=200), key: dict = Depends(require_key)):
@@ -931,9 +968,11 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                                                      "stop_sequence": None},
                                            "usage": {"input_tokens": u.get("prompt_tokens", 0), "output_tokens": u.get("completion_tokens", 0)}})
                 yield ev("message_stop", {})
-            return StreamingResponse(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
+            return Fluxo(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
+        pedido = novo_pedido()
+
         def work():
-            data, _ = run_chat(key, creq, "anthropic")
+            data, _ = run_chat(key, creq, "anthropic", pedido=pedido)
             ch = data["choices"][0]
             out = {"id": data.get("id") or f"msg_{secrets.token_hex(8)}", "type": "message", "role": "assistant",
                     "model": req.model, "content": [{"type": "text", "text": ch["message"].get("content") or ""}],
@@ -944,7 +983,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             if data.get("rag_sources"):
                 out["rag_sources"] = data["rag_sources"]
             return out, {}
-        return patient_json(work)
+        return patient_json(work, pedido)
 
     @app.get("/v1/balance")
     def balance(key: dict = Depends(require_key)):
@@ -1051,7 +1090,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                     break
                 yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
-        return StreamingResponse(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
+        return Fluxo(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
 
     @app.post("/v1/agente")
     def agente(req: AgentRequest, idempotency_key: str | None = Header(default=None, max_length=200), key: dict = Depends(require_key)):
@@ -1176,7 +1215,7 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                     yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
                 break
 
-        return StreamingResponse(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
+        return Fluxo(sse(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
 
     # ------------------------------------------------------------- admin
     @app.post("/admin/keys", dependencies=[Depends(require_admin)], status_code=201)

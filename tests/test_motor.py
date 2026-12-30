@@ -300,3 +300,56 @@ def test_baixando_responde_na_hora_com_a_porcentagem(tmp_path):
     t0 = time.time()
     r = TestClient(motor_mod.create_app(m)).post("/v1/chat/completions", json={"model": "binary-abliterated", "messages": []})
     assert r.status_code == 503 and "42%" in r.text and r.json()["error"]["type"] == "model_loading" and time.time() - t0 < 3
+
+
+def test_quem_desiste_sai_da_fila_e_nao_roda(tmp_path):
+    """Um pedido por vez no modelo. O que desistiu na fila nunca chega ao modelo; o que desistiu rodando libera a vez."""
+    import asyncio
+    chegou, travado = [], []
+
+    async def cenario():
+        m = make(tmp_path)
+        app = motor_mod.create_app(m)
+        m.models[0].state, m.models[0].port = "no ar", 1
+        m.models[0].proc = type("P", (), {"poll": lambda s: None})()
+        real = httpx.AsyncClient.send
+
+        async def send(self, req, **kw):
+            if req.url.port != 1:
+                return await real(self, req, **kw)
+            n = json.loads(req.content)["n"]
+            chegou.append(n)
+            if n == 1:
+                try:
+                    await asyncio.sleep(30)
+                except asyncio.CancelledError:
+                    travado.append("solto")
+                    raise
+
+            class Corpo(httpx.AsyncByteStream):
+                async def __aiter__(self):
+                    yield json.dumps({"n": n}).encode()
+            return httpx.Response(200, stream=Corpo(), request=req)
+        httpx.AsyncClient.send = send
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://m") as c:
+                def pede(n):
+                    return asyncio.ensure_future(c.post("/v1/chat/completions", json={"model": "binary-abliterated", "n": n},
+                                                        headers={"x-bx-pedido": f"p{n}"}))
+                a, b, d = pede(1), None, None
+                await asyncio.sleep(0.1)
+                b = pede(2)
+                await asyncio.sleep(0.05)
+                d = pede(3)
+                await asyncio.sleep(0.1)
+                assert chegou == [1] and m.models[0].inflight == 3
+                assert (await c.post("/motor/cancelar/p2")).json()["cancelado"]
+                assert (await b).status_code == 499
+                await c.post("/motor/cancelar/p1")
+                assert (await a).status_code == 499
+                r = await asyncio.wait_for(d, 3)
+                assert r.json() == {"n": 3} and chegou == [1, 3] and travado == ["solto"] and m.models[0].inflight == 0
+                assert not (await c.post("/motor/cancelar/p1")).json()["cancelado"]
+        finally:
+            httpx.AsyncClient.send = real
+    asyncio.run(cenario())

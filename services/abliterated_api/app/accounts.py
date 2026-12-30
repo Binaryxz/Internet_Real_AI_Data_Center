@@ -25,8 +25,10 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+
+from .fluxo import Fluxo
 from pydantic import BaseModel, Field
 
 MICRO = 1_000_000
@@ -462,7 +464,7 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
                 for ev in gen:
                     yield ": keepalive\n\n" if ev is None else f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
                 yield "data: [DONE]\n\n"
-            return StreamingResponse(sse(), media_type="text/event-stream",
+            return Fluxo(sse(), media_type="text/event-stream",
                                      headers={"cache-control": "no-cache", "x-accel-buffering": "no"})
         req = chat_model(model=body.model, messages=body.messages, max_tokens=body.max_tokens, **extra)
         data, headers = run_chat(key, req, "playground")

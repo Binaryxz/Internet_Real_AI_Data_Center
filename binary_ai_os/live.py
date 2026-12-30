@@ -67,4 +67,5 @@ class Live:
         f = self._file(pid)
         if not f.exists():
             return []
-        return [json.loads(x) for x in f.read_text().splitlines() if x]
+        texto = f.read_text()  # quem escreve pode estar no meio de uma linha: ela entra na próxima leitura
+        return [json.loads(x) for x in texto[:texto.rfind("\n") + 1].split("\n") if x]

@@ -21,6 +21,8 @@ class Modelo:
         self.roteiro, self.calls = roteiro, []
 
     def __call__(self, request):
+        if "/motor/cancelar/" in request.url.path:
+            return httpx.Response(200, json={})
         body = json.loads(request.content)
         self.calls.append(body)
         r = self.roteiro(body, len(self.calls))

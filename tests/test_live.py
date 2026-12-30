@@ -182,3 +182,12 @@ def test_stream_carries_live_events(client):
 def test_live_requires_key_and_known_pipeline(client):
     assert client.get("/os/pipelines/pl_000000000000/live").status_code == 401
     assert client.get("/os/pipelines/pl_000000000000/live", headers=H(VIEW)).status_code == 404
+
+
+def test_eventos_ignoram_linha_pela_metade(tmp_path):
+    from binary_ai_os.live import Live
+    lv = Live(tmp_path, lambda *a, **k: None)
+    f = lv._file("pl_0123456789ab")
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text('{"a": 1}\n{"b": "ainda escrev')
+    assert lv.events("pl_0123456789ab") == [{"a": 1}]

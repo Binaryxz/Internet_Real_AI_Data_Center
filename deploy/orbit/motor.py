@@ -572,46 +572,97 @@ def create_app(motor: Motor):
         return StreamingResponse(body_iter(), status_code=r.status_code,
                                  media_type=r.headers.get("content-type", "application/json"))
 
+    vagas: dict[str, asyncio.Semaphore] = {}   # o colibri atende um pedido por vez: a fila fica aqui, onde dá para sair dela
+    pedidos: dict[str, asyncio.Event] = {}     # id do pedido -> "quem pediu desistiu"
+
+    async def ou_desiste(coro, saiu: asyncio.Event):
+        """Espera `coro`, mas larga na hora se quem pediu desistiu (aí devolve None)."""
+        tarefa, aviso = asyncio.ensure_future(coro), asyncio.ensure_future(saiu.wait())
+        try:
+            await asyncio.wait({tarefa, aviso}, return_when=asyncio.FIRST_COMPLETED)
+            if tarefa.done():
+                return tarefa.result()
+            return None
+        finally:
+            aviso.cancel()
+            if not tarefa.done():
+                tarefa.cancel()
+                await asyncio.gather(tarefa, return_exceptions=True)
+
     async def forward_model(request: Request, path: str, body: bytes, m: Model):
         """Como forward, mas conta o pedido como em voo em m enquanto a resposta escorre (o modelo não é despejado no meio).
         A URL é relida de m.port a cada tentativa: se o modelo religar numa porta nova, o retry acerta a atual."""
+        rid = request.headers.get("x-bx-pedido", "")
+        saiu = pedidos.setdefault(rid, asyncio.Event()) if rid else asyncio.Event()
+        vaga = vagas.setdefault(m.id, asyncio.Semaphore(int(os.environ.get("BX_PEDIDOS_POR_MODELO", "1"))))
+        tem_vaga = False
         m.inflight += 1
-        # O modelo acabou de subir (ou religar): a porta pode recusar/ainda mudar por um instante. Tenta algumas vezes.
+
+        def fim() -> None:
+            m.inflight -= 1
+            pedidos.pop(rid, None)
+            if tem_vaga:
+                vaga.release()
         r = None
-        for attempt in range(8):
-            if not m.port or m.proc is None or m.proc.poll() is not None:
-                await asyncio.sleep(0.3)
-                continue
-            url = f"http://127.0.0.1:{m.port}/{path}"
-            req = client.build_request(request.method, url, content=body,
-                                       headers={k: v for k, v in request.headers.items() if k.lower() in ("content-type", "accept")})
-            try:
-                r = await client.send(req, stream=True)
-                break
-            except httpx.ConnectError:
-                if attempt < 7:
+        try:
+            tem_vaga = bool(await ou_desiste(vaga.acquire(), saiu))
+            # O modelo acabou de subir (ou religar): a porta pode recusar/ainda mudar por um instante. Tenta algumas vezes.
+            for attempt in range(8):
+                if saiu.is_set():
+                    break
+                if not m.port or m.proc is None or m.proc.poll() is not None:
                     await asyncio.sleep(0.3)
                     continue
-            except httpx.HTTPError as e:
-                m.inflight -= 1
-                return JSONResponse({"error": {"message": f"motor indisponível: {type(e).__name__}: {e}"}}, status_code=502)
-            except BaseException:  # cancelado: sem isto o modelo ficaria "ocupado" para sempre e nunca sairia da RAM
-                m.inflight -= 1
-                raise
+                req = client.build_request(request.method, f"http://127.0.0.1:{m.port}/{path}", content=body,
+                                           headers={k: v for k, v in request.headers.items() if k.lower() in ("content-type", "accept")})
+                try:
+                    r = await ou_desiste(client.send(req, stream=True), saiu)
+                except (httpx.ConnectError, httpx.RemoteProtocolError):
+                    await asyncio.sleep(0.3)
+                    continue
+                if r is not None and r.status_code >= 500 and attempt < 2:
+                    log(f"{m.id}: o motor respondeu {r.status_code}; tentando de novo")
+                    await r.aclose()
+                    r = None
+                    await asyncio.sleep(0.5)
+                    continue
+                break
+        except httpx.HTTPError as e:
+            fim()
+            return JSONResponse({"error": {"message": f"motor indisponível: {type(e).__name__}: {e}"}}, status_code=502)
+        except BaseException:  # cancelado: sem isto o modelo ficaria "ocupado" para sempre e nunca sairia da RAM
+            fim()
+            raise
         if r is None:
-            m.inflight -= 1
+            fim()
+            if saiu.is_set():
+                return JSONResponse({"error": {"message": "pedido cancelado", "type": "cancelado"}}, status_code=499)
             return JSONResponse({"error": {"message": "motor indisponível: ConnectError"}}, status_code=502)
 
         async def body_iter():
+            partes = r.aiter_raw().__aiter__()
             try:
-                async for chunk in r.aiter_raw():
+                while True:
+                    try:
+                        chunk = await ou_desiste(partes.__anext__(), saiu)
+                    except StopAsyncIteration:
+                        break
+                    if chunk is None:  # desistiu no meio: fecha a conexão com o modelo e libera a vez
+                        break
                     yield chunk
             finally:
-                m.inflight -= 1  # antes do aclose: se quem pediu desligou, o await abaixo é cancelado
+                fim()  # antes do aclose: se quem pediu desligou, o await abaixo é cancelado
                 await r.aclose()
 
         return StreamingResponse(body_iter(), status_code=r.status_code,
                                  media_type=r.headers.get("content-type", "application/json"))
+
+    @app.post("/motor/cancelar/{rid}")
+    async def cancelar(rid: str):
+        """Quem pediu desistiu (fechou a conexão). Sem isto o modelo gastaria minutos numa resposta que ninguém vai ler."""
+        if rid in pedidos:
+            pedidos[rid].set()
+        return {"cancelado": rid in pedidos}
 
     async def _wait_ready(m: Model, timeout: float = 900.0) -> bool:
         """Espera o modelo chegar a 'no ar' com porta (cold-load/religar). False se estourar o tempo ou falhar de vez.
