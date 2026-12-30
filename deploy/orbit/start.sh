@@ -10,7 +10,19 @@ mkdir -p "$DATA/ollama" "$DATA/os" "$DATA/api"
 echo "dados em $DATA"
 
 # Uma nova versão do código reinicia este script: encerra o motor, os modelos e o Ollama da versão anterior.
-pkill -f "deploy/orbit/motor.py" 2>/dev/null; pkill -f "coli serve" 2>/dev/null; pkill -f "ollama serve" 2>/dev/null
+# O motor morre primeiro e na hora (-9): com TERM ele espera os pedidos abertos e o vigia dele religa os modelos que
+# acabamos de desligar; sobravam cópias órfãs de 20 GB sufocando a memória. Nada se perde: o estado dele está no disco.
+encerra_modelos() {
+  pkill -9 -f "deploy/orbit/motor.py" 2>/dev/null
+  pkill -f "ollama serve" 2>/dev/null
+  for _ in 1 2 3 4 5; do
+    pkill -9 -f "coli serve" 2>/dev/null; pkill -9 -x qwen36 2>/dev/null
+    sleep 0.3
+    pgrep -f "coli serve" >/dev/null || pgrep -x qwen36 >/dev/null || return 0
+  done
+  echo "aviso: ainda há modelo da versão anterior rodando"
+}
+encerra_modelos
 # sem logs: tira dos logs antigos as linhas por pedido (colibri e Ollama) que ficaram de antes
 for f in "$DATA"/colibri-*.log "$DATA/ollama.log"; do
   [ -f "$f" ] && grep -av -E '^\[api\] [^ ]+ - "|\] turn [0-9]+:|^\[GIN\]' "$f" > "$f.tmp"; [ -f "$f.tmp" ] && mv -f "$f.tmp" "$f"
@@ -51,7 +63,7 @@ ABLIT_DATA_DIR="$DATA/api" ABLIT_FORJA_REGISTRY="$DATA/os/forja/registry.json" A
   python -m uvicorn --factory combined:create_app --app-dir "$ROOT/deploy/orbit" \
     --host 0.0.0.0 --port "${PORT:-8080}" --no-access-log &
 PIDS=($!)
-trap 'kill "${PIDS[@]}" 2>/dev/null; pkill -f "coli serve" 2>/dev/null' EXIT INT TERM
+trap 'kill "${PIDS[@]}" 2>/dev/null; encerra_modelos' EXIT INT TERM
 export OLLAMA_HOST=127.0.0.1:11435 OLLAMA_MODELS="$DATA/ollama" OLLAMA_KEEP_ALIVE=-1 \
        OLLAMA_MAX_LOADED_MODELS="${OLLAMA_MAX_LOADED_MODELS:-1}" OLLAMA_NUM_PARALLEL="${OLLAMA_NUM_PARALLEL:-2}"
 OLLAMA_DIR="$DATA/ollama-bin"
