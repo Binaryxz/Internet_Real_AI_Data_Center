@@ -122,6 +122,9 @@ class Motor:
         self.prebuilt = prebuilt or HERE / "bin" / "qwen36"
         self.ram_gb = ram_limit_gb() if ram_gb is None else ram_gb
         self.http = http or httpx.Client(timeout=httpx.Timeout(60, read=600), follow_redirects=True)
+        # Folga para site, OS, sistema e cache de disco. Medido em 30/12 no contêiner de 46,9 GB: com 40 GB de modelos os
+        # pesos saem do cache e são relidos do disco a cada resposta (0,6 s viram 60 s); com 37 GB roda normal.
+        self.margem = max(4.0, 0.17 * self.ram_gb)
         self.models = [Model(**{k: m[k] for k in ("id", "aliases", "repo", "revision", "file", "sha256", "size", "ram_gb")},
                              min_ram_gb=m.get("min_ram_gb"))
                        for m in config["models"]]
@@ -356,7 +359,7 @@ class Motor:
                 self.set(m, "falhou", f"import: {(r.stderr or r.stdout)[-300:]}")
                 return
         with self.lock:
-            margin = 4.0  # site, OS e sistema
+            margin = self.margem
             free = self.ram_gb - self.used_ram() - margin
             ram = float(m.ram_gb)
             if ram > free and m.min_ram_gb:
@@ -416,7 +419,7 @@ class Motor:
         if m.state in ("em espera", "baixado", "pendente"):
             return True
         if m.state == "falta RAM":
-            return float(m.min_ram_gb or m.ram_gb) <= self.ram_gb - 4.0  # 4 GB de margem (site, OS, sistema)
+            return float(m.min_ram_gb or m.ram_gb) <= self.ram_gb - self.margem
         return False
 
     def _evict(self, victim: Model) -> None:
@@ -436,8 +439,8 @@ class Motor:
 
     def make_room(self, m: Model) -> None:
         """Descarrega os modelos ociosos menos usados até caber a RAM mínima de m."""
-        need = float(m.min_ram_gb or m.ram_gb)
-        margin = 4.0  # site, OS e sistema
+        need = float(m.ram_gb)  # inteiro na RAM; se os ocupados não deixarem, serve() tenta com o mínimo
+        margin = self.margem
         with self.lock:
             while self.ram_gb - self.used_ram() - margin < need:
                 victims = [x for x in self.models

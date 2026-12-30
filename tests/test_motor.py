@@ -353,3 +353,27 @@ def test_quem_desiste_sai_da_fila_e_nao_roda(tmp_path):
         finally:
             httpx.AsyncClient.send = real
     asyncio.run(cenario())
+
+
+def test_dois_modelos_de_20_gb_nao_dividem_o_no(tmp_path):
+    """No nó de 46,9 GB: 17 + 20 convivem; o segundo de 20 tira os outros em vez de sufocar a memória."""
+    cfg = {"colibri": {"repo": "nope", "commit": "nope"}, "models": [
+        {"id": i, "aliases": [f"hf.co/x/{i}:Q4"], "repo": f"x/{i}", "revision": "r", "file": f"{i}.gguf", "sha256": SHA,
+         "size": len(BLOB), "ram_gb": g, **({"min_ram_gb": 10} if g == 20 else {})} for i, g in (("a", 17), ("b", 20), ("c", 20))]}
+    m = motor_mod.Motor(tmp_path, cfg, ollama_url="http://ollama.invalid", ram_gb=46.9, http=hf_transport())
+    c = tmp_path / "colibri/src/c"
+    c.mkdir(parents=True)
+    (c / "qwen36").write_text("")
+    (c / "coli").write_text(FAKE_COLI)
+    (c / "coli").chmod(0o755)
+    cl = TestClient(motor_mod.create_app(m))
+    try:
+        for x in m.models:
+            m.prepare(x)
+        assert [x.state for x in m.models] == ["no ar", "no ar", "falta RAM"]
+        for nome, ligados in (("c", {"c"}), ("b", {"b"}), ("a", {"a", "b"})):
+            assert cl.post("/v1/chat/completions", json={"model": nome, "messages": []}).status_code == 200
+            assert {x.id for x in m.models if x.state == "no ar"} == ligados
+            assert m.used_ram() <= 38.9
+    finally:
+        m.stop()
