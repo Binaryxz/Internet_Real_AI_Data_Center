@@ -7,14 +7,16 @@ O Binary AI OS é a plataforma principal; o Abliterated é um módulo debaixo de
 - /ai/*, /hooks/*           → IAs criadas no Polímata (API pública, docs, status, webhooks dos canais)
 - /console                  → mesmo que / (endereço antigo)
 - /abliterated              → site e console do cliente do Abliterated
+- /backup/*                 → cópia de segurança (só o repositório privado de backup; ver backup.py)
 - /v1, /account, /admin, /public, /static, /health, /messages …
                             → API do Abliterated (caminhos que os SDKs já usam)
 """
+import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-for p in (ROOT, ROOT / "services" / "abliterated_api"):
+for p in (ROOT, ROOT / "services" / "abliterated_api", ROOT / "deploy" / "orbit"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
@@ -39,12 +41,19 @@ def create_app():
     from app.main import create_app as api_factory
     from binary_ai_os.api import create_app as os_factory
 
-    os_app, api_app = os_factory(), api_factory()
+    import backup
+
+    dados = Path(os.environ.get("ABLIT_DATA_DIR") or ROOT / ".data" / "api").parent
+    os_app, api_app, bk_app, porteiro = os_factory(), api_factory(), backup.criar(dados), backup.Porteiro(dados)
 
     async def app(scope, receive, send):
         if scope["type"] == "lifespan":  # só o OS tem rotina de encerramento
             return await os_app(scope, receive, send)
         path = scope.get("path", "")
+        if path.startswith("/backup/"):
+            return await bk_app(scope, receive, send)
+        if porteiro.fechado(scope):
+            return await porteiro.responder(send)
         if scope["type"] == "http" and (path in OS_INDEX or path in ABLIT_INDEX or path.startswith(REVALIDATE)):
             send = _revalidating(send)
         if path in OS_INDEX:

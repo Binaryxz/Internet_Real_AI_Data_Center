@@ -1,0 +1,24 @@
+name: Cópia de segurança
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      restaurar:
+        description: "Vazio = copiar agora. Para voltar dados: ultima, ou o nome da cópia"
+        default: ""
+permissions:
+  contents: write
+concurrency: copia
+jobs:
+  copia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install --quiet --break-system-packages "cryptography>=42"
+      - run: python3 copia.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BACKUP_SEGREDO: ${{ secrets.BACKUP_SEGREDO }}
+          RESTAURAR: ${{ inputs.restaurar }}
