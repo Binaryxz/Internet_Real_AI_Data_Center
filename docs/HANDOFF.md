@@ -348,6 +348,8 @@ Esperando o dono:
 
 A fazer:
 - **CRÍTICO — persistência do volume `/appdata`:** quando a Flux reagenda o app para outro nó, o volume vem **vazio**. Já apagou (12/12): contas (sobrou só a terminada em 6579), chaves de console (`console_keys.json`, por isso a chave do dono do Polímata caiu — ver 12/12), e `pay_config` (sumiram BTC/Monero da recarga). Paliativos já no lugar: chaves estáticas (hash) em `BAIOS_API_KEYS` em vez de console keys; endereços de pagamento reconfigurados pelo admin. **Falta a solução durável:** armazenamento que sobrevive ao reagendamento (ex.: banco externo/objeto, ou backup+restore do `/appdata` no `start.sh`). Enquanto não houver, qualquer reagendamento volta a zerar contas e faturas. Decisão do dono (custo).
+- **Aconteceu de novo em 2026-12-30, 09:07 UTC:** a Flux mudou o app para o nó 91.192.45.57 e o `/appdata` veio vazio (chaves de cliente e meios de pagamento sumiram). O site ainda ficou fora até 09:19 porque o clone do GitHub pediu login (repositório provavelmente privado naquele momento). **O repositório tem que ficar público** enquanto não houver `GIT_TOKEN`; se o clone falhar três vezes, o Orbit desiste e só volta com `restart` do contêiner.
+- **A assinatura do app vence por volta de 2027-01-06** (bloco 3276561). Vencida, o app e o disco são apagados. Renovar é decisão do dono.
 - **Kaggle:** o admin precisa colar usuário e chave (kaggle.json) em Conexões (admin) na página da IA; só foi testado com simulação.
 - Catálogo: Google Drive e BigQuery ainda não entraram.
 - Item #5: melhorar a IA mantém o mesmo pipeline, com versões dentro (hoje cada iteração aparece na lista).
