@@ -8,7 +8,7 @@ Binary AI OS e o Abliterated não mudam:
   - /motor/status estado de cada modelo (baixando, importando, no ar, falta RAM, falhou).
 
 Preparo de cada modelo, em ordem: arquivo já baixado e conferido → blob completo do Ollama
-(o blob é o próprio GGUF, nome = sha256) → pull pelo Ollama → download direto do Hugging Face
+(o blob é o próprio GGUF, nome = sha256) → download direto do Hugging Face (várias conexões) → pull pelo Ollama
 com retomada. Todo arquivo é conferido pelo sha256 fixado em models.json antes de ir ao ar.
 """
 
@@ -24,6 +24,7 @@ import socket
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -31,6 +32,8 @@ import httpx
 
 HERE = Path(__file__).resolve().parent
 CHUNK = 8 << 20
+PEDACO = 32 << 20  # download em pedaços
+CONEXOES = int(os.environ.get("BX_DOWNLOAD_CONEXOES", "12"))
 
 
 def log(msg: str) -> None:
@@ -125,6 +128,8 @@ class Motor:
         self.colibri_dir = data / "colibri"
         self.registry = data / "os" / "forja" / "registry.json"
         self.lock = threading.Lock()
+        self.baixa = threading.Lock()
+        self.pausa = 3.0  # segundos entre tentativas de um pedaço
         self.engine_error: str | None = None
         self.loading: set[str] = set()  # ids subindo sob demanda agora (evita carregar duas vezes)
 
@@ -247,42 +252,81 @@ class Motor:
         return self.link_blob(m, blob) if self.verified(blob, m) else None
 
     def via_hf(self, m: Model) -> Path | None:
+        """Baixa em pedaços por várias conexões. O que já veio fica no disco (.part + .mapa): reiniciar não perde nada."""
         dst = self.data / "gguf" / m.file
         dst.parent.mkdir(parents=True, exist_ok=True)
         if dst.is_symlink():
             dst.unlink()
-        part = dst.with_name(dst.name + ".part")
+        for resto in (self.data / "ollama" / "blobs").glob(f"sha256-{m.sha256}-partial*"):
+            resto.unlink(missing_ok=True)  # metade do mesmo arquivo largada pelo Ollama: só ocupa disco
+        part, mapa = dst.with_name(dst.name + ".part"), dst.with_name(dst.name + ".mapa")
         url = f"{self.hf_url}/{m.repo}/resolve/{m.revision}/{m.file}"
-        for attempt in range(1, 6):
+        total = -(-m.size // PEDACO)
+        for _ in range(2):  # a segunda volta só acontece se o sha256 não conferir
             have = part.stat().st_size if part.exists() else 0
-            if have > m.size:
-                part.unlink()
-                have = 0
-            if have < m.size:
-                try:
-                    headers = {"range": f"bytes={have}-"} if have else {}
-                    with self.http.stream("GET", url, headers=headers) as r:
-                        if r.status_code not in (200, 206):
-                            raise httpx.HTTPStatusError(f"HTTP {r.status_code}", request=r.request, response=r)
-                        mode = "ab" if r.status_code == 206 else "wb"
-                        done = have if mode == "ab" else 0
-                        with part.open(mode) as f:
-                            for chunk in r.iter_bytes(CHUNK):
-                                f.write(chunk)
-                                done += len(chunk)
-                                self.set(m, "baixando", f"{100 * done // m.size}% (Hugging Face)")
-                except httpx.HTTPError as e:
-                    log(f"{m.id}: download interrompido ({e}); tentativa {attempt}/5")
-                    time.sleep(min(60, 5 * attempt))
-                    continue
-            if part.stat().st_size == m.size:
-                self.set(m, "conferindo", "sha256 do arquivo")
-                if sha256_file(part) == m.sha256:
-                    part.rename(dst)
-                    self.marker(m).touch()
-                    return dst
-                log(f"{m.id}: sha256 não confere; baixando de novo")
-                part.unlink()
+            try:
+                feitos = {int(x) for x in mapa.read_text().split()} if mapa.exists() else set(range(min(have, m.size) // PEDACO))
+            except ValueError:
+                feitos = set()
+            if not part.exists():
+                part.touch()
+                feitos = set()
+            with part.open("r+b") as f:
+                f.truncate(m.size)
+            mapa.write_text("".join(f"{x}\n" for x in sorted(feitos)))
+            trava, t0, inicio = threading.Lock(), time.monotonic(), len(feitos)
+            marco = [10 * len(feitos) // total]
+
+            def pedaco(n: int) -> bool:
+                de, ate = n * PEDACO, min(m.size, (n + 1) * PEDACO)
+                for tentativa in range(1, 9):
+                    try:
+                        with self.http.stream("GET", url, headers={"range": f"bytes={de}-{ate - 1}"},
+                                              timeout=httpx.Timeout(30, read=60)) as r:
+                            if r.status_code != 206 and not (r.status_code == 200 and de == 0):
+                                raise httpx.HTTPStatusError(f"HTTP {r.status_code}", request=r.request, response=r)
+                            falta = ate - de
+                            with part.open("r+b") as f:
+                                f.seek(de)
+                                for b in r.iter_bytes(1 << 20):
+                                    f.write(b[:falta])
+                                    falta -= min(falta, len(b))
+                                    if not falta:
+                                        break
+                        if falta:
+                            raise httpx.ReadError("veio incompleto")
+                        break
+                    except httpx.HTTPError as e:
+                        if tentativa == 8:
+                            log(f"{m.id}: pedaço {n} falhou 8 vezes ({type(e).__name__}: {e})")
+                            return False
+                        time.sleep(min(30, self.pausa * tentativa))
+                with trava:
+                    feitos.add(n)
+                    with mapa.open("a") as f:
+                        f.write(f"{n}\n")
+                    pct = 100 * len(feitos) // total
+                    vel = (len(feitos) - inicio) * PEDACO / 1e6 / max(0.001, time.monotonic() - t0)
+                    self.set(m, "baixando", f"{pct}% a {vel:.0f} MB/s")
+                    if pct // 10 > marco[0]:
+                        marco[0] = pct // 10
+                        log(f"{m.id}: baixando, {pct}% a {vel:.0f} MB/s")
+                return True
+
+            self.set(m, "baixando", f"{100 * inicio // total}%")
+            log(f"{m.id}: baixando do Hugging Face, começando em {100 * inicio // total}%")
+            with ThreadPoolExecutor(CONEXOES) as ex:
+                if not all(ex.map(pedaco, [n for n in range(total) if n not in feitos])):
+                    return None
+            self.set(m, "conferindo", "sha256 do arquivo")
+            ok = sha256_file(part) == m.sha256
+            mapa.unlink(missing_ok=True)
+            if ok:
+                part.rename(dst)
+                self.marker(m).touch()
+                return dst
+            log(f"{m.id}: sha256 não confere; baixando de novo")
+            part.unlink()
         return None
 
     def fetch(self, m: Model) -> Path | None:
@@ -292,7 +336,11 @@ class Motor:
         local = self.data / "gguf" / m.file
         if self.verified(local, m):
             return local
-        return self.via_ollama(m) or self.via_hf(m)
+        if self.verified(self.ollama_blob(m), m):
+            return self.link_blob(m, self.ollama_blob(m))
+        self.set(m, "baixando", "na fila")
+        with self.baixa:  # um download por vez, com a banda toda: três juntos atrasam os três
+            return self.via_hf(m) or self.via_ollama(m)
 
     # ------------------------------------------------------------------ no ar
     def used_ram(self) -> float:
@@ -580,6 +628,8 @@ def create_app(motor: Motor):
             if m.state == "no ar" and m.port and m.proc is not None and m.proc.poll() is None:
                 return True
             if m.state == "falhou":
+                return False
+            if m.state.startswith("baixando"):  # são minutos ou horas: avisa já, em vez de segurar o cliente em branco
                 return False
             if m.state == "falta RAM" and not motor.can_load(m):
                 return False

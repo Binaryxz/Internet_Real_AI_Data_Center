@@ -271,3 +271,32 @@ def test_model_waits_its_turn_while_another_is_busy(tmp_path):
         assert m.models[0].state == "em espera" and m.models[1].inflight == 0
     finally:
         m.stop()
+
+
+def test_download_paralelo_continua_do_part_antigo(tmp_path, monkeypatch):
+    """O .part da versão anterior (sequencial, sem mapa) é aproveitado; cada pedaço vai para o lugar certo."""
+    monkeypatch.setattr(motor_mod, "PEDACO", 7)
+    pedidos, falhas = [], {"n": 2}
+
+    def handler(req):
+        de, ate = map(int, req.headers["range"].split("=")[1].split("-"))
+        if falhas["n"]:
+            falhas["n"] -= 1
+            return httpx.Response(503)
+        pedidos.append(de)
+        return httpx.Response(206, content=BLOB[de: ate + 1])
+    m = make(tmp_path, http=httpx.Client(transport=httpx.MockTransport(handler)))
+    m.pausa = 0
+    (tmp_path / "gguf").mkdir(exist_ok=True)
+    (tmp_path / "gguf/y.gguf.part").write_bytes(BLOB[:15])
+    p = m.fetch(m.models[0])
+    assert p.read_bytes() == BLOB and min(pedidos) == 14
+    assert sorted(x.name for x in (tmp_path / "gguf").iterdir() if x.is_file()) == ["y.gguf"]
+
+
+def test_baixando_responde_na_hora_com_a_porcentagem(tmp_path):
+    m = make(tmp_path)
+    m.models[0].state, m.models[0].detail = "baixando", "42% a 30 MB/s"
+    t0 = time.time()
+    r = TestClient(motor_mod.create_app(m)).post("/v1/chat/completions", json={"model": "binary-abliterated", "messages": []})
+    assert r.status_code == 503 and "42%" in r.text and r.json()["error"]["type"] == "model_loading" and time.time() - t0 < 3

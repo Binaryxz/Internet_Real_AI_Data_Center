@@ -18,18 +18,6 @@
       "ram_gb": 17
     },
     {
-      "id": "binary-qa-9b",
-      "aliases": [
-        "hf.co/mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF:Q4_K_M"
-      ],
-      "repo": "mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF",
-      "revision": "5172f92801f0bec7be7a7c309c4acc2331190004",
-      "file": "Qwen3.5-9B-Kimi-k3-Distilled.Q4_K_M.gguf",
-      "sha256": "ff0649d92045b564daf4e0b9b0e6b21c6b83b2b1b59448554cf778ad206695f7",
-      "size": 5780091776,
-      "ram_gb": 7
-    },
-    {
       "id": "binary-abliterated-flash",
       "aliases": [
         "hf.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF:Q4_K"
@@ -54,6 +42,18 @@
       "size": 18556689600,
       "ram_gb": 20,
       "min_ram_gb": 10
+    },
+    {
+      "id": "binary-qa-9b",
+      "aliases": [
+        "hf.co/mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF:Q4_K_M"
+      ],
+      "repo": "mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF",
+      "revision": "5172f92801f0bec7be7a7c309c4acc2331190004",
+      "file": "Qwen3.5-9B-Kimi-k3-Distilled.Q4_K_M.gguf",
+      "sha256": "ff0649d92045b564daf4e0b9b0e6b21c6b83b2b1b59448554cf778ad206695f7",
+      "size": 5780091776,
+      "ram_gb": 7
     }
   ]
 }

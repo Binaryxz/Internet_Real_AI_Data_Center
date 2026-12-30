@@ -594,6 +594,17 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         payload["chat_template_kwargs"] = {**(extras.get("chat_template_kwargs") or {}), "enable_thinking": think}
         headers = {"authorization": f"Bearer {upstream_key}"} if upstream_key else {}
 
+        def carregando(r) -> str | None:
+            """O motor avisou que o modelo ainda não está pronto: o cliente recebe o motivo (e a porcentagem do download)."""
+            if r.status_code != 503:
+                return None
+            try:
+                r.read()
+                err = r.json().get("error") or {}
+                return f"{req.model}: {err['message'].split('(', 1)[-1].rsplit(')', 1)[0]}. Tente de novo em alguns minutos." if err.get("type") == "model_loading" else None
+            except (httpx.HTTPError, ValueError, AttributeError, KeyError):
+                return None
+
         def settle(pt: int, ct: int, out_text: str) -> tuple[int, str | None]:
             """Cobra o uso (e a parte do criador) e confere a resposta. Devolve (custo, política que bloqueou)."""
             nonlocal hits
@@ -637,7 +648,10 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                 if "e" in box:
                     raise fail(502, "upstream_unreachable")
                 if box["r"].status_code >= 400:
+                    aviso = carregando(box["r"])
                     box["r"].close()
+                    if aviso:
+                        raise fail(503, "model_loading", message=aviso)
                     raise fail(502, "upstream_error", upstream_status=box["r"].status_code)
 
             def chunks():
@@ -645,11 +659,13 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                     yield None
                     caller.join(KEEPALIVE_EVERY)
                 if "e" in box or box["r"].status_code >= 400:
-                    code = "upstream_unreachable" if "e" in box else "upstream_error"
+                    code, texto = "upstream_unreachable" if "e" in box else "upstream_error", "o servidor de inferência falhou; tente de novo"
                     if "r" in box:
+                        if aviso := carregando(box["r"]):
+                            code, texto = "model_loading", aviso
                         box["r"].close()
                     log(502, error=code)
-                    yield {"error": {"code": code, "message": "o servidor de inferência falhou; tente de novo"}}
+                    yield {"error": {"code": code, "message": texto}}
                     return
                 upstream = box["r"]
                 parts: list[str] = []
@@ -757,6 +773,8 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
                     raise fail(502, "upstream_unreachable") from None
                 time.sleep(1.5 * (attempt + 1))
                 continue
+            if aviso := carregando(r):
+                raise fail(503, "model_loading", message=aviso)
             if r.status_code in (502, 503, 504) and attempt < 2:
                 time.sleep(1.5 * (attempt + 1))
                 continue
@@ -1255,7 +1273,13 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         except httpx.HTTPError as e:
             raise HTTPException(502, {"code": "upstream_unreachable", "error": type(e).__name__}) from None
         present = {t.get("name") or t.get("model") for t in r.json().get("models", [])}
-        return [{"model": mid, "served": m["served"], "status": m.get("status"),
+        motor: dict = {}
+        try:  # estado de verdade (porcentagem do download, no ar, falhou); outro servidor de inferência não tem esta rota
+            for x in client.get(f"{ollama_base()}/motor/status", timeout=10).json()["models"]:
+                motor.update({a: f"{x['state']} {x['detail']}".strip() for a in x["aliases"]})
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            pass
+        return [{"model": mid, "served": m["served"], "status": m.get("status"), "motor": motor.get(m["served"]),
                  "downloaded": m["served"] in present or f"{m['served']}:latest" in present}
                 for mid, m in models.items()]
 

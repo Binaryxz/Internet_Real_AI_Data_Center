@@ -114,6 +114,7 @@ const ERR = {
   model_unavailable: "Modelo ainda sem servidor.",
   model_not_found: "Modelo não encontrado ou não liberado para esta chave.",
   no_upstream: "Servidor de inferência não configurado.",
+  model_loading: "O modelo ainda está sendo baixado ou carregado no servidor. Tente de novo em alguns minutos.",
   upstream_unreachable: "O modelo está carregando ou o servidor está ocupado. Tente de novo em instantes.",
   upstream_error: "O modelo está carregando ou ocupado (pode levar alguns segundos na primeira vez). Tente de novo.",
   key_inactive: "Chave revogada.",
@@ -725,6 +726,7 @@ curl -X POST ${BASE}/v1/presets/pentester/install -H "Authorization: Bearer bx_S
       ["403", "policy_blocked", "Uma política em block barrou o pedido ou a resposta."],
       ["404", "model_not_found", "Modelo inexistente ou não liberado para a chave."],
       ["429", "rate_limited", "Passou do rpm da chave. Espere alguns segundos."],
+      ["503", "model_loading", "O modelo ainda está sendo baixado ou carregado; a mensagem diz quanto falta. Tente de novo em alguns minutos."],
       ["502", "upstream_error", "O servidor de inferência falhou. Pode tentar de novo."],
       ["no fluxo", "upstream_interrupted", "A resposta caiu no meio. O que já saiu vale e foi cobrado; peça para continuar ou use uma tarefa."],
       ["504", "upstream_timeout", "O modelo passou 1 hora sem responder. Use uma tarefa longa."],
@@ -2714,7 +2716,7 @@ async function adminModels() {
       { label: "Modelo", get: (m) => h("div", {}, h("div", {}, m.id), h("div", { class: "bx-small bx-muted" }, m.description), byId[m.id] ? h("div", { class: "bx-hash" }, byId[m.id].served) : null) },
       { label: "Preço (1M)", get: (m) => `${usd(m.pricing_usd_per_mtok.input)} / ${usd(m.pricing_usd_per_mtok.output)}` },
       { label: "Status", get: (m) => statusTag(m.status) },
-      { label: "Pesos", get: (m) => (!byId[m.id] ? "—" : tag(byId[m.id].downloaded ? "baixados" : "não baixados", byId[m.id].downloaded ? "ok" : "wait")) },
+      { label: "Pesos", get: (m) => (!byId[m.id] ? "—" : tag(byId[m.id].motor || (byId[m.id].downloaded ? "baixados" : "não baixados"), byId[m.id].downloaded || byId[m.id].motor === "no ar" ? "ok" : "wait")) },
       { label: "", get: (m) => (m.status === "available" && byId[m.id] && !byId[m.id].downloaded ? btn("Baixar pesos", async () => {
         toast("Baixando. Isso pode levar muito tempo; não feche a aba.");
         await A("/admin/models/pull", { method: "POST", body: { model: m.id } });
