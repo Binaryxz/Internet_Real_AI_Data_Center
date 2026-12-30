@@ -2646,7 +2646,7 @@ async function adminPayments() {
 }
 
 async function adminKeys() {
-  const u = await A("/admin/usage");
+  const [u, rec] = await Promise.all([A("/admin/usage"), A("/admin/keys/recusadas")]);
   const slot = h("div");
   const name = input({ required: true, maxlength: 80 });
   const project = input({ value: "default", maxlength: 80 });
@@ -2667,7 +2667,22 @@ async function adminKeys() {
     toast("Chave criada.");
   }));
   return awrap("Chaves diretas", "Chaves com saldo próprio, sem conta de cliente (integrações internas, agentes do OS). As chaves de clientes usam o saldo da conta e aparecem como \"conta\".",
-    slot, h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Nova chave direta"), form),
+    slot, h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Clientes tentando entrar com chave antiga"),
+      h("p", { class: "bx-small bx-muted" }, "O servidor não conhece estas chaves, mas alguém está usando. Se for um cliente seu, reative: ele volta sem mudar nada. Confirme com ele o começo e o fim da chave antes de dar saldo."),
+      table([
+        { label: "Chave", get: (k) => h("span", { class: "bx-hash" }, k.dica) },
+        { label: "Tentativas", num: true, get: (k) => fmt(k.vezes) },
+        { label: "Último dia", get: (k) => new Date(k.dia * 1000).toLocaleDateString("pt-BR", { timeZone: "UTC" }) },
+        { label: "", get: (k) => btn("Reativar", async () => {
+          const nome = prompt("Nome do cliente:"); if (!nome) return;
+          const saldo = prompt("Saldo em US$:", "10"); if (saldo === null) return;
+          const usdv = Number(saldo.replace(",", ".")); if (!saldo.trim() || !(usdv >= 0)) { toast("Saldo inválido."); return; }
+          await A(`/admin/keys/recusadas/${k.id}/reativar`, { method: "POST", body: { name: nome, credits_usd: usdv } });
+          toast("Chave reativada. O cliente já pode usar.");
+          render();
+        }) },
+      ], rec.chaves, "Nenhuma tentativa ainda. Assim que um cliente chamar a API, a chave dele aparece aqui.")),
+    h("div", { class: "st-card bx-mt-5" }, h("h3", { class: "bx-h3" }, "Nova chave direta"), form),
     h("div", { class: "bx-mt-6" }, table([
       { label: "Chave", get: (k) => h("div", {}, h("div", {}, k.name), h("div", { class: "bx-hash" }, k.id)) },
       { label: "Projeto", get: (k) => k.project },

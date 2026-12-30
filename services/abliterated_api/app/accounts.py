@@ -228,6 +228,8 @@ def mount(app: FastAPI, *, store, models: dict, run_chat, require_admin, load_ke
                 "Totais anônimos por dia e por modelo (usage_daily: sem chave, conta, hora ou IP).",
                 "Só se a conta PEDIR: prompts salvos, bases de RAG e histórico por pedido (desligar apaga).",
                 "Recargas e pagamentos (são registros financeiros).",
+                "Chave de API que o servidor não reconhece: hash, começo e fim da chave, dia e número de tentativas, por até "
+                "30 dias, para reativar clientes se os dados se perderem. Sem IP, hora ou conteúdo.",
                 "Cópia de segurança criptografada dos dados desta lista, feita de hora em hora num repositório privado no "
                 "GitHub, para as contas não sumirem se o servidor mudar de máquina. O que você apaga some do servidor na "
                 "hora e das cópias em até 15 dias. O texto das tarefas longas não entra na cópia.",

@@ -151,6 +151,11 @@ class NewKey(BaseModel):
     models: list[str] | None = None  # None = todos os disponíveis
 
 
+class Reativar(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    credits_usd: float = Field(ge=0, le=1_000_000)
+
+
 class TopUp(BaseModel):
     usd: float = Field(gt=0, le=1_000_000)
 
@@ -190,6 +195,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS community (model_id TEXT PRIMARY KEY, owner_id TEXT, published INTEGER DEFAULT 0,
               title TEXT, description TEXT, claimed REAL, published_at REAL);
             CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
+            CREATE TABLE IF NOT EXISTS keys_recusadas (key_sha256 TEXT PRIMARY KEY, dica TEXT, vezes INTEGER, dia INTEGER);
             CREATE TABLE IF NOT EXISTS usage (ts REAL, key_id TEXT, model TEXT, api TEXT, status INTEGER,
               prompt_tokens INTEGER, completion_tokens INTEGER, cost_micro INTEGER, latency_ms REAL,
               policies TEXT, error TEXT);
@@ -365,8 +371,24 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
             raise HTTPException(401, {"code": "unauthorized"})
         key = load_key("k.key_sha256=?", _sha(token))
         if key is None:
+            anotar_recusada(token)
             raise HTTPException(401, {"code": "unauthorized"})
         return key
+
+    def anotar_recusada(token: str) -> None:
+        """Chave no nosso formato que o banco não conhece: se o disco se perdeu, é um cliente antigo. O operador reativa.
+        Fica só o hash, o começo e o fim da chave, o dia e a contagem. Nada de IP, hora ou conteúdo."""
+        if not re.fullmatch(r"bx_[A-Za-z0-9_-]{43}", token):
+            return
+        sha, dia = _sha(token), int(time.time() // 86400)
+        if store.q("SELECT 1 FROM keys WHERE key_sha256=?", (sha,)):  # revogada de propósito não volta para a lista
+            return
+        if not store.q("SELECT 1 FROM keys_recusadas WHERE key_sha256=?", (sha,)):
+            store.q("DELETE FROM keys_recusadas WHERE dia<?", (dia - 30,))
+            if store.q("SELECT COUNT(*) FROM keys_recusadas")[0][0] >= 500:  # chave inventada em massa não enche o disco
+                return
+        store.q("INSERT INTO keys_recusadas VALUES (?,?,1,?) ON CONFLICT(key_sha256) DO UPDATE SET vezes=vezes+1, dia=excluded.dia",
+                (sha, f"{token[:7]}…{token[-4:]}", dia))
 
     def load_key(where: str, arg: str) -> dict | None:
         rows = store.q("SELECT k.id, k.name, k.project, k.credits_micro, k.rpm, k.models, k.active, k.owner_id, "
@@ -1157,6 +1179,24 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         if body.chave_antiga:
             return {"id": kid, "reativada": True}
         return {"id": kid, "key": plain, "note": "guarde agora: a chave não será mostrada de novo"}
+
+    @app.get("/admin/keys/recusadas", dependencies=[Depends(require_admin)])
+    def recusadas():
+        return {"chaves": [{"id": r[0], "dica": r[1], "vezes": r[2], "dia": r[3] * 86400} for r in
+                           store.q("SELECT key_sha256, dica, vezes, dia FROM keys_recusadas ORDER BY vezes DESC")]}
+
+    @app.post("/admin/keys/recusadas/{sha}/reativar", dependencies=[Depends(require_admin)], status_code=201)
+    def reativar(sha: str, body: Reativar):
+        if not store.q("SELECT 1 FROM keys_recusadas WHERE key_sha256=?", (sha,)):
+            raise HTTPException(404, {"code": "key_not_found"})
+        if store.q("SELECT 1 FROM keys WHERE key_sha256=?", (sha,)):
+            raise HTTPException(409, {"code": "key_exists", "message": "Essa chave já existe no servidor."})
+        kid, micro = "key_" + secrets.token_hex(6), int(round(body.credits_usd * MICRO))
+        store.q("INSERT INTO keys (id, name, project, key_sha256, credits_micro, rpm, models, created) VALUES (?,?,?,?,?,?,?,?)",
+                (kid, body.name, "default", sha, micro, 60, None, time.time()))
+        store.q("INSERT INTO ledger VALUES (?,?,?,?,?)", (time.time(), kid, "topup", micro, "reativação"))
+        store.q("DELETE FROM keys_recusadas WHERE key_sha256=?", (sha,))
+        return {"id": kid, "reativada": True}
 
     @app.post("/admin/keys/{kid}/credits", dependencies=[Depends(require_admin)])
     def top_up(kid: str, body: TopUp):
