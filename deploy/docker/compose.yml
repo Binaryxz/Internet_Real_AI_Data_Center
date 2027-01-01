@@ -1,0 +1,18 @@
+# Sobe tudo com os dados num volume que sobrevive a reinício, atualização e troca de imagem:
+#   docker compose -f deploy/docker/compose.yml up -d --build
+name: binaryplat
+services:
+  binaryplat:
+    image: ${BX_IMAGEM:-binaryplat}
+    build: {context: ../.., dockerfile: deploy/docker/Dockerfile}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports: ["${BX_PORTA:-8080}:8080"]
+    volumes: ["dados:/appdata"]
+    environment:
+      # só hash sha256, nunca a chave em claro
+      ABLIT_ADMIN_KEY_SHA256: ${ABLIT_ADMIN_KEY_SHA256:-}
+      ABLIT_COOKIE_SECURE: ${ABLIT_COOKIE_SECURE:-1}
+      ABLIT_SIGNUP_OPEN: ${ABLIT_SIGNUP_OPEN:-0}
+volumes:
+  dados: {name: binaryplat-dados}

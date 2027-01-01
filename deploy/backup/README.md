@@ -1,6 +1,6 @@
 # Cópia de segurança do Binary AI OS
 
-**Mantenha este repositório privado e não apague a release `copias`.**
+**Não apague a release `copias` deste repositório.** Liga sozinho quando existir o segredo `BACKUP_SEGREDO` em Settings > Secrets and variables > Actions (`.github/workflows/copia.yml`).
 
 A cada hora o GitHub baixa os dados do servidor (contas, saldos, chaves em hash, configurações e dados do Polímata), já criptografados, e guarda na release `copias`. Ficam as últimas 48 cópias e uma por dia dos últimos 14 dias.
 

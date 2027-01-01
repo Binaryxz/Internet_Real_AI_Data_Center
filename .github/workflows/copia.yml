@@ -1,0 +1,31 @@
+name: Cópia de segurança
+# A cada hora guarda contas, chaves e saldos (criptografados) na release "copias" e devolve se o servidor vier vazio.
+# Precisa do segredo BACKUP_SEGREDO (Settings > Secrets and variables > Actions).
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      restaurar:
+        description: "Vazio = copiar agora. Para voltar dados: ultima, ou o nome da cópia"
+        default: ""
+permissions:
+  contents: write
+concurrency: copia
+jobs:
+  copia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BACKUP_SEGREDO: ${{ secrets.BACKUP_SEGREDO }}
+    steps:
+      - if: env.BACKUP_SEGREDO == ''
+        run: echo "::warning::falta o segredo BACKUP_SEGREDO; nada foi copiado"
+      - if: env.BACKUP_SEGREDO != ''
+        uses: actions/checkout@v4
+      - if: env.BACKUP_SEGREDO != ''
+        run: python3 -m pip install --quiet --break-system-packages "cryptography>=42" && python3 deploy/backup/copia.py
+        env:
+          PYTHONPATH: deploy/orbit
+          GH_TOKEN: ${{ github.token }}
+          RESTAURAR: ${{ inputs.restaurar }}

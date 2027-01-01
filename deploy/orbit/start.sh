@@ -38,6 +38,17 @@ cd "$ROOT"
 find "$ROOT" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
 export PYTHONDONTWRITEBYTECODE=1
 
+# Máquina dedicada a um modelo (BX_PAPEL=motor + BX_MODELOS=<id>): só o motor e a porta dele, sem site nem contas.
+if [ "${BX_PAPEL:-tudo}" = motor ]; then
+  python -m uvicorn --factory no_modelo:create_app --app-dir "$ROOT/deploy/orbit" --host 0.0.0.0 --port "${PORT:-8080}" --no-access-log &
+  PIDS=($!)
+  trap 'kill "${PIDS[@]}" 2>/dev/null; encerra_modelos' EXIT INT TERM
+  BX_DATA_DIR="$DATA" BX_SEM_OLLAMA=1 python "$ROOT/deploy/orbit/motor.py" 2>&1 | tee -a "$DATA/models.log" &
+  wait "${PIDS[0]}"
+  echo "a porta do modelo parou; encerrando para subir de novo"
+  exit 1
+fi
+
 # Volume novo (a Flux mudou o app de nó) ou cópia de segurança recebida: resolve antes de o site abrir os bancos.
 python "$ROOT/deploy/orbit/backup.py" preparar "$DATA" || echo "não consegui preparar a cópia de segurança; seguindo"
 

@@ -104,6 +104,15 @@ class MoreThreads:
 
 
 # --------------------------------------------------------------------- modelos de entrada
+class MotorIn(BaseModel):
+    url: str = Field(pattern=r"^https://[A-Za-z0-9.-]+(:\d+)?/?$|^http://(127\.0\.0\.1|[a-z0-9_-]+)(:\d+)?/?$", max_length=300)
+    token: str = Field(default="", max_length=200)
+
+
+class MotoresIn(BaseModel):
+    motores: dict[str, MotorIn] = Field(max_length=20)
+
+
 class ChatMessage(BaseModel):
     model_config = ConfigDict(extra="allow")
     role: Literal["system", "user", "assistant", "tool", "developer"]
@@ -1289,6 +1298,39 @@ def create_app(data_dir: Path | None = None, models_file: Path | None = None, up
         if not upstream_url:
             raise HTTPException(503, {"code": "no_upstream"})
         return upstream_url[:-3] if upstream_url.endswith("/v1") else upstream_url
+
+    motores = data_dir / "motores.json"
+
+    def ler_motores() -> dict:
+        try:
+            return json.loads(motores.read_text())
+        except (OSError, ValueError):
+            return {}
+
+    @app.get("/admin/motores", dependencies=[Depends(require_admin)])
+    def ver_motores():
+        """Modelos que rodam em máquina própria. O token nunca volta."""
+        return {"motores": {k: {"url": v["url"]} for k, v in ler_motores().items()}}
+
+    @app.put("/admin/motores", dependencies=[Depends(require_admin)])
+    def gravar_motores(body: MotoresIn):
+        """Diz ao site em que máquina roda cada modelo ({id do motor: {url, token}}). Troca a lista inteira; token vazio mantém o atual."""
+        antes, novo = ler_motores(), {}
+        for k, v in body.motores.items():
+            token = v.token or (antes.get(k, {}).get("token", "") if antes.get(k, {}).get("url") == v.url.rstrip("/") else "")
+            if not token:
+                raise HTTPException(422, {"code": "token_required", "motor": k, "message": "Mande o token desta máquina (ele só fica guardado para o mesmo endereço)."})
+            novo[k] = {"url": v.url.rstrip("/"), "token": token}
+        tmp = motores.with_suffix(".tmp")
+        tmp.unlink(missing_ok=True)
+        with os.fdopen(os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as f:
+            json.dump(novo, f)
+        tmp.replace(motores)
+        try:
+            client.post(f"{ollama_base()}/motor/reload", timeout=15)
+        except (httpx.HTTPError, HTTPException):
+            pass  # o motor relê o arquivo ao subir
+        return ver_motores()
 
     @app.post("/admin/models/pull", dependencies=[Depends(require_admin)])
     def pull_model(body: PullIn):

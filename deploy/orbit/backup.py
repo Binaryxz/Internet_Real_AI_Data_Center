@@ -37,7 +37,8 @@ RAIZES = ("api", "os")
 FORA_DIRS = {"node_modules", ".venv", "venv", "envs", "__pycache__", ".git", ".cache"}
 MAX_ARQUIVO = 20 << 20
 MAX_TOTAL = 90 << 20
-ESPERA = 120 * 60  # volume novo: segundos sem aceitar escrita, esperando a restauração
+# volume novo: segundos sem aceitar escrita, esperando a restauração (BX_ESPERA_COPIA em minutos; 0 = instalação nova)
+ESPERA = float(os.environ.get("BX_ESPERA_COPIA", "120")) * 60
 MAX_ENVIO = 200 << 20
 
 

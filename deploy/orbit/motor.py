@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import asyncio
+import base64
 import json
 import os
 import re
@@ -148,6 +149,26 @@ class Model:
                 "file": self.file, "ram_gb": self.ram_gb, "ram_used": self.ram_used, "engine": "colibri"}
 
 
+@dataclass
+class Remoto:
+    """Modelo que roda em outra máquina (no_modelo.py): aqui só se encaminha."""
+    id: str
+    url: str
+    token: str = field(repr=False, default="")
+    aliases: list[str] = field(default_factory=list)
+    file: str = ""
+    ram_gb: float = 0
+    state: str = "conectando"
+    detail: str = "máquina própria"
+
+    def names(self) -> set[str]:
+        return {self.id, *self.aliases}
+
+    def public(self) -> dict:
+        return {"id": self.id, "aliases": self.aliases, "state": self.state, "detail": self.detail, "file": self.file,
+                "ram_gb": self.ram_gb, "ram_used": None, "engine": "remoto"}
+
+
 class Motor:
     def __init__(self, data: Path, config: dict, ollama_url: str = "http://127.0.0.1:11435",
                  hf_url: str = "https://huggingface.co", prebuilt: Path | None = None,
@@ -165,6 +186,14 @@ class Motor:
         self.models = [Model(**{k: m[k] for k in ("id", "aliases", "repo", "revision", "file", "sha256", "size", "ram_gb")},
                              min_ram_gb=m.get("min_ram_gb"))
                        for m in config["models"]]
+        so = {x for x in os.environ.get("BX_MODELOS", "").replace(",", " ").split() if x}
+        if so:  # máquina dedicada: só baixa e serve estes
+            if faltam := so - {m.id for m in self.models}:
+                raise ValueError(f"BX_MODELOS tem modelo desconhecido: {', '.join(sorted(faltam))}")
+            self.models = [m for m in self.models if m.id in so]
+        self.remotos: dict[str, Remoto] = {}
+        self.arquivo_remotos = Path(os.environ.get("BX_MOTORES_ARQUIVO") or data / "api" / "motores.json")
+        self.ler_remotos()
         self.colibri_dir = data / "colibri"
         self.registry = data / "os" / "forja" / "registry.json"
         self.lock = threading.Lock()
@@ -174,6 +203,59 @@ class Motor:
         self.loading: set[str] = set()  # ids subindo sob demanda agora (evita carregar duas vezes)
 
     # ------------------------------------------------------------------ busca
+    def ler_remotos(self) -> list[str]:
+        """Modelos que têm máquina própria (o site grava o arquivo em PUT /admin/motores). Saem da memória daqui."""
+        try:
+            cfg = json.loads(self.arquivo_remotos.read_text())
+        except (OSError, ValueError):
+            cfg = {}
+        novos = {}
+        por_id = {m["id"]: m for m in self.cfg["models"]}
+        for i, x in cfg.items():
+            if i in por_id and x.get("url") and x.get("token"):
+                velho = self.remotos.get(i)
+                novos[i] = velho if velho and (velho.url, velho.token) == (x["url"].rstrip("/"), x["token"]) else Remoto(
+                    i, x["url"].rstrip("/"), x["token"], list(por_id[i]["aliases"]), por_id[i]["file"], por_id[i]["ram_gb"])
+        voltam = [i for i in self.remotos if i not in novos]
+        self.remotos = novos
+        for m in [m for m in self.models if m.id in novos]:
+            self.models.remove(m)
+            if m.proc and m.proc.poll() is None:
+                m.proc.terminate()
+            log(f"{m.id}: agora roda em máquina própria")
+        for i in voltam:
+            c = por_id[i]
+            m = Model(**{k: c[k] for k in ("id", "aliases", "repo", "revision", "file", "sha256", "size", "ram_gb")}, min_ram_gb=c.get("min_ram_gb"))
+            self.models.append(m)
+            threading.Thread(target=self.prepare, args=(m,), daemon=True).start()
+        return list(novos)
+
+    def remoto(self, name: str) -> Remoto | None:
+        return next((x for x in self.remotos.values() if name in x.names()), None)
+
+    def olhar_remotos(self) -> None:
+        for x in list(self.remotos.values()):
+            try:
+                r = self.http.get(f"{x.url}/motor/status", headers={"x-motor-token": x.token}, timeout=15)
+                if r.status_code == 401:
+                    x.state, x.detail = "falhou", "a máquina recusou o token"
+                    continue
+                r.raise_for_status()
+                m = next(m for m in r.json()["models"] if m["id"] == x.id)
+                novo, detalhe = m["state"], f"{m['detail']} (máquina própria)".strip()
+            except StopIteration:
+                novo, detalhe = "falhou", "a máquina não serve este modelo"
+            except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+                novo, detalhe = "fora do ar", f"a máquina não respondeu ({type(e).__name__})"
+            if novo != x.state and not novo.startswith("baixando"):
+                log(f"{x.id}: {novo} — {detalhe}")
+            x.state, x.detail = novo, detalhe
+
+    def vigiar_remotos(self, every: float = 15) -> None:
+        while True:
+            self.olhar_remotos()
+            time.sleep(every)
+
     def find(self, name: str) -> Model | None:
         m = next((m for m in self.models if name in m.names()), None)
         if m is None and name.startswith("ia-"):
@@ -511,6 +593,8 @@ class Motor:
 
     def wait_ollama(self, seconds: int = 180) -> bool:
         """O Ollama é o baixador preferido (retoma downloads parciais dele); espera ele subir um pouco."""
+        if os.environ.get("BX_SEM_OLLAMA") == "1":
+            return False
         for _ in range(seconds // 3):
             try:
                 if self.http.get(f"{self.ollama_url}/api/version", timeout=3).status_code == 200:
@@ -525,6 +609,7 @@ class Motor:
         vistas, cota = cpus()
         log(f"motor: {len(self.models)} modelos, RAM do contêiner {self.ram_gb:.1f} GB, "
             f"{vistas} CPUs visíveis, cota {cota or 'sem limite'}, {ambiente_modelo()['OMP_NUM_THREADS']} threads por modelo")
+        threading.Thread(target=self.vigiar_remotos, daemon=True).start()
         self.wait_ollama()
         self.sync_registry()
         for m in list(self.models):  # um de cada vez: disco e rede não aguentam três downloads grandes juntos
@@ -576,7 +661,7 @@ class Motor:
 
     def status(self) -> dict:
         return {"ram_gb": round(self.ram_gb, 1), "engine_error": self.engine_error,
-                "models": [m.public() for m in self.models]}
+                "models": [m.public() for m in [*self.remotos.values(), *self.models]]}
 
 
 # ---------------------------------------------------------------------- roteador HTTP
@@ -704,6 +789,74 @@ def create_app(motor: Motor):
         return StreamingResponse(body_iter(), status_code=r.status_code,
                                  media_type=r.headers.get("content-type", "application/json"))
 
+    async def forward_remoto(request: Request, path: str, body: bytes, x: Remoto):
+        """Encaminha para a máquina do modelo. Ela manda sinal de vida a cada 10 s: silêncio de 60 s é queda, não demora."""
+        rid = request.headers.get("x-bx-pedido") or os.urandom(8).hex()
+        saiu = pedidos.setdefault(rid, asyncio.Event())
+        r = None
+
+        async def largar() -> None:
+            pedidos.pop(rid, None)
+            if r is not None:
+                await r.aclose()
+
+        async def proxima(linhas):
+            """Próxima linha com conteúdo; None se quem pediu desistiu."""
+            while True:
+                linha = await ou_desiste(linhas.__anext__(), saiu)
+                if linha is None:
+                    return None
+                d = json.loads(linha or "{}")
+                if d:
+                    return d
+        try:
+            for tentativa in range(4):
+                req = client.build_request("POST", f"{x.url}/{path}", content=body, timeout=httpx.Timeout(20, read=60, pool=None),
+                                           headers={"content-type": "application/json", "x-motor-token": x.token, "x-bx-pedido": rid})
+                try:
+                    r = await ou_desiste(client.send(req, stream=True), saiu)
+                except httpx.ConnectError:
+                    if tentativa == 3:
+                        raise
+                    await asyncio.sleep(1)
+                    continue
+                if r is not None and r.status_code in (502, 503, 504) and tentativa < 3:  # o gateway da Flux, com a máquina reiniciando
+                    await r.aclose()
+                    r = None
+                    await asyncio.sleep(1)
+                    continue
+                break
+            if r is not None and r.status_code != 200:
+                codigo = r.status_code
+                await largar()
+                return JSONResponse({"error": {"message": f"a máquina do modelo {x.id} respondeu {codigo}", "type": "model_not_ready"}}, status_code=503)
+            linhas = r.aiter_lines().__aiter__() if r is not None else None
+            cab = await proxima(linhas) if linhas else None
+        except (httpx.HTTPError, ValueError, StopAsyncIteration) as e:
+            await largar()
+            return JSONResponse({"error": {"message": f"a máquina do modelo {x.id} não respondeu ({type(e).__name__})", "type": "model_not_ready"}}, status_code=503)
+        except BaseException:
+            pedidos.pop(rid, None)
+            raise
+        if cab is None:
+            await largar()
+            return JSONResponse({"error": {"message": "pedido cancelado", "type": "cancelado"}}, status_code=499)
+
+        async def corpo():
+            try:
+                while True:
+                    try:
+                        d = await proxima(linhas)
+                    except StopAsyncIteration:
+                        raise RuntimeError("a máquina do modelo caiu no meio da resposta") from None
+                    if d is None or "fim" in d:
+                        break
+                    yield base64.b64decode(d["b"])
+            finally:
+                await largar()
+
+        return StreamingResponse(corpo(), status_code=cab["s"], media_type=cab["t"])
+
     @app.post("/motor/cancelar/{rid}")
     async def cancelar(rid: str):
         """Quem pediu desistiu (fechou a conexão). Sem isto o modelo gastaria minutos numa resposta que ninguém vai ler."""
@@ -750,7 +903,7 @@ def create_app(motor: Motor):
 
     @app.get("/api/tags")
     async def tags():
-        out = [{"name": n, "model": n} for m in motor.models if m.state == "no ar" for n in sorted(m.names())]
+        out = [{"name": n, "model": n} for m in [*motor.remotos.values(), *motor.models] if m.state == "no ar" for n in sorted(m.names())]
         try:
             r = await client.get(f"{motor.ollama_url}/api/tags", timeout=10)
             out += r.json().get("models", [])
@@ -765,6 +918,8 @@ def create_app(motor: Motor):
             name = json.loads(body or b"{}").get("model") or json.loads(body or b"{}").get("name") or ""
         except ValueError:
             return JSONResponse({"error": "json inválido"}, status_code=400)
+        if (longe := motor.remoto(name)) is not None:
+            return {"status": "success" if longe.state == "no ar" else f"{longe.state} {longe.detail}".strip()}
         m = motor.find(name)
         if m is None:
             return await forward(request, f"{motor.ollama_url}/api/pull", body)
@@ -774,6 +929,8 @@ def create_app(motor: Motor):
 
     @app.post("/motor/reload")
     def reload():
+        motor.ler_remotos()
+        threading.Thread(target=motor.olhar_remotos, daemon=True).start()
         new = motor.sync_registry()
         for m in new:
             threading.Thread(target=motor.prepare, args=(m,), daemon=True).start()
@@ -781,7 +938,7 @@ def create_app(motor: Motor):
 
     @app.get("/v1/models")
     async def v1_models():
-        data = [{"id": m.id, "object": "model", "owned_by": "binary"} for m in motor.models if m.state == "no ar"]
+        data = [{"id": m.id, "object": "model", "owned_by": "binary"} for m in [*motor.remotos.values(), *motor.models] if m.state == "no ar"]
         try:
             r = await client.get(f"{motor.ollama_url}/v1/models", timeout=10)
             data += r.json().get("data", [])
@@ -796,6 +953,10 @@ def create_app(motor: Motor):
             payload = json.loads(body or b"{}")
         except ValueError:
             return JSONResponse({"error": {"message": "json inválido"}}, status_code=400)
+        longe = motor.remoto(str(payload.get("model", "")))
+        if longe is not None:
+            payload["model"] = longe.id
+            return await forward_remoto(request, f"v1/{path}", json.dumps(payload).encode(), longe)
         m = motor.find(str(payload.get("model", "")))
         if m is None:
             return await forward(request, f"{motor.ollama_url}/v1/{path}", body)
