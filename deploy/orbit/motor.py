@@ -5,6 +5,8 @@ Binary AI OS e o Abliterated não mudam:
   - /v1/*        OpenAI: o campo "model" (id ou alias) escolhe o motor colibri; o resto vai ao Ollama.
   - /api/tags    modelos prontos (aliases dos do colibri + os do Ollama).
   - /api/pull    modelo gerenciado: dispara o preparo e diz em que pé está; outro: repassa ao Ollama.
+Modelos novos que o colibri não carrega ("engine": "llama" em models.json) rodam no llama-server oficial, tirado da imagem
+pública do llama.cpp com o sha256 de cada camada fixado.
   - /motor/status estado de cada modelo (baixando, importando, no ar, falta RAM, falhou).
 
 Preparo de cada modelo, em ordem: arquivo já baixado e conferido → blob completo do Ollama
@@ -17,12 +19,14 @@ from __future__ import annotations
 import hashlib
 import asyncio
 import base64
+import io
 import json
 import os
 import re
 import shutil
 import socket
 import subprocess
+import tarfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -104,7 +108,9 @@ def sha256_file(path: Path) -> str:
 
 # Sem logs: o colibri escreve uma linha por pedido ("[api] … POST /v1/chat/completions") e as estatísticas de cada
 # resposta ("turn N: …"). Nada disso vai para o disco; ficam só partida, erros e avisos do motor.
-PER_REQUEST = re.compile(rb'^\[api\] \S+ - "|\] turn \d+:|^\[api\] tool')
+PER_REQUEST = re.compile(rb'^\[api\] \S+ - "|\] turn \d+:|^\[api\] tool|log_server_r|^[\d.]+ . slot ')
+# Da imagem do llama.cpp só interessam o servidor e as bibliotecas dele (com a libc da própria imagem: a do nó é mais antiga).
+LLAMA_LIBS = re.compile(r"usr/lib/x86_64-linux-gnu/(ld-linux-x86-64|lib(c|m|dl|rt|pthread|resolv|stdc\+\+|gcc_s|gomp|ssl|crypto|z|zstd|nss_\w+))[.-][^/]*$")
 
 
 def keep_log(stream, logf) -> None:
@@ -133,6 +139,10 @@ class Model:
     ram_gb: int
     min_ram_gb: int | None = None  # MoE: o colibri roda com parte dos especialistas na RAM (o resto vem do disco)
     ram_used: float | None = None   # RAM com que o processo foi ligado
+    engine: str = "colibri"
+    partes: list[dict] = field(default_factory=list, repr=False)  # GGUF dividido: file, sha256 e size de cada pedaço, em ordem
+    pai: Model | None = field(default=None, repr=False)  # este é um pedaço: o estado aparece no modelo inteiro
+    contexto: int = 32768
     local: str | None = None  # IA registrada pela Forja: o arquivo já está no volume
     state: str = "pendente"
     detail: str = ""
@@ -147,7 +157,7 @@ class Model:
 
     def public(self) -> dict:
         return {"id": self.id, "aliases": self.aliases, "state": self.state, "detail": self.detail,
-                "file": self.file, "ram_gb": self.ram_gb, "ram_used": self.ram_used, "engine": "colibri"}
+                "file": self.file, "ram_gb": self.ram_gb, "ram_used": self.ram_used, "engine": self.engine}
 
 
 @dataclass
@@ -170,6 +180,11 @@ class Remoto:
                 "ram_gb": self.ram_gb, "ram_used": None, "engine": "remoto"}
 
 
+def do_config(m: dict) -> Model:
+    return Model(**{k: m[k] for k in ("id", "aliases", "repo", "revision", "file", "sha256", "size", "ram_gb")},
+                 **{k: m[k] for k in ("min_ram_gb", "engine", "partes", "contexto") if k in m})
+
+
 class Motor:
     def __init__(self, data: Path, config: dict, ollama_url: str = "http://127.0.0.1:11435",
                  hf_url: str = "https://huggingface.co", prebuilt: Path | None = None,
@@ -184,14 +199,15 @@ class Motor:
         # Folga para site, OS, sistema e cache de disco. Medido em 30/12 no contêiner de 46,9 GB: com 40 GB de modelos os
         # pesos saem do cache e são relidos do disco a cada resposta (0,6 s viram 60 s); com 37 GB roda normal.
         self.margem = max(4.0, 0.17 * self.ram_gb)
-        self.models = [Model(**{k: m[k] for k in ("id", "aliases", "repo", "revision", "file", "sha256", "size", "ram_gb")},
-                             min_ram_gb=m.get("min_ram_gb"))
-                       for m in config["models"]]
+        self.models = [do_config(m) for m in config["models"]]
         so = {x for x in os.environ.get("BX_MODELOS", "").replace(",", " ").split() if x}
         if so:  # máquina dedicada: só baixa e serve estes
             if faltam := so - {m.id for m in self.models}:
                 raise ValueError(f"BX_MODELOS tem modelo desconhecido: {', '.join(sorted(faltam))}")
             self.models = [m for m in self.models if m.id in so]
+        else:  # os "dedicada" não cabem junto com os outros: só numa máquina deles
+            fora = {m["id"] for m in config["models"] if m.get("dedicada")}
+            self.models = [m for m in self.models if m.id not in fora]
         self.remotos: dict[str, Remoto] = {}
         self.arquivo_remotos = Path(os.environ.get("BX_MOTORES_ARQUIVO") or data / "api" / "motores.json")
         self.ler_remotos()
@@ -225,8 +241,9 @@ class Motor:
                 m.proc.terminate()
             log(f"{m.id}: agora roda em máquina própria")
         for i in voltam:
-            c = por_id[i]
-            m = Model(**{k: c[k] for k in ("id", "aliases", "repo", "revision", "file", "sha256", "size", "ram_gb")}, min_ram_gb=c.get("min_ram_gb"))
+            if por_id[i].get("dedicada"):
+                continue
+            m = do_config(por_id[i])
             self.models.append(m)
             threading.Thread(target=self.prepare, args=(m,), daemon=True).start()
         return list(novos)
@@ -284,6 +301,7 @@ class Motor:
         return new
 
     def set(self, m: Model, state: str, detail: str = "") -> None:
+        m = m.pai or m
         if (m.state, m.detail) != (state, detail) and not state.startswith("baixando"):
             log(f"{m.id}: {state}{' — ' + detail if detail else ''}")
         m.state, m.detail = state, detail
@@ -321,6 +339,50 @@ class Motor:
         log(self.engine_error)
         return False
 
+    def llama(self) -> Path:
+        return self.data / "llama" / self.cfg["llama"]["versao"]
+
+    def ensure_llama(self) -> bool:
+        """Baixa as camadas fixadas da imagem oficial e extrai só o servidor e as bibliotecas (uns 60 MB no disco)."""
+        dst, c = self.llama(), self.cfg["llama"]
+        if (dst / "app" / "llama-server").exists():
+            return True
+        tmp = dst.with_name(dst.name + ".tmp")
+        try:
+            shutil.rmtree(tmp, ignore_errors=True)
+            tmp.mkdir(parents=True)
+            r = self.http.get(f"https://{c['registro']}/token", params={"scope": f"repository:{c['imagem']}:pull"})
+            r.raise_for_status()
+            auth = {"authorization": f"Bearer {r.json()['token']}"}
+            for d in c["camadas"]:
+                r = self.http.get(f"https://{c['registro']}/v2/{c['imagem']}/blobs/sha256:{d}", headers=auth)
+                r.raise_for_status()
+                if hashlib.sha256(r.content).hexdigest() != d:
+                    raise ValueError(f"camada {d[:12]} veio com sha256 errado")
+                with tarfile.open(fileobj=io.BytesIO(r.content)) as tar:
+                    for x in tar:
+                        if not x.isdir() and (x.name.startswith("app/") or LLAMA_LIBS.match(x.name)):
+                            tar.extract(x, tmp, filter="data")
+            shutil.rmtree(dst, ignore_errors=True)
+            tmp.rename(dst)
+            log(f"llama-server {c['versao']} instalado")
+            return True
+        except (httpx.HTTPError, OSError, ValueError, KeyError, tarfile.TarError) as e:
+            self.engine_error = f"llama-server indisponível: {type(e).__name__}: {e}"
+            log(self.engine_error)
+            return False
+
+    def ensure_engine(self, m: Model) -> bool:
+        return self.ensure_llama() if m.engine == "llama" else self.ensure_colibri()
+
+    def comando_llama(self, m: Model, gguf: Path) -> list[str]:
+        d = self.llama()
+        libs = d / "usr/lib/x86_64-linux-gnu"
+        return [str(libs / "ld-linux-x86-64.so.2"), "--library-path", f"{d / 'app'}:{libs}", str(d / "app" / "llama-server"),
+                "--model", str(gguf), "--alias", m.id, "--host", "127.0.0.1", "--port", str(m.port), "--parallel", "1",
+                "--threads", ambiente_modelo(self.juntos())["OMP_NUM_THREADS"], "--ctx-size", str(m.contexto), "--fit", "off",
+                "--jinja", "--cache-ram", "2048", "--log-verbosity", "2", "--no-webui"]
+
     # ------------------------------------------------------------------ arquivo do modelo
     def marker(self, m: Model) -> Path:
         d = self.data / "gguf" / ".conferidos"
@@ -355,6 +417,8 @@ class Motor:
         blob = self.ollama_blob(m)
         if self.verified(blob, m):
             return self.link_blob(m, blob)
+        if m.pai or os.environ.get("BX_SEM_OLLAMA") == "1":
+            return None
         try:
             self.set(m, "baixando", "pelo Ollama")
             with self.http.stream("POST", f"{self.ollama_url}/api/pull", json={"model": m.aliases[0], "stream": True},
@@ -456,6 +520,14 @@ class Motor:
         if m.local:
             p = Path(m.local)
             return p if self.verified(p, m) else None
+        if m.partes:  # o llama-server abre o primeiro pedaço e acha os outros pelo nome, na mesma pasta
+            achados = []
+            for x in m.partes:
+                p = self.fetch(Model(m.id, m.aliases, m.repo, m.revision, x["file"], x["sha256"], x["size"], m.ram_gb, pai=m))
+                if p is None:
+                    return None
+                achados.append(p)
+            return achados[0]
         local = self.data / "gguf" / m.file
         if self.verified(local, m):
             return local
@@ -471,7 +543,7 @@ class Motor:
 
     def serve(self, m: Model, gguf: Path) -> None:
         out = self.colibri_dir / "models" / m.id
-        if not (out / "config.json").exists():
+        if m.engine == "colibri" and not (out / "config.json").exists():
             self.set(m, "importando")
             r = subprocess.run([str(self.coli()), "import", "--out", str(out), str(gguf)],
                                capture_output=True, text=True, timeout=1800)
@@ -495,16 +567,20 @@ class Motor:
             self.set(m, "ligando", "" if ram >= m.ram_gb else f"com {ram:g} GB de {m.ram_gb:g} (especialistas vêm do disco)")
         m.port = free_port()
         logf = (self.data / f"colibri-{m.id}.log").open("ab")
-        m.proc = subprocess.Popen([str(self.coli()), "serve", "--model", str(out), "--host", "127.0.0.1",
-                                   "--port", str(m.port), "--model-id", m.id, "--ram", str(int(m.ram_used or m.ram_gb)), "--no-think"],
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ambiente_modelo(self.juntos()))
+        if m.engine == "llama":
+            cmd, pasta, pronto = self.comando_llama(m, gguf), self.llama() / "app", "health"  # ele procura as bibliotecas de CPU na pasta atual
+        else:
+            cmd = [str(self.coli()), "serve", "--model", str(out), "--host", "127.0.0.1",
+                   "--port", str(m.port), "--model-id", m.id, "--ram", str(int(m.ram_used or m.ram_gb)), "--no-think"]
+            pasta, pronto = None, "v1/models"
+        m.proc = subprocess.Popen(cmd, cwd=pasta, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ambiente_modelo(self.juntos()))
         threading.Thread(target=keep_log, args=(m.proc.stdout, logf), daemon=True, name=f"log-{m.id}").start()
         for _ in range(600):
             if m.proc.poll() is not None:
                 self.set(m, "falhou", f"o motor saiu (código {m.proc.returncode}); ver colibri-{m.id}.log")
                 return
             try:
-                if httpx.get(f"http://127.0.0.1:{m.port}/v1/models", timeout=2).status_code == 200:  # local, nunca pelo cliente do HF
+                if httpx.get(f"http://127.0.0.1:{m.port}/{pronto}", timeout=2).status_code == 200:  # local, nunca pelo cliente do HF
                     m.last_used = time.monotonic()
                     self.set(m, "no ar", f"porta {m.port}" + (f", {m.ram_used:g} GB de RAM" if m.ram_used and m.ram_used < m.ram_gb else ""))
                     return
@@ -522,7 +598,7 @@ class Motor:
                 self.set(m, "falhou", "não consegui baixar o arquivo com o sha256 certo")
                 return
             m.path = str(gguf)
-            if self.ensure_colibri():
+            if self.ensure_engine(m):
                 self.serve(m, gguf)
             else:
                 self.set(m, "baixado", self.engine_error or "")
@@ -581,7 +657,7 @@ class Motor:
                 self.set(m, "falhou", "não consegui baixar o arquivo com o sha256 certo")
                 return
             m.path = str(gguf)
-            if not self.ensure_colibri():
+            if not self.ensure_engine(m):
                 self.set(m, "baixado", self.engine_error or "")
                 return
             self.make_room(m)

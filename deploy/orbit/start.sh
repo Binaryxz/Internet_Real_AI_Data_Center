@@ -16,9 +16,9 @@ encerra_modelos() {
   pkill -9 -f "deploy/orbit/motor.py" 2>/dev/null
   pkill -f "ollama serve" 2>/dev/null
   for _ in 1 2 3 4 5; do
-    pkill -9 -f "coli serve" 2>/dev/null; pkill -9 -x qwen36 2>/dev/null
+    pkill -9 -f "coli serve" 2>/dev/null; pkill -9 -x qwen36 2>/dev/null; pkill -9 -f "app/llama-server --model" 2>/dev/null
     sleep 0.3
-    pgrep -f "coli serve" >/dev/null || pgrep -x qwen36 >/dev/null || return 0
+    pgrep -f "coli serve" >/dev/null || pgrep -x qwen36 >/dev/null || pgrep -f "app/llama-server --model" >/dev/null || return 0
   done
   echo "aviso: ainda há modelo da versão anterior rodando"
 }

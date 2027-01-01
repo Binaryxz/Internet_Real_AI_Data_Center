@@ -1,8 +1,19 @@
 {
-  "_doc": "Modelos próprios servidos pelo colibri no nó. 'aliases' são os nomes que o resto do sistema já usa (formato do Ollama). Revisão e sha256 fixados; RAM em GB para o motor decidir o que cabe. A ordem é a do download: o 27B primeiro (retoma o que o Ollama já baixou).",
+  "_doc": "Modelos próprios servidos pelo colibri no nó. 'aliases' são os nomes que o resto do sistema já usa (formato do Ollama). Revisão e sha256 fixados; RAM em GB para o motor decidir o que cabe. A ordem é a do download: o 27B primeiro (retoma o que o Ollama já baixou). \"engine\": \"llama\" roda no llama-server (modelos que o colibri não carrega); \"partes\": GGUF dividido; \"dedicada\": só sobe numa máquina com BX_MODELOS=<id>.",
   "colibri": {
     "repo": "https://github.com/JustVugg/colibri.git",
     "commit": "2a89b1db88c2dac71d365c11385522da45e2e3b3"
+  },
+  "llama": {
+    "registro": "ghcr.io",
+    "imagem": "ggml-org/llama.cpp",
+    "versao": "b13880",
+    "camadas": [
+      "07873f573b71b12308b6c7fe38318dd9970613a2c6bc77b3bfe5cb60a7bee04f",
+      "867a7c5d2ee64184aa12122aff8f9a22105f748a43c1a2621fc52800148545ae",
+      "86c47d35c468c986520cdf651ea0d7b4ed0c132126b9bed43d1d1ea0e9f030b8",
+      "e6c82f6535d99fcf48bb0dbd618d0f813e9477909694d871cfea03c8ddc2f7ee"
+    ]
   },
   "models": [
     {
@@ -54,6 +65,33 @@
       "sha256": "ff0649d92045b564daf4e0b9b0e6b21c6b83b2b1b59448554cf778ad206695f7",
       "size": 5780091776,
       "ram_gb": 7
+    },
+    {
+      "id": "binary-abliterated-max",
+      "aliases": [
+        "hf.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF:UD-Q4_K_M"
+      ],
+      "repo": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "revision": "b54d403283ee53ad944207ef271b902c9ee4799e",
+      "file": "UD-Q4_K_M/Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00001-of-00002.gguf",
+      "sha256": "93808e18f16e4b34ed3a40d016f1eaa4464e520ccc4b247cba1d842d71137f4a",
+      "size": 23664328800,
+      "partes": [
+        {
+          "file": "UD-Q4_K_M/Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00001-of-00002.gguf",
+          "sha256": "93808e18f16e4b34ed3a40d016f1eaa4464e520ccc4b247cba1d842d71137f4a",
+          "size": 23664328800
+        },
+        {
+          "file": "UD-Q4_K_M/Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00002-of-00002.gguf",
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+          "size": 11520258240
+        }
+      ],
+      "engine": "llama",
+      "contexto": 65536,
+      "dedicada": true,
+      "ram_gb": 36
     }
   ]
 }

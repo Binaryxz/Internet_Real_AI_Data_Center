@@ -399,3 +399,86 @@ def test_threads_respeitam_a_cota_do_conteiner(tmp_path, monkeypatch):
     assert motor_mod.Motor(tmp_path, cfg, ram_gb=29.3).juntos() == 1
     monkeypatch.setenv("BX_THREADS_POR_MODELO", "6")
     assert motor_mod.ambiente_modelo()["OMP_NUM_THREADS"] == "6"
+
+
+def imagem_llama(tmp_path, estraga=False):
+    """Registro de mentira com uma camada: um "llama-server" que é um script, chamado pelo carregador da imagem."""
+    import io
+    import tarfile
+    falso = textwrap.dedent(f"""\
+        #!{sys.executable}
+        import json, os, sys
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        a = sys.argv[1:]
+        pega = lambda k: a[a.index(k) + 1]
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *x): pass
+            def _send(self, obj):
+                b = json.dumps(obj).encode(); self.send_response(200)
+                self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(b)))
+                self.end_headers(); self.wfile.write(b)
+            def do_GET(self): self._send({{"status": "ok"}})
+            def do_POST(self):
+                self.rfile.read(int(self.headers["content-length"]))
+                self._send({{"pasta": os.path.basename(os.getcwd()), "modelo": pega("--model"), "ctx": pega("--ctx-size"), "alias": pega("--alias")}})
+        HTTPServer(("127.0.0.1", int(pega("--port"))), H).serve_forever()
+    """).encode()
+    b = io.BytesIO()
+    with tarfile.open(fileobj=b, mode="w:gz") as tar:
+        for nome, c in {"app/llama-server": b"x", "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2": falso,
+                        "usr/lib/x86_64-linux-gnu/libstdc++.so.6": b"x", "usr/lib/x86_64-linux-gnu/libperl.so.5": b"x", "etc/passwd": b"x"}.items():
+            i = tarfile.TarInfo(nome)
+            i.size, i.mode = len(c), 0o755
+            tar.addfile(i, io.BytesIO(c))
+    camada = b.getvalue()
+
+    def handler(req):
+        if req.url.path == "/token":
+            return httpx.Response(200, json={"token": "t"})
+        if "/blobs/" in req.url.path:
+            return httpx.Response(200, content=b"outra coisa" if estraga else camada)
+        de, ate = (int(x) for x in req.headers["range"].split("=")[1].split("-"))
+        return httpx.Response(206, content=BLOB[de:ate + 1])
+    partes = [{"file": f"Q4/m-0000{n}-of-00002.gguf", "sha256": SHA, "size": len(BLOB)} for n in (1, 2)]
+    cfg = {**config(engine="llama", partes=partes, file=partes[0]["file"], contexto=4096),
+           "llama": {"registro": "reg.test", "imagem": "a/b", "versao": "v1", "camadas": [hashlib.sha256(camada).hexdigest()]}}
+    return motor_mod.Motor(tmp_path, cfg, ollama_url="http://ollama.invalid", ram_gb=64, http=httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+def test_modelo_em_partes_roda_no_llama_server(tmp_path):
+    m = imagem_llama(tmp_path)
+    try:
+        m.prepare(m.models[0])
+        assert m.models[0].state == "no ar", m.models[0]
+        r = TestClient(motor_mod.create_app(m)).post("/v1/chat/completions", json={"model": "hf.co/x/y:Q4", "messages": []}).json()
+        assert r["pasta"] == "app" and r["modelo"].endswith("gguf/Q4/m-00001-of-00002.gguf") and r["ctx"] == "4096" and r["alias"] == "binary-abliterated"
+        assert (tmp_path / "gguf/Q4/m-00002-of-00002.gguf").read_bytes() == BLOB  # o segundo pedaço fica ao lado do primeiro
+        d = tmp_path / "llama/v1"
+        assert (d / "usr/lib/x86_64-linux-gnu/libstdc++.so.6").exists() and not (d / "etc").exists() and not (d / "usr/lib/x86_64-linux-gnu/libperl.so.5").exists()
+        assert m.status()["models"][0]["engine"] == "llama" and not (tmp_path / "colibri/src").exists()
+    finally:
+        m.stop()
+
+
+def test_llama_server_adulterado_nao_entra(tmp_path):
+    m = imagem_llama(tmp_path, estraga=True)
+    m.prepare(m.models[0])
+    assert m.models[0].state == "baixado" and "sha256 errado" in m.engine_error and not (tmp_path / "llama/v1").exists()
+
+
+def test_modelo_dedicado_so_sobe_na_maquina_dele(tmp_path, monkeypatch):
+    cfg = json.loads((ROOT / "deploy/orbit/models.json").read_text())
+    assert "binary-abliterated-max" not in [x.id for x in motor_mod.Motor(tmp_path, cfg, ram_gb=46.9).models]
+    (tmp_path / "api").mkdir()
+    f = tmp_path / "api/motores.json"
+    f.write_text(json.dumps({"binary-abliterated-max": {"url": "https://a.b", "token": "t"}}))
+    m = motor_mod.Motor(tmp_path, cfg, ram_gb=46.9)
+    assert list(m.remotos) == ["binary-abliterated-max"] and len(m.models) == 4
+    f.write_text("{}")
+    m.ler_remotos()
+    assert not m.remotos and len(m.models) == 4  # sem a máquina dele, não volta para o nó do site
+    monkeypatch.setenv("BX_MODELOS", "binary-abliterated-max")
+    (tmp_path / "x").mkdir()
+    d = motor_mod.Motor(tmp_path / "x", cfg, ram_gb=46.9)
+    assert [x.id for x in d.models] == ["binary-abliterated-max"] and d.models[0].ram_gb <= d.ram_gb - d.margem
+    assert sum(p["size"] for p in d.models[0].partes) == 35184587040

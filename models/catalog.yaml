@@ -143,6 +143,21 @@ models:
     strengths: [afinado pra código, rápido em CPU (3B ativos), sem recusas]
     notes: Coder MoE (mesma arquitetura do 35B-A3B, carrega no colibri). GGUF do mradermacher (o repo do huihui é só safetensors).
 
+  - id: qwen4-35b-a3b-abliterated
+    label: Qwen4 35B-A3B obliterado
+    vendor: SC117
+    endpoint: ollama
+    model: hf.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF:UD-Q4_K_M
+    hf_repo: SC117/Qwen4-35B-A3B-abliterated-UD-GGUF
+    hf_revision: b54d403283ee53ad944207ef271b902c9ee4799e
+    base_model: Qwen/Qwen4-35B-A3B
+    params: 35B total / 3B ativos (MoE)
+    weights_gb: 35.2
+    license: apache-2.0
+    abliterated: true
+    strengths: [o mais inteligente dos obliterados que cabem num nó, raciocínio, ferramentas]
+    notes: Roda no llama-server, numa máquina só dele (48 GB de RAM). Fora das rotas padrão até ter máquina.
+
   - id: deepseek-v4-flash-abliterated
     label: DeepSeek V4 Flash obliterado
     vendor: huihui-ai
