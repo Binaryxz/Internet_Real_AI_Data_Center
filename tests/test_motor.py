@@ -377,3 +377,19 @@ def test_dois_modelos_de_20_gb_nao_dividem_o_no(tmp_path):
             assert m.used_ram() <= 38.9
     finally:
         m.stop()
+
+
+def test_threads_respeitam_a_cota_do_conteiner(tmp_path, monkeypatch):
+    (tmp_path / "cpu.max").write_text("1200000 100000\n")
+    (tmp_path / "cpu.stat").write_text("usage_usec 5\nnr_periods 200\nnr_throttled 50\nthrottled_usec 9\n")
+    assert motor_mod.cpus(tmp_path)[1] == 12 and motor_mod.cpu_segurada(tmp_path) == (200, 50)
+    (tmp_path / "cpu.max").write_text("max 100000\n")
+    assert motor_mod.cpus(tmp_path)[1] is None
+    assert motor_mod.cpus(tmp_path / "nada")[1] is None and motor_mod.cpu_segurada(tmp_path / "nada") == (0, 0)
+    monkeypatch.delenv("BX_THREADS_POR_MODELO", raising=False)
+    for cpus, n in (((64, 12.0), "12"), ((8, None), "8"), ((4, 12.0), "4"), ((4, 0.5), "4")):
+        monkeypatch.setattr(motor_mod, "cpus", lambda c=cpus: c)
+        e = motor_mod.ambiente_modelo()
+        assert e["OMP_NUM_THREADS"] == n and e["COLI_NO_OMP_TUNE"] == "1" and "PATH" in e
+    monkeypatch.setenv("BX_THREADS_POR_MODELO", "6")
+    assert motor_mod.ambiente_modelo()["OMP_NUM_THREADS"] == "6"

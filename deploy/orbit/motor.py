@@ -55,6 +55,43 @@ def ram_limit_gb() -> float:
         return 0.0
 
 
+CGROUP = Path("/sys/fs/cgroup")
+
+
+def cpus(raiz: Path = CGROUP) -> tuple[int, float | None]:
+    """(CPUs que o processo enxerga, cota do contêiner). Num nó grande ele enxerga todas, mas só pode gastar a cota."""
+    vistas = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+    try:
+        cota, periodo = (raiz / "cpu.max").read_text().split()
+        return vistas, None if cota == "max" else int(cota) / int(periodo)
+    except (OSError, ValueError):
+        pass
+    try:
+        cota = int((raiz / "cpu/cpu.cfs_quota_us").read_text())
+        return vistas, cota / int((raiz / "cpu/cpu.cfs_period_us").read_text()) if cota > 0 else None
+    except (OSError, ValueError, ZeroDivisionError):
+        return vistas, None
+
+
+def cpu_segurada(raiz: Path = CGROUP) -> tuple[int, int]:
+    """(períodos, períodos em que o contêiner estourou a cota e foi pausado), desde que ele existe."""
+    for p in ("cpu.stat", "cpu/cpu.stat"):
+        try:
+            d = dict(x.split()[:2] for x in (raiz / p).read_text().splitlines())
+            return int(d.get("nr_periods", 0)), int(d.get("nr_throttled", 0))
+        except (OSError, ValueError):
+            pass
+    return 0, 0
+
+
+def ambiente_modelo() -> dict:
+    """Threads de cada modelo. O colibri liga sozinho um modo em que as threads giram sem parar enquanto esperam; com dois
+    modelos no ar, um tira a CPU do outro (30/12: frase de 2 s levava 30 s). Aqui: threads até a cota e espera normal."""
+    vistas, cota = cpus()
+    n = os.environ.get("BX_THREADS_POR_MODELO") or str(max(1, min(vistas, int(cota) if cota and cota >= 1 else vistas)))
+    return {**os.environ, "OMP_NUM_THREADS": n, "COLI_NO_OMP_TUNE": "1"}
+
+
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -377,7 +414,7 @@ class Motor:
         logf = (self.data / f"colibri-{m.id}.log").open("ab")
         m.proc = subprocess.Popen([str(self.coli()), "serve", "--model", str(out), "--host", "127.0.0.1",
                                    "--port", str(m.port), "--model-id", m.id, "--ram", str(int(m.ram_used or m.ram_gb)), "--no-think"],
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ambiente_modelo())
         threading.Thread(target=keep_log, args=(m.proc.stdout, logf), daemon=True, name=f"log-{m.id}").start()
         for _ in range(600):
             if m.proc.poll() is not None:
@@ -485,7 +522,9 @@ class Motor:
         return False
 
     def run(self) -> None:
-        log(f"motor: {len(self.models)} modelos, RAM do contêiner {self.ram_gb:.1f} GB")
+        vistas, cota = cpus()
+        log(f"motor: {len(self.models)} modelos, RAM do contêiner {self.ram_gb:.1f} GB, "
+            f"{vistas} CPUs visíveis, cota {cota or 'sem limite'}, {ambiente_modelo()['OMP_NUM_THREADS']} threads por modelo")
         self.wait_ollama()
         self.sync_registry()
         for m in list(self.models):  # um de cada vez: disco e rede não aguentam três downloads grandes juntos
@@ -516,7 +555,12 @@ class Motor:
             self.prepare(m)
 
     def watchdog(self, every: float = 20) -> None:
+        inicio, antes = time.monotonic(), cpu_segurada()
         while True:
+            if antes and time.monotonic() - inicio > 300:  # uma medida só, depois de 5 min no ar
+                a, b = (x - y for x, y in zip(cpu_segurada(), antes))
+                log(f"motor: CPU estourou a cota em {100 * b / a:.0f}% do tempo nos primeiros 5 min" if a else "motor: CPU sem cota medida")
+                antes = None
             for m in list(self.models):
                 if self.dead(m):
                     try:
