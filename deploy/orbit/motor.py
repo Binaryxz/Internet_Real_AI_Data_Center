@@ -85,11 +85,12 @@ def cpu_segurada(raiz: Path = CGROUP) -> tuple[int, int]:
     return 0, 0
 
 
-def ambiente_modelo() -> dict:
-    """Threads de cada modelo. O colibri liga sozinho um modo em que as threads giram sem parar enquanto esperam; com dois
-    modelos no ar, um tira a CPU do outro (30/12: frase de 2 s levava 30 s). Aqui: threads até a cota e espera normal."""
+def ambiente_modelo(juntos: int = 1) -> dict:
+    """Threads de cada modelo. O contêiner tem uma cota de CPU e, quando a soma das threads passa dela, o sistema pausa todas
+    no meio da conta. Por isso a cota é dividida entre os modelos que ficam no ar ao mesmo tempo (`juntos`)."""
     vistas, cota = cpus()
-    n = os.environ.get("BX_THREADS_POR_MODELO") or str(max(1, min(vistas, int(cota) if cota and cota >= 1 else vistas)))
+    total = min(vistas, cota) if cota and cota >= 1 else vistas
+    n = os.environ.get("BX_THREADS_POR_MODELO") or str(max(1, int(total // max(1, juntos))))
     return {**os.environ, "OMP_NUM_THREADS": n, "COLI_NO_OMP_TUNE": "1"}
 
 
@@ -496,7 +497,7 @@ class Motor:
         logf = (self.data / f"colibri-{m.id}.log").open("ab")
         m.proc = subprocess.Popen([str(self.coli()), "serve", "--model", str(out), "--host", "127.0.0.1",
                                    "--port", str(m.port), "--model-id", m.id, "--ram", str(int(m.ram_used or m.ram_gb)), "--no-think"],
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ambiente_modelo())
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ambiente_modelo(self.juntos()))
         threading.Thread(target=keep_log, args=(m.proc.stdout, logf), daemon=True, name=f"log-{m.id}").start()
         for _ in range(600):
             if m.proc.poll() is not None:
@@ -608,13 +609,21 @@ class Motor:
     def run(self) -> None:
         vistas, cota = cpus()
         log(f"motor: {len(self.models)} modelos, RAM do contêiner {self.ram_gb:.1f} GB, "
-            f"{vistas} CPUs visíveis, cota {cota or 'sem limite'}, {ambiente_modelo()['OMP_NUM_THREADS']} threads por modelo")
+            f"{vistas} CPUs visíveis, cota {cota or 'sem limite'}, {ambiente_modelo(self.juntos())['OMP_NUM_THREADS']} threads por modelo")
         threading.Thread(target=self.vigiar_remotos, daemon=True).start()
         self.wait_ollama()
         self.sync_registry()
         for m in list(self.models):  # um de cada vez: disco e rede não aguentam três downloads grandes juntos
             self.prepare(m)
         threading.Thread(target=self.watchdog, daemon=True).start()
+
+    def juntos(self) -> int:
+        """Quantos modelos grandes cabem na memória ao mesmo tempo (os da Forja são pequenos e quase sempre parados)."""
+        livre, n = self.ram_gb - self.margem, 0
+        for m in sorted((m for m in self.models if not m.local), key=lambda m: m.ram_gb):
+            if m.ram_gb >= 10 and m.ram_gb <= livre:
+                livre, n = livre - m.ram_gb, n + 1
+        return max(1, n)
 
     def dead(self, m: Model) -> bool:
         """Modelo marcado como no ar, mas o processo do colibri já saiu."""

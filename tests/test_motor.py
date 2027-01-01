@@ -391,5 +391,11 @@ def test_threads_respeitam_a_cota_do_conteiner(tmp_path, monkeypatch):
         monkeypatch.setattr(motor_mod, "cpus", lambda c=cpus: c)
         e = motor_mod.ambiente_modelo()
         assert e["OMP_NUM_THREADS"] == n and e["COLI_NO_OMP_TUNE"] == "1" and "PATH" in e
+    monkeypatch.setattr(motor_mod, "cpus", lambda: (16, 12.0))
+    assert motor_mod.ambiente_modelo(2)["OMP_NUM_THREADS"] == "6"  # dois modelos dividem a cota
+    cfg = json.loads((ROOT / "deploy/orbit/models.json").read_text())
+    assert motor_mod.Motor(tmp_path, cfg, ram_gb=46.9).juntos() == 2
+    monkeypatch.setenv("BX_MODELOS", "binary-abliterated-flash")
+    assert motor_mod.Motor(tmp_path, cfg, ram_gb=29.3).juntos() == 1
     monkeypatch.setenv("BX_THREADS_POR_MODELO", "6")
     assert motor_mod.ambiente_modelo()["OMP_NUM_THREADS"] == "6"
