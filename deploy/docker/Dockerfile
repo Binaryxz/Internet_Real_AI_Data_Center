@@ -7,6 +7,7 @@ FROM ${BASE}
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl gcc git libc6-dev libgomp1 make procps tini util-linux \
   && rm -rf /var/lib/apt/lists/* && useradd -m app
+LABEL org.opencontainers.image.source=https://github.com/Binaryxz/Internet_Real_AI_Data_Center
 WORKDIR /srv
 COPY services/abliterated_api/requirements.txt services/abliterated_api/requirements.txt
 RUN pip install --no-cache-dir -r services/abliterated_api/requirements.txt
